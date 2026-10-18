@@ -1,0 +1,13 @@
+{
+  "unit": "dryad",
+  "library_version": "v1.0.0-RR",
+  "source_asset": "Assets/Modules/SpringFestival24/Sprites/Spring_CardCollection/Card_Opened_Pawn_Dryad.png",
+  "representations": [
+    "reference.png",
+    "reference_nobg.png",
+    "reference_crop.png",
+    "reference_gray.png",
+    "reference_edges.png"
+  ],
+  "timestamp": 1792283963.380585
+}

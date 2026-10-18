@@ -1,0 +1,51 @@
+{
+  "1": {
+    "rank": 1,
+    "label": "Rank 1",
+    "symbol": "★1",
+    "can_merge": true,
+    "is_max_rank": false
+  },
+  "2": {
+    "rank": 2,
+    "label": "Rank 2",
+    "symbol": "★2",
+    "can_merge": true,
+    "is_max_rank": false
+  },
+  "3": {
+    "rank": 3,
+    "label": "Rank 3",
+    "symbol": "★3",
+    "can_merge": true,
+    "is_max_rank": false
+  },
+  "4": {
+    "rank": 4,
+    "label": "Rank 4",
+    "symbol": "★4",
+    "can_merge": true,
+    "is_max_rank": false
+  },
+  "5": {
+    "rank": 5,
+    "label": "Rank 5",
+    "symbol": "★5",
+    "can_merge": true,
+    "is_max_rank": false
+  },
+  "6": {
+    "rank": 6,
+    "label": "Rank 6",
+    "symbol": "★6",
+    "can_merge": true,
+    "is_max_rank": false
+  },
+  "7": {
+    "rank": 7,
+    "label": "Rank 7",
+    "symbol": "★7",
+    "can_merge": false,
+    "is_max_rank": true
+  }
+}

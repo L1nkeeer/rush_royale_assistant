@@ -1,0 +1,14 @@
+{
+  "action": "MERGE",
+  "match_id": "match_20260913_131108_e913af",
+  "timestamp": 1789294335.344704,
+  "source_cell": "B1",
+  "target_cell": "C5",
+  "unit_type": "Inquisitor",
+  "rank_before": 3,
+  "rank_after": 4,
+  "mana_before": 100,
+  "mana_after": 100,
+  "screenshot_before": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_131108_e913af\\before_1789294335345.jpg",
+  "screenshot_after": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_131108_e913af\\after_1789294335349.jpg"
+}

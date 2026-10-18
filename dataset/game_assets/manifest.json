@@ -1,0 +1,14 @@
+{
+  "library_version": "v1.0.0-RR",
+  "scan_timestamp": 1792283966.1832075,
+  "scan_date": "2026-10-18 03:39:26",
+  "game_install_path": "C:\\MY.GAMES\\Rush Royale PC",
+  "detected_game_version": "My.Games - Rush Royale",
+  "files_scanned": 143,
+  "assets_extracted": 196,
+  "mappings_verified": 45,
+  "mappings_ambiguous": 109,
+  "mappings_unresolved": 12,
+  "total_units": 166,
+  "total_heroes": 79
+}

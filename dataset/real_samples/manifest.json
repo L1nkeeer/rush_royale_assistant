@@ -1,0 +1,257 @@
+{
+  "timestamp": 1789303581.0639696,
+  "extracted_at": "2026-09-13 15:46:21",
+  "dataset_version": "v1.1.0-real",
+  "matches_processed": 18,
+  "splits": {
+    "train_matches": [
+      "match_20260913_130245_4c6a88",
+      "match_20260913_130757_532263",
+      "match_20260913_131056_bfe672",
+      "match_20260913_131108_e913af",
+      "match_20260913_131647_85c9a4",
+      "match_20260913_131748_578203",
+      "match_20260913_132347_28a24c",
+      "match_20260913_133926_90c59d",
+      "match_20260913_140252_d81d24",
+      "match_20260913_140408_eeafab",
+      "match_20260913_140534_4ee8da",
+      "match_20260913_141219_c997a1",
+      "match_20260913_142409_afd001"
+    ],
+    "val_matches": [
+      "match_20260913_143058_804131",
+      "match_20260913_145600_611116",
+      "match_20260913_152546_76d0aa"
+    ],
+    "test_matches": [
+      "match_20260913_153719_a7c417",
+      "match_20260913_153856_94d3b6"
+    ],
+    "split_ratio": "70% TRAIN / 15% VAL / 15% TEST"
+  },
+  "total_occupied_cells": 5525,
+  "total_empty_cells": 3400,
+  "total_mana_snapshots": 595,
+  "total_wave_snapshots": 595,
+  "total_confirmed_merges": 95,
+  "total_confirmed_summons": 108,
+  "supported_units": [
+    "Inquisitor",
+    "Dryad",
+    "Cultist",
+    "Harlequin",
+    "Boreas",
+    "Trapper",
+    "Chemist",
+    "Sword",
+    "Witch",
+    "Demon Hunter",
+    "Monk",
+    "Scrapper",
+    "Clock",
+    "Cold Mage",
+    "Priestess",
+    "Shaman"
+  ],
+  "matches": [
+    {
+      "match_id": "match_20260913_130245_4c6a88",
+      "total_screenshots": 4,
+      "occupied_extracted": 38,
+      "empty_extracted": 22,
+      "mana_extracted": 4,
+      "wave_extracted": 4,
+      "merges_extracted": 1,
+      "summons_extracted": 1,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_130757_532263",
+      "total_screenshots": 114,
+      "occupied_extracted": 1089,
+      "empty_extracted": 621,
+      "mana_extracted": 114,
+      "wave_extracted": 114,
+      "merges_extracted": 29,
+      "summons_extracted": 27,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_131056_bfe672",
+      "total_screenshots": 6,
+      "occupied_extracted": 45,
+      "empty_extracted": 45,
+      "mana_extracted": 6,
+      "wave_extracted": 6,
+      "merges_extracted": 1,
+      "summons_extracted": 2,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_131108_e913af",
+      "total_screenshots": 212,
+      "occupied_extracted": 1766,
+      "empty_extracted": 1414,
+      "mana_extracted": 212,
+      "wave_extracted": 212,
+      "merges_extracted": 49,
+      "summons_extracted": 53,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_131647_85c9a4",
+      "total_screenshots": 30,
+      "occupied_extracted": 257,
+      "empty_extracted": 193,
+      "mana_extracted": 30,
+      "wave_extracted": 30,
+      "merges_extracted": 6,
+      "summons_extracted": 9,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_131748_578203",
+      "total_screenshots": 30,
+      "occupied_extracted": 299,
+      "empty_extracted": 151,
+      "mana_extracted": 30,
+      "wave_extracted": 30,
+      "merges_extracted": 8,
+      "summons_extracted": 7,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_132347_28a24c",
+      "total_screenshots": 26,
+      "occupied_extracted": 24,
+      "empty_extracted": 366,
+      "mana_extracted": 26,
+      "wave_extracted": 26,
+      "merges_extracted": 0,
+      "summons_extracted": 3,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_133926_90c59d",
+      "total_screenshots": 12,
+      "occupied_extracted": 152,
+      "empty_extracted": 28,
+      "mana_extracted": 12,
+      "wave_extracted": 12,
+      "merges_extracted": 0,
+      "summons_extracted": 1,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_140252_d81d24",
+      "total_screenshots": 4,
+      "occupied_extracted": 22,
+      "empty_extracted": 38,
+      "mana_extracted": 4,
+      "wave_extracted": 4,
+      "merges_extracted": 0,
+      "summons_extracted": 0,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_140408_eeafab",
+      "total_screenshots": 16,
+      "occupied_extracted": 67,
+      "empty_extracted": 173,
+      "mana_extracted": 16,
+      "wave_extracted": 16,
+      "merges_extracted": 0,
+      "summons_extracted": 0,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_140534_4ee8da",
+      "total_screenshots": 40,
+      "occupied_extracted": 372,
+      "empty_extracted": 228,
+      "mana_extracted": 40,
+      "wave_extracted": 40,
+      "merges_extracted": 0,
+      "summons_extracted": 1,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_141219_c997a1",
+      "total_screenshots": 6,
+      "occupied_extracted": 65,
+      "empty_extracted": 25,
+      "mana_extracted": 6,
+      "wave_extracted": 6,
+      "merges_extracted": 0,
+      "summons_extracted": 0,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_142409_afd001",
+      "total_screenshots": 18,
+      "occupied_extracted": 266,
+      "empty_extracted": 4,
+      "mana_extracted": 18,
+      "wave_extracted": 18,
+      "merges_extracted": 0,
+      "summons_extracted": 0,
+      "split": "TRAIN"
+    },
+    {
+      "match_id": "match_20260913_143058_804131",
+      "total_screenshots": 10,
+      "occupied_extracted": 108,
+      "empty_extracted": 42,
+      "mana_extracted": 10,
+      "wave_extracted": 10,
+      "merges_extracted": 0,
+      "summons_extracted": 0,
+      "split": "VAL"
+    },
+    {
+      "match_id": "match_20260913_145600_611116",
+      "total_screenshots": 26,
+      "occupied_extracted": 368,
+      "empty_extracted": 22,
+      "mana_extracted": 26,
+      "wave_extracted": 26,
+      "merges_extracted": 0,
+      "summons_extracted": 3,
+      "split": "VAL"
+    },
+    {
+      "match_id": "match_20260913_152546_76d0aa",
+      "total_screenshots": 27,
+      "occupied_extracted": 402,
+      "empty_extracted": 3,
+      "mana_extracted": 27,
+      "wave_extracted": 27,
+      "merges_extracted": 1,
+      "summons_extracted": 1,
+      "split": "VAL"
+    },
+    {
+      "match_id": "match_20260913_153719_a7c417",
+      "total_screenshots": 1,
+      "occupied_extracted": 15,
+      "empty_extracted": 0,
+      "mana_extracted": 1,
+      "wave_extracted": 1,
+      "merges_extracted": 0,
+      "summons_extracted": 0,
+      "split": "TEST"
+    },
+    {
+      "match_id": "match_20260913_153856_94d3b6",
+      "total_screenshots": 13,
+      "occupied_extracted": 170,
+      "empty_extracted": 25,
+      "mana_extracted": 13,
+      "wave_extracted": 13,
+      "merges_extracted": 0,
+      "summons_extracted": 0,
+      "split": "TEST"
+    }
+  ]
+}

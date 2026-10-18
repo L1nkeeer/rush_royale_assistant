@@ -1,0 +1,10 @@
+{
+  "action": "SUMMON",
+  "match_id": "match_20260913_131108_e913af",
+  "timestamp": 1789294287.1681376,
+  "target_cell": "A1",
+  "unit_type": "Inquisitor",
+  "rank_after": 1,
+  "screenshot_before": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_131108_e913af\\before_1789294287169.jpg",
+  "screenshot_after": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_131108_e913af\\after_1789294287170.jpg"
+}

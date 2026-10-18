@@ -1,0 +1,13 @@
+{
+  "unit": "mushroom",
+  "library_version": "v1.0.0-RR",
+  "source_asset": "Assets/Modules/AugustFestivalEvent/Sprites/MoreRewards_Icon_PawnMushroom.png",
+  "representations": [
+    "reference.png",
+    "reference_nobg.png",
+    "reference_crop.png",
+    "reference_gray.png",
+    "reference_edges.png"
+  ],
+  "timestamp": 1792283944.5023768
+}

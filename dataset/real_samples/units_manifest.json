@@ -1,0 +1,2874 @@
+{
+  "extracted_at": 1789579019.2559276,
+  "total_samples": 286,
+  "unit_counts": {
+    "witch": 51,
+    "coldmage": 59,
+    "empty": 57,
+    "clock": 27,
+    "priestess": 48,
+    "shaman": 44
+  },
+  "samples": [
+    {
+      "path": "dataset\\units\\witch\\B3_1789296517521.png",
+      "filename": "B3_1789296517521.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "B3",
+      "rank": 2,
+      "match_id": "manifest_1789296517521",
+      "source": "MANIFEST_CELL"
+    },
+    {
+      "path": "dataset\\units\\witch\\B4_1789296575208.png",
+      "filename": "B4_1789296575208.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "B4",
+      "rank": 2,
+      "match_id": "manifest_1789296575208",
+      "source": "MANIFEST_CELL"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\C2_1789424012495.png",
+      "filename": "C2_1789424012495.png",
+      "unit": "ColdMage",
+      "unit_slug": "coldmage",
+      "cell": "C2",
+      "rank": 0,
+      "match_id": "manifest_1789424012495",
+      "source": "MANIFEST_CELL"
+    },
+    {
+      "path": "dataset\\units\\empty\\C5_1789424012495.png",
+      "filename": "C5_1789424012495.png",
+      "unit": "EMPTY",
+      "unit_slug": "empty",
+      "cell": "C5",
+      "rank": 0,
+      "match_id": "manifest_1789424012495",
+      "source": "MANIFEST_CELL"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_game_01.png",
+      "filename": "template_game_01.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_game_02.png",
+      "filename": "template_game_02.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_11d94116b8266366.png",
+      "filename": "template_imported_desktop_11d94116b8266366.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_12de5f92fdd4484c.png",
+      "filename": "template_imported_desktop_12de5f92fdd4484c.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_1af035f40116ab86.png",
+      "filename": "template_imported_desktop_1af035f40116ab86.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_2784876d461f1fe3.png",
+      "filename": "template_imported_desktop_2784876d461f1fe3.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_2ab1cb288e5212a5.png",
+      "filename": "template_imported_desktop_2ab1cb288e5212a5.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_2f53f0ed6820fd4e.png",
+      "filename": "template_imported_desktop_2f53f0ed6820fd4e.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_4904063be64c7888.png",
+      "filename": "template_imported_desktop_4904063be64c7888.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_61cef8815d9453a7.png",
+      "filename": "template_imported_desktop_61cef8815d9453a7.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_724f1b7e3e6c6d2b.png",
+      "filename": "template_imported_desktop_724f1b7e3e6c6d2b.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_7a25e87d419ee4db.png",
+      "filename": "template_imported_desktop_7a25e87d419ee4db.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_87d4be48f4cc278b.png",
+      "filename": "template_imported_desktop_87d4be48f4cc278b.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_90245faae0522bb2.png",
+      "filename": "template_imported_desktop_90245faae0522bb2.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_9c6b1e2004a8ebe4.png",
+      "filename": "template_imported_desktop_9c6b1e2004a8ebe4.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_b3896e215fe01730.png",
+      "filename": "template_imported_desktop_b3896e215fe01730.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_c6cf3ed25b76ecb1.png",
+      "filename": "template_imported_desktop_c6cf3ed25b76ecb1.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_ce4ae22a8323e7f3.png",
+      "filename": "template_imported_desktop_ce4ae22a8323e7f3.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_ef5cb28b827cdef8.png",
+      "filename": "template_imported_desktop_ef5cb28b827cdef8.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_f92cda7e25fa1ab9.png",
+      "filename": "template_imported_desktop_f92cda7e25fa1ab9.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_fa3c5b5de7f42329.png",
+      "filename": "template_imported_desktop_fa3c5b5de7f42329.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_fc4d4986e52669ec.png",
+      "filename": "template_imported_desktop_fc4d4986e52669ec.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_fd4fdf8692f1d244.png",
+      "filename": "template_imported_desktop_fd4fdf8692f1d244.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_imported_desktop_feed2943a28f4f6b.png",
+      "filename": "template_imported_desktop_feed2943a28f4f6b.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_user_01.png",
+      "filename": "template_user_01.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_user_02.png",
+      "filename": "template_user_02.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\clock\\template_verified_bedlam_13.png",
+      "filename": "template_verified_bedlam_13.png",
+      "unit": "Clock",
+      "unit_slug": "clock",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_00084f45ed32da79.png",
+      "filename": "template_imported_desktop_00084f45ed32da79.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_09b3b96d3b2afebf.png",
+      "filename": "template_imported_desktop_09b3b96d3b2afebf.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_0e8bad7bee7f824c.png",
+      "filename": "template_imported_desktop_0e8bad7bee7f824c.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_1396b07e94279e31.png",
+      "filename": "template_imported_desktop_1396b07e94279e31.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_19e8175f8b33f224.png",
+      "filename": "template_imported_desktop_19e8175f8b33f224.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_1cb96873abf2fb35.png",
+      "filename": "template_imported_desktop_1cb96873abf2fb35.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_2dfa7e684a10353a.png",
+      "filename": "template_imported_desktop_2dfa7e684a10353a.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_347b7037df7e53b8.png",
+      "filename": "template_imported_desktop_347b7037df7e53b8.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_3661ea0f54c50023.png",
+      "filename": "template_imported_desktop_3661ea0f54c50023.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_3a530197472b9cfc.png",
+      "filename": "template_imported_desktop_3a530197472b9cfc.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_3bd6140f08286db5.png",
+      "filename": "template_imported_desktop_3bd6140f08286db5.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_45d57965867beed2.png",
+      "filename": "template_imported_desktop_45d57965867beed2.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_4644e24e5dbf2e98.png",
+      "filename": "template_imported_desktop_4644e24e5dbf2e98.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_499cbd742f5f9473.png",
+      "filename": "template_imported_desktop_499cbd742f5f9473.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_4aab8238297043bd.png",
+      "filename": "template_imported_desktop_4aab8238297043bd.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_4c9914ae42d34352.png",
+      "filename": "template_imported_desktop_4c9914ae42d34352.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_4cf36165102dfa14.png",
+      "filename": "template_imported_desktop_4cf36165102dfa14.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_4de721659150911a.png",
+      "filename": "template_imported_desktop_4de721659150911a.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_507e4a223f1b4147.png",
+      "filename": "template_imported_desktop_507e4a223f1b4147.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_54ca63ad2ca075ba.png",
+      "filename": "template_imported_desktop_54ca63ad2ca075ba.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_5627fb5bd79b794a.png",
+      "filename": "template_imported_desktop_5627fb5bd79b794a.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_5698ef8ec833729d.png",
+      "filename": "template_imported_desktop_5698ef8ec833729d.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_59fcb442dc1acf3c.png",
+      "filename": "template_imported_desktop_59fcb442dc1acf3c.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_5b37075754b8f05e.png",
+      "filename": "template_imported_desktop_5b37075754b8f05e.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_5f3820882861450e.png",
+      "filename": "template_imported_desktop_5f3820882861450e.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_602d15606bd0fc92.png",
+      "filename": "template_imported_desktop_602d15606bd0fc92.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_6905e19de768d6a7.png",
+      "filename": "template_imported_desktop_6905e19de768d6a7.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_6f08ef77fecdc333.png",
+      "filename": "template_imported_desktop_6f08ef77fecdc333.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_7377a7ceaa0b212d.png",
+      "filename": "template_imported_desktop_7377a7ceaa0b212d.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_747da50dddc1610f.png",
+      "filename": "template_imported_desktop_747da50dddc1610f.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_75176f9d74ead432.png",
+      "filename": "template_imported_desktop_75176f9d74ead432.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_762b273b95e164bb.png",
+      "filename": "template_imported_desktop_762b273b95e164bb.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_7c66bf4cea7b6bb2.png",
+      "filename": "template_imported_desktop_7c66bf4cea7b6bb2.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_913b920eeaa5d71b.png",
+      "filename": "template_imported_desktop_913b920eeaa5d71b.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_94f44102a7648098.png",
+      "filename": "template_imported_desktop_94f44102a7648098.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_9a6bcbfd34fc32b0.png",
+      "filename": "template_imported_desktop_9a6bcbfd34fc32b0.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_9aae06b0dd5e6fad.png",
+      "filename": "template_imported_desktop_9aae06b0dd5e6fad.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_9f49e7d82888569d.png",
+      "filename": "template_imported_desktop_9f49e7d82888569d.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_a0e283dbd0d7fd1d.png",
+      "filename": "template_imported_desktop_a0e283dbd0d7fd1d.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_a45dabaead4ebf9f.png",
+      "filename": "template_imported_desktop_a45dabaead4ebf9f.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_a91ac1947c866ea7.png",
+      "filename": "template_imported_desktop_a91ac1947c866ea7.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_b1833f725d6e2113.png",
+      "filename": "template_imported_desktop_b1833f725d6e2113.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_c0c2b1751ee6f36a.png",
+      "filename": "template_imported_desktop_c0c2b1751ee6f36a.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_c1450115ebf419cf.png",
+      "filename": "template_imported_desktop_c1450115ebf419cf.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_c361c300cb3c2768.png",
+      "filename": "template_imported_desktop_c361c300cb3c2768.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_d75ae7ef94ffff9a.png",
+      "filename": "template_imported_desktop_d75ae7ef94ffff9a.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_ddedd5aabcfa86df.png",
+      "filename": "template_imported_desktop_ddedd5aabcfa86df.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_de35ceb54e4f251c.png",
+      "filename": "template_imported_desktop_de35ceb54e4f251c.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_debd840d687e790d.png",
+      "filename": "template_imported_desktop_debd840d687e790d.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_imported_desktop_f522ce41e5e83235.png",
+      "filename": "template_imported_desktop_f522ce41e5e83235.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_user_03.png",
+      "filename": "template_user_03.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_user_04.png",
+      "filename": "template_user_04.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_verified_bedlam_02.png",
+      "filename": "template_verified_bedlam_02.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_verified_bedlam_03.png",
+      "filename": "template_verified_bedlam_03.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_verified_bedlam_07.png",
+      "filename": "template_verified_bedlam_07.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_verified_bedlam_09.png",
+      "filename": "template_verified_bedlam_09.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_verified_bedlam_11.png",
+      "filename": "template_verified_bedlam_11.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\coldmage\\template_verified_bedlam_14.png",
+      "filename": "template_verified_bedlam_14.png",
+      "unit": "Coldmage",
+      "unit_slug": "coldmage",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_desktop_20ffc361af64e305.png",
+      "filename": "template_imported_desktop_20ffc361af64e305.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_desktop_25a9feb0242969b6.png",
+      "filename": "template_imported_desktop_25a9feb0242969b6.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_desktop_857d1cb06b1a28c1.png",
+      "filename": "template_imported_desktop_857d1cb06b1a28c1.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r1c1.png",
+      "filename": "template_imported_empty_board_01_r1c1.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r1c2.png",
+      "filename": "template_imported_empty_board_01_r1c2.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r1c3.png",
+      "filename": "template_imported_empty_board_01_r1c3.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r1c4.png",
+      "filename": "template_imported_empty_board_01_r1c4.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r1c5.png",
+      "filename": "template_imported_empty_board_01_r1c5.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r2c1.png",
+      "filename": "template_imported_empty_board_01_r2c1.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r2c2.png",
+      "filename": "template_imported_empty_board_01_r2c2.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r2c3.png",
+      "filename": "template_imported_empty_board_01_r2c3.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r2c4.png",
+      "filename": "template_imported_empty_board_01_r2c4.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r2c5.png",
+      "filename": "template_imported_empty_board_01_r2c5.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r3c1.png",
+      "filename": "template_imported_empty_board_01_r3c1.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r3c2.png",
+      "filename": "template_imported_empty_board_01_r3c2.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r3c3.png",
+      "filename": "template_imported_empty_board_01_r3c3.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r3c4.png",
+      "filename": "template_imported_empty_board_01_r3c4.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_01_r3c5.png",
+      "filename": "template_imported_empty_board_01_r3c5.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r1c1.png",
+      "filename": "template_imported_empty_board_02_r1c1.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r1c2.png",
+      "filename": "template_imported_empty_board_02_r1c2.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r1c3.png",
+      "filename": "template_imported_empty_board_02_r1c3.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r1c4.png",
+      "filename": "template_imported_empty_board_02_r1c4.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r1c5.png",
+      "filename": "template_imported_empty_board_02_r1c5.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r2c1.png",
+      "filename": "template_imported_empty_board_02_r2c1.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r2c2.png",
+      "filename": "template_imported_empty_board_02_r2c2.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r2c3.png",
+      "filename": "template_imported_empty_board_02_r2c3.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r2c4.png",
+      "filename": "template_imported_empty_board_02_r2c4.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r2c5.png",
+      "filename": "template_imported_empty_board_02_r2c5.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r3c1.png",
+      "filename": "template_imported_empty_board_02_r3c1.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r3c2.png",
+      "filename": "template_imported_empty_board_02_r3c2.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r3c3.png",
+      "filename": "template_imported_empty_board_02_r3c3.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r3c4.png",
+      "filename": "template_imported_empty_board_02_r3c4.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_02_r3c5.png",
+      "filename": "template_imported_empty_board_02_r3c5.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r1c1.png",
+      "filename": "template_imported_empty_board_03_r1c1.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r1c2.png",
+      "filename": "template_imported_empty_board_03_r1c2.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r1c3.png",
+      "filename": "template_imported_empty_board_03_r1c3.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r1c4.png",
+      "filename": "template_imported_empty_board_03_r1c4.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r1c5.png",
+      "filename": "template_imported_empty_board_03_r1c5.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r2c1.png",
+      "filename": "template_imported_empty_board_03_r2c1.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r2c2.png",
+      "filename": "template_imported_empty_board_03_r2c2.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r2c3.png",
+      "filename": "template_imported_empty_board_03_r2c3.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r2c4.png",
+      "filename": "template_imported_empty_board_03_r2c4.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r2c5.png",
+      "filename": "template_imported_empty_board_03_r2c5.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r3c1.png",
+      "filename": "template_imported_empty_board_03_r3c1.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r3c2.png",
+      "filename": "template_imported_empty_board_03_r3c2.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r3c3.png",
+      "filename": "template_imported_empty_board_03_r3c3.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r3c4.png",
+      "filename": "template_imported_empty_board_03_r3c4.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_board_03_r3c5.png",
+      "filename": "template_imported_empty_board_03_r3c5.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_cell_01.png",
+      "filename": "template_imported_empty_cell_01.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_cell_02.png",
+      "filename": "template_imported_empty_cell_02.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_cell_03.png",
+      "filename": "template_imported_empty_cell_03.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_cell_04.png",
+      "filename": "template_imported_empty_cell_04.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_cell_05.png",
+      "filename": "template_imported_empty_cell_05.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_cell_06.png",
+      "filename": "template_imported_empty_cell_06.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_cell_07.png",
+      "filename": "template_imported_empty_cell_07.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\empty\\template_imported_empty_cell_08.png",
+      "filename": "template_imported_empty_cell_08.png",
+      "unit": "Empty",
+      "unit_slug": "empty",
+      "cell": "A1",
+      "rank": 0,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_game_03.png",
+      "filename": "template_game_03.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_desktop_29c79b7bfd68b7a1.png",
+      "filename": "template_imported_desktop_29c79b7bfd68b7a1.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_desktop_3622e00b0e030427.png",
+      "filename": "template_imported_desktop_3622e00b0e030427.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_desktop_47e78fc8ea1e0012.png",
+      "filename": "template_imported_desktop_47e78fc8ea1e0012.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_desktop_7e3071171b67313e.png",
+      "filename": "template_imported_desktop_7e3071171b67313e.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_desktop_c345fccf240e9f9b.png",
+      "filename": "template_imported_desktop_c345fccf240e9f9b.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_desktop_dc1d4fbf0f32e2f0.png",
+      "filename": "template_imported_desktop_dc1d4fbf0f32e2f0.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r1_01.png",
+      "filename": "template_imported_priestess_r1_01.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r1_02.png",
+      "filename": "template_imported_priestess_r1_02.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r1_03.png",
+      "filename": "template_imported_priestess_r1_03.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r1_04.png",
+      "filename": "template_imported_priestess_r1_04.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r1_05.png",
+      "filename": "template_imported_priestess_r1_05.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r1_06.png",
+      "filename": "template_imported_priestess_r1_06.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r1_07.png",
+      "filename": "template_imported_priestess_r1_07.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r1_08.png",
+      "filename": "template_imported_priestess_r1_08.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r2_01.png",
+      "filename": "template_imported_priestess_r2_01.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r2_02.png",
+      "filename": "template_imported_priestess_r2_02.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r2_03.png",
+      "filename": "template_imported_priestess_r2_03.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r2_04.png",
+      "filename": "template_imported_priestess_r2_04.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r2_05.png",
+      "filename": "template_imported_priestess_r2_05.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r2_06.png",
+      "filename": "template_imported_priestess_r2_06.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r2_07.png",
+      "filename": "template_imported_priestess_r2_07.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_imported_priestess_r2_08.png",
+      "filename": "template_imported_priestess_r2_08.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_01.png",
+      "filename": "template_sync_priestess_01.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_02.png",
+      "filename": "template_sync_priestess_02.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_03.png",
+      "filename": "template_sync_priestess_03.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_04.png",
+      "filename": "template_sync_priestess_04.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_05.png",
+      "filename": "template_sync_priestess_05.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_06.png",
+      "filename": "template_sync_priestess_06.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_07.png",
+      "filename": "template_sync_priestess_07.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_08.png",
+      "filename": "template_sync_priestess_08.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_09.png",
+      "filename": "template_sync_priestess_09.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_10.png",
+      "filename": "template_sync_priestess_10.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_11.png",
+      "filename": "template_sync_priestess_11.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_12.png",
+      "filename": "template_sync_priestess_12.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_13.png",
+      "filename": "template_sync_priestess_13.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_14.png",
+      "filename": "template_sync_priestess_14.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_15.png",
+      "filename": "template_sync_priestess_15.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_16.png",
+      "filename": "template_sync_priestess_16.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_17.png",
+      "filename": "template_sync_priestess_17.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_18.png",
+      "filename": "template_sync_priestess_18.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_19.png",
+      "filename": "template_sync_priestess_19.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_20.png",
+      "filename": "template_sync_priestess_20.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_21.png",
+      "filename": "template_sync_priestess_21.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_sync_priestess_22.png",
+      "filename": "template_sync_priestess_22.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_verified_bedlam_01.png",
+      "filename": "template_verified_bedlam_01.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_verified_bedlam_06.png",
+      "filename": "template_verified_bedlam_06.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\priestess\\template_verified_bedlam_08.png",
+      "filename": "template_verified_bedlam_08.png",
+      "unit": "Priestess",
+      "unit_slug": "priestess",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_0f109d4e0e964759.png",
+      "filename": "template_imported_desktop_0f109d4e0e964759.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_17a417b7d3de0851.png",
+      "filename": "template_imported_desktop_17a417b7d3de0851.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_1fa9516c302b6f33.png",
+      "filename": "template_imported_desktop_1fa9516c302b6f33.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_228bc302590d4cd6.png",
+      "filename": "template_imported_desktop_228bc302590d4cd6.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_23e360f23fa2edab.png",
+      "filename": "template_imported_desktop_23e360f23fa2edab.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_395731063b09c778.png",
+      "filename": "template_imported_desktop_395731063b09c778.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_3d2889958fd4bc17.png",
+      "filename": "template_imported_desktop_3d2889958fd4bc17.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_3e62365697476133.png",
+      "filename": "template_imported_desktop_3e62365697476133.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_478ebcba0666952b.png",
+      "filename": "template_imported_desktop_478ebcba0666952b.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_55e5a2bc29c00a24.png",
+      "filename": "template_imported_desktop_55e5a2bc29c00a24.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_5ca4bb65495e8f6d.png",
+      "filename": "template_imported_desktop_5ca4bb65495e8f6d.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_60cc925e0c809275.png",
+      "filename": "template_imported_desktop_60cc925e0c809275.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_626a6eafbde061cd.png",
+      "filename": "template_imported_desktop_626a6eafbde061cd.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_70b1fd67499da052.png",
+      "filename": "template_imported_desktop_70b1fd67499da052.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_73d84ba777877b83.png",
+      "filename": "template_imported_desktop_73d84ba777877b83.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_742ef85e13433ae7.png",
+      "filename": "template_imported_desktop_742ef85e13433ae7.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_765bcb17fb1f5f5c.png",
+      "filename": "template_imported_desktop_765bcb17fb1f5f5c.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_9eb73500518662cc.png",
+      "filename": "template_imported_desktop_9eb73500518662cc.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_a51cd6b3e8ae4249.png",
+      "filename": "template_imported_desktop_a51cd6b3e8ae4249.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_aaceb2f9a180c751.png",
+      "filename": "template_imported_desktop_aaceb2f9a180c751.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_c470973f6445f0b2.png",
+      "filename": "template_imported_desktop_c470973f6445f0b2.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_d75a2ae20b064405.png",
+      "filename": "template_imported_desktop_d75a2ae20b064405.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_dae37b88a41cb483.png",
+      "filename": "template_imported_desktop_dae37b88a41cb483.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_dc8b0b24815e2dc6.png",
+      "filename": "template_imported_desktop_dc8b0b24815e2dc6.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_ee85603b2df5f5aa.png",
+      "filename": "template_imported_desktop_ee85603b2df5f5aa.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_desktop_fd8279fe01156dfd.png",
+      "filename": "template_imported_desktop_fd8279fe01156dfd.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_shaman_r1_01.png",
+      "filename": "template_imported_shaman_r1_01.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_shaman_r1_02.png",
+      "filename": "template_imported_shaman_r1_02.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_shaman_r1_03.png",
+      "filename": "template_imported_shaman_r1_03.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_shaman_r1_04.png",
+      "filename": "template_imported_shaman_r1_04.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_shaman_r1_05.png",
+      "filename": "template_imported_shaman_r1_05.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_shaman_r1_06.png",
+      "filename": "template_imported_shaman_r1_06.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_imported_shaman_r1_07.png",
+      "filename": "template_imported_shaman_r1_07.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_sync_shaman_01.png",
+      "filename": "template_sync_shaman_01.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_sync_shaman_02.png",
+      "filename": "template_sync_shaman_02.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_sync_shaman_03.png",
+      "filename": "template_sync_shaman_03.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_sync_shaman_04.png",
+      "filename": "template_sync_shaman_04.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_sync_shaman_05.png",
+      "filename": "template_sync_shaman_05.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_sync_shaman_06.png",
+      "filename": "template_sync_shaman_06.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_sync_shaman_07.png",
+      "filename": "template_sync_shaman_07.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_sync_shaman_08.png",
+      "filename": "template_sync_shaman_08.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_sync_shaman_09.png",
+      "filename": "template_sync_shaman_09.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_sync_shaman_10.png",
+      "filename": "template_sync_shaman_10.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\shaman\\template_sync_shaman_11.png",
+      "filename": "template_sync_shaman_11.png",
+      "unit": "Shaman",
+      "unit_slug": "shaman",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_0dbc24e6d79e3d0c.png",
+      "filename": "template_imported_desktop_0dbc24e6d79e3d0c.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_254613b1c688ef5e.png",
+      "filename": "template_imported_desktop_254613b1c688ef5e.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_2894fe81543b15b1.png",
+      "filename": "template_imported_desktop_2894fe81543b15b1.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_49d623bae59b94f8.png",
+      "filename": "template_imported_desktop_49d623bae59b94f8.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_4d2905e2556da5f7.png",
+      "filename": "template_imported_desktop_4d2905e2556da5f7.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_5b1f3108cb7efbfa.png",
+      "filename": "template_imported_desktop_5b1f3108cb7efbfa.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_62c18813b1ddb546.png",
+      "filename": "template_imported_desktop_62c18813b1ddb546.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_670750038a31e057.png",
+      "filename": "template_imported_desktop_670750038a31e057.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_6fd3649183b394d7.png",
+      "filename": "template_imported_desktop_6fd3649183b394d7.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_747af987512badd6.png",
+      "filename": "template_imported_desktop_747af987512badd6.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_956e76c04f031206.png",
+      "filename": "template_imported_desktop_956e76c04f031206.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_9f88b59aa2536be4.png",
+      "filename": "template_imported_desktop_9f88b59aa2536be4.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_b76ab0d13a05c649.png",
+      "filename": "template_imported_desktop_b76ab0d13a05c649.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_c6ce7bbe486b4faa.png",
+      "filename": "template_imported_desktop_c6ce7bbe486b4faa.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_desktop_f5d435add44e69af.png",
+      "filename": "template_imported_desktop_f5d435add44e69af.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r1_01.png",
+      "filename": "template_imported_witch_r1_01.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r1_02.png",
+      "filename": "template_imported_witch_r1_02.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r1_03.png",
+      "filename": "template_imported_witch_r1_03.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r1_04.png",
+      "filename": "template_imported_witch_r1_04.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r1_05.png",
+      "filename": "template_imported_witch_r1_05.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r1_06.png",
+      "filename": "template_imported_witch_r1_06.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r2_01.png",
+      "filename": "template_imported_witch_r2_01.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r2_02.png",
+      "filename": "template_imported_witch_r2_02.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r2_03.png",
+      "filename": "template_imported_witch_r2_03.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r2_04.png",
+      "filename": "template_imported_witch_r2_04.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r2_05.png",
+      "filename": "template_imported_witch_r2_05.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r2_06.png",
+      "filename": "template_imported_witch_r2_06.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r3_01.png",
+      "filename": "template_imported_witch_r3_01.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r3_02.png",
+      "filename": "template_imported_witch_r3_02.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r3_03.png",
+      "filename": "template_imported_witch_r3_03.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r3_04.png",
+      "filename": "template_imported_witch_r3_04.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r3_05.png",
+      "filename": "template_imported_witch_r3_05.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r3_06.png",
+      "filename": "template_imported_witch_r3_06.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r3_07.png",
+      "filename": "template_imported_witch_r3_07.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r4_01.png",
+      "filename": "template_imported_witch_r4_01.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r4_02.png",
+      "filename": "template_imported_witch_r4_02.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r4_03.png",
+      "filename": "template_imported_witch_r4_03.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r4_04.png",
+      "filename": "template_imported_witch_r4_04.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r4_05.png",
+      "filename": "template_imported_witch_r4_05.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r4_06.png",
+      "filename": "template_imported_witch_r4_06.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r4_07.png",
+      "filename": "template_imported_witch_r4_07.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r4_08.png",
+      "filename": "template_imported_witch_r4_08.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r4_09.png",
+      "filename": "template_imported_witch_r4_09.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r5_01.png",
+      "filename": "template_imported_witch_r5_01.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r5_02.png",
+      "filename": "template_imported_witch_r5_02.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r5_03.png",
+      "filename": "template_imported_witch_r5_03.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r5_04.png",
+      "filename": "template_imported_witch_r5_04.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r5_05.png",
+      "filename": "template_imported_witch_r5_05.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    },
+    {
+      "path": "dataset\\units\\witch\\template_imported_witch_r5_06.png",
+      "filename": "template_imported_witch_r5_06.png",
+      "unit": "Witch",
+      "unit_slug": "witch",
+      "cell": "A1",
+      "rank": 1,
+      "match_id": "legacy_match",
+      "source": "DATASET_UNITS_EXISTING"
+    }
+  ]
+}

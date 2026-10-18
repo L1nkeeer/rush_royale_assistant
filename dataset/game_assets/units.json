@@ -1,0 +1,1856 @@
+{
+  "alchemist": {
+    "internal_name": "alchemist",
+    "display_name": "Alchemist",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "archemage": {
+    "internal_name": "archemage",
+    "display_name": "Archemage",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "archer": {
+    "internal_name": "archer",
+    "display_name": "Archer",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "archeress": {
+    "internal_name": "archeress",
+    "display_name": "Archeress",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "arcmage": {
+    "internal_name": "arcmage",
+    "display_name": "Arcmage",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "banshee": {
+    "internal_name": "banshee",
+    "display_name": "Banshee",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\banshee\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\banshee\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\banshee\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\banshee\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\banshee\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "bard": {
+    "internal_name": "bard",
+    "display_name": "Bard",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bard\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bard\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bard\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bard\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bard\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "berserk": {
+    "internal_name": "berserk",
+    "display_name": "Berserk",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\berserk\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\berserk\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\berserk\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\berserk\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\berserk\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "bladedancer": {
+    "internal_name": "bladedancer",
+    "display_name": "Blade Dancer",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bladedancer\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bladedancer\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bladedancer\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bladedancer\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bladedancer\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "blazey": {
+    "internal_name": "blazey",
+    "display_name": "Blazey",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "bombardier": {
+    "internal_name": "bombardier",
+    "display_name": "Bombardier",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bombardier\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bombardier\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bombardier\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bombardier\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\bombardier\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "boreas": {
+    "internal_name": "boreas",
+    "display_name": "Boreas",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\boreas\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\boreas\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\boreas\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\boreas\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\boreas\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "boss": {
+    "internal_name": "boss",
+    "display_name": "Boss",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "bruiser": {
+    "internal_name": "bruiser",
+    "display_name": "Bruiser",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "catapult": {
+    "internal_name": "catapult",
+    "display_name": "Catapult",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\catapult\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\catapult\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\catapult\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\catapult\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\catapult\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "cauldron": {
+    "internal_name": "cauldron",
+    "display_name": "Cauldron",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\cauldron\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\cauldron\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\cauldron\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\cauldron\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\cauldron\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "chemist": {
+    "internal_name": "chemist",
+    "display_name": "Chemist",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\chemist\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\chemist\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\chemist\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\chemist\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\chemist\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "clock": {
+    "internal_name": "clock",
+    "display_name": "Clock",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\clock\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\clock\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\clock\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\clock\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\clock\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "clown": {
+    "internal_name": "clown",
+    "display_name": "Clown",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "coldmage": {
+    "internal_name": "coldmage",
+    "display_name": "Cold Mage",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\coldmage\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\coldmage\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\coldmage\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\coldmage\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\coldmage\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "corrosionchemist": {
+    "internal_name": "corrosionchemist",
+    "display_name": "Corrosionchemist",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "corsair": {
+    "internal_name": "corsair",
+    "display_name": "Corsair",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\corsair\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\corsair\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\corsair\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\corsair\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\corsair\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "crystalmancer": {
+    "internal_name": "crystalmancer",
+    "display_name": "Crystalmancer",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\crystalmancer\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\crystalmancer\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\crystalmancer\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\crystalmancer\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\crystalmancer\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "cultist": {
+    "internal_name": "cultist",
+    "display_name": "Cultist",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\cultist\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\cultist\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\cultist\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\cultist\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\cultist\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "darkmoloch": {
+    "internal_name": "darkmoloch",
+    "display_name": "Darkmoloch",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "demonhunter": {
+    "internal_name": "demonhunter",
+    "display_name": "Demon Hunter",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\demonhunter\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\demonhunter\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\demonhunter\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\demonhunter\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\demonhunter\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "demonologist": {
+    "internal_name": "demonologist",
+    "display_name": "Demonologist",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\demonologist\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\demonologist\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\demonologist\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\demonologist\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\demonologist\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "drunkmaster": {
+    "internal_name": "drunkmaster",
+    "display_name": "Drunkmaster",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "dryad": {
+    "internal_name": "dryad",
+    "display_name": "Dryad",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\dryad\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\dryad\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\dryad\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\dryad\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\dryad\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "earthquake": {
+    "internal_name": "earthquake",
+    "display_name": "Earthquake",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "elementalgreen": {
+    "internal_name": "elementalgreen",
+    "display_name": "Elementalgreen",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "elementalice": {
+    "internal_name": "elementalice",
+    "display_name": "Elementalice",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "elmt": {
+    "internal_name": "elmt",
+    "display_name": "Elmt",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "engineer": {
+    "internal_name": "engineer",
+    "display_name": "Engineer",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\engineer\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\engineer\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\engineer\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\engineer\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\engineer\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "executioner": {
+    "internal_name": "executioner",
+    "display_name": "Executioner",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "firemage": {
+    "internal_name": "firemage",
+    "display_name": "Fire Mage",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "frankystein": {
+    "internal_name": "frankystein",
+    "display_name": "Frankystein",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "frost": {
+    "internal_name": "frost",
+    "display_name": "Frost",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\frost\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\frost\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\frost\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\frost\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\frost\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "frostbite": {
+    "internal_name": "frostbite",
+    "display_name": "Frostbite",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "gargoyle": {
+    "internal_name": "gargoyle",
+    "display_name": "Gargoyle",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\gargoyle\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\gargoyle\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\gargoyle\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\gargoyle\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\gargoyle\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "gin": {
+    "internal_name": "gin",
+    "display_name": "Gin",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\gin\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\gin\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\gin\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\gin\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\gin\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "goblin": {
+    "internal_name": "goblin",
+    "display_name": "Goblin",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\goblin\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\goblin\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\goblin\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\goblin\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\goblin\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "gphoenix": {
+    "internal_name": "gphoenix",
+    "display_name": "Gphoenix",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "grindstone": {
+    "internal_name": "grindstone",
+    "display_name": "Grindstone",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "gunslinger": {
+    "internal_name": "gunslinger",
+    "display_name": "Gunslinger",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "harlequin": {
+    "internal_name": "harlequin",
+    "display_name": "Harlequin",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\harlequin\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\harlequin\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\harlequin\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\harlequin\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\harlequin\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "headsman": {
+    "internal_name": "headsman",
+    "display_name": "Headsman",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "hex": {
+    "internal_name": "hex",
+    "display_name": "Hex",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\hex\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\hex\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\hex\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\hex\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\hex\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "hunter": {
+    "internal_name": "hunter",
+    "display_name": "Hunter",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\hunter\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\hunter\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\hunter\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\hunter\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\hunter\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "iconlevel2": {
+    "internal_name": "iconlevel2",
+    "display_name": "Iconlevel2",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\iconlevel2\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\iconlevel2\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\iconlevel2\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\iconlevel2\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\iconlevel2\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "iconlevel3": {
+    "internal_name": "iconlevel3",
+    "display_name": "Iconlevel3",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\iconlevel3\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\iconlevel3\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\iconlevel3\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\iconlevel3\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\iconlevel3\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "inquisitor": {
+    "internal_name": "inquisitor",
+    "display_name": "Inquisitor",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\inquisitor\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\inquisitor\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\inquisitor\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\inquisitor\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\inquisitor\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "item": {
+    "internal_name": "item",
+    "display_name": "Item",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "iteminfo": {
+    "internal_name": "iteminfo",
+    "display_name": "Iteminfo",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "ivy": {
+    "internal_name": "ivy",
+    "display_name": "Ivy",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\ivy\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\ivy\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\ivy\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\ivy\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\ivy\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "jinn": {
+    "internal_name": "jinn",
+    "display_name": "Jinn",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "jinx": {
+    "internal_name": "jinx",
+    "display_name": "Jinx",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "knightstatue": {
+    "internal_name": "knightstatue",
+    "display_name": "Knight Statue",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\knightstatue\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\knightstatue\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\knightstatue\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\knightstatue\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\knightstatue\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "kobold": {
+    "internal_name": "kobold",
+    "display_name": "Kobold",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\kobold\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\kobold\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\kobold\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\kobold\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\kobold\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "legendary": {
+    "internal_name": "legendary",
+    "display_name": "Legendary",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "level": {
+    "internal_name": "level",
+    "display_name": "Level",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "lightningmage": {
+    "internal_name": "lightningmage",
+    "display_name": "Lightning Mage",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "lockedwarning": {
+    "internal_name": "lockedwarning",
+    "display_name": "Lockedwarning",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "magecold": {
+    "internal_name": "magecold",
+    "display_name": "Magecold",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "magic": {
+    "internal_name": "magic",
+    "display_name": "Magic",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\magic\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\magic\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\magic\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\magic\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\magic\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "magicarcher": {
+    "internal_name": "magicarcher",
+    "display_name": "Magicarcher",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "masterdial": {
+    "internal_name": "masterdial",
+    "display_name": "Masterdial",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "may2024": {
+    "internal_name": "may2024",
+    "display_name": "May2024",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "mergepawnquest": {
+    "internal_name": "mergepawnquest",
+    "display_name": "Mergepawnquest",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "meteor": {
+    "internal_name": "meteor",
+    "display_name": "Meteor",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\meteor\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\meteor\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\meteor\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\meteor\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\meteor\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "mime": {
+    "internal_name": "mime",
+    "display_name": "Mime",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "minotaur": {
+    "internal_name": "minotaur",
+    "display_name": "Minotaur",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\minotaur\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\minotaur\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\minotaur\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\minotaur\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\minotaur\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "mirrordecks": {
+    "internal_name": "mirrordecks",
+    "display_name": "Mirrordecks",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "modificator": {
+    "internal_name": "modificator",
+    "display_name": "Modificator",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "monk": {
+    "internal_name": "monk",
+    "display_name": "Monk",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\monk\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\monk\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\monk\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\monk\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\monk\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "mushroom": {
+    "internal_name": "mushroom",
+    "display_name": "Mushroom",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\mushroom\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\mushroom\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\mushroom\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\mushroom\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\mushroom\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "must": {
+    "internal_name": "must",
+    "display_name": "Must",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "mysticalsword": {
+    "internal_name": "mysticalsword",
+    "display_name": "Mysticalsword",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "necromancer": {
+    "internal_name": "necromancer",
+    "display_name": "Necromancer",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "new": {
+    "internal_name": "new",
+    "display_name": "New",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "offer": {
+    "internal_name": "offer",
+    "display_name": "Offer",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "oscar": {
+    "internal_name": "oscar",
+    "display_name": "Oscar",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "other": {
+    "internal_name": "other",
+    "display_name": "Other",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "panda": {
+    "internal_name": "panda",
+    "display_name": "Panda",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\panda\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\panda\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\panda\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\panda\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\panda\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "pantheon": {
+    "internal_name": "pantheon",
+    "display_name": "Pantheon",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "pawn": {
+    "internal_name": "pawn",
+    "display_name": "Pawn",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "pawns": {
+    "internal_name": "pawns",
+    "display_name": "Pawns",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "pawnssummon": {
+    "internal_name": "pawnssummon",
+    "display_name": "Pawnssummon",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "periodic": {
+    "internal_name": "periodic",
+    "display_name": "Periodic",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "perk": {
+    "internal_name": "perk",
+    "display_name": "Perk",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "phoenix": {
+    "internal_name": "phoenix",
+    "display_name": "Phoenix",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "pierrot": {
+    "internal_name": "pierrot",
+    "display_name": "Pierrot",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "pirate": {
+    "internal_name": "pirate",
+    "display_name": "Pirate",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\pirate\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\pirate\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\pirate\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\pirate\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\pirate\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "plaguedoctor": {
+    "internal_name": "plaguedoctor",
+    "display_name": "Plague Doctor",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\plaguedoctor\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\plaguedoctor\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\plaguedoctor\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\plaguedoctor\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\plaguedoctor\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "poisondart": {
+    "internal_name": "poisondart",
+    "display_name": "Poisondart",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "poisonivy": {
+    "internal_name": "poisonivy",
+    "display_name": "Poisonivy",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "portalkeeper": {
+    "internal_name": "portalkeeper",
+    "display_name": "Portal Keeper",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\portalkeeper\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\portalkeeper\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\portalkeeper\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\portalkeeper\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\portalkeeper\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "portalmage": {
+    "internal_name": "portalmage",
+    "display_name": "Portal Mage",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "power": {
+    "internal_name": "power",
+    "display_name": "Power",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "priestess": {
+    "internal_name": "priestess",
+    "display_name": "Priestess",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\priestess\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\priestess\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\priestess\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\priestess\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\priestess\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "promo": {
+    "internal_name": "promo",
+    "display_name": "Promo",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "pvp": {
+    "internal_name": "pvp",
+    "display_name": "Pvp",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "pyrotechnic": {
+    "internal_name": "pyrotechnic",
+    "display_name": "Pyrotechnic",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\pyrotechnic\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\pyrotechnic\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\pyrotechnic\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\pyrotechnic\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\pyrotechnic\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "pyrotechnist": {
+    "internal_name": "pyrotechnist",
+    "display_name": "Pyrotechnist",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "reaper": {
+    "internal_name": "reaper",
+    "display_name": "Reaper",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\reaper\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\reaper\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\reaper\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\reaper\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\reaper\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "recieve": {
+    "internal_name": "recieve",
+    "display_name": "Recieve",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "redhood": {
+    "internal_name": "redhood",
+    "display_name": "Redhood",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\redhood\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\redhood\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\redhood\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\redhood\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\redhood\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "replay": {
+    "internal_name": "replay",
+    "display_name": "Replay",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "reward": {
+    "internal_name": "reward",
+    "display_name": "Reward",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "ridinghood": {
+    "internal_name": "ridinghood",
+    "display_name": "Riding Hood",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "robot": {
+    "internal_name": "robot",
+    "display_name": "Robot",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\robot\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\robot\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\robot\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\robot\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\robot\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "rogue": {
+    "internal_name": "rogue",
+    "display_name": "Rogue",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\rogue\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\rogue\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\rogue\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\rogue\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\rogue\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "rotation": {
+    "internal_name": "rotation",
+    "display_name": "Rotation",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "royaltrial": {
+    "internal_name": "royaltrial",
+    "display_name": "Royaltrial",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "scrapper": {
+    "internal_name": "scrapper",
+    "display_name": "Scrapper",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\scrapper\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\scrapper\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\scrapper\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\scrapper\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\scrapper\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "season": {
+    "internal_name": "season",
+    "display_name": "Season",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "season250": {
+    "internal_name": "season250",
+    "display_name": "Season250",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "select": {
+    "internal_name": "select",
+    "display_name": "Select",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "sentry": {
+    "internal_name": "sentry",
+    "display_name": "Sentry",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "shaman": {
+    "internal_name": "shaman",
+    "display_name": "Shaman",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\shaman\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\shaman\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\shaman\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\shaman\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\shaman\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "sharpshooter": {
+    "internal_name": "sharpshooter",
+    "display_name": "Sharpshooter",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\sharpshooter\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\sharpshooter\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\sharpshooter\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\sharpshooter\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\sharpshooter\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "shop": {
+    "internal_name": "shop",
+    "display_name": "Shop",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "slinger": {
+    "internal_name": "slinger",
+    "display_name": "Slinger",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "snowflacke": {
+    "internal_name": "snowflacke",
+    "display_name": "Snowflacke",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "snowflake": {
+    "internal_name": "snowflake",
+    "display_name": "Snowflake",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "soffer": {
+    "internal_name": "soffer",
+    "display_name": "Soffer",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\soffer\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\soffer\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\soffer\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\soffer\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\soffer\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "spiritmaster": {
+    "internal_name": "spiritmaster",
+    "display_name": "Spirit Master",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "spring": {
+    "internal_name": "spring",
+    "display_name": "Spring",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "star": {
+    "internal_name": "star",
+    "display_name": "Star",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "stasis": {
+    "internal_name": "stasis",
+    "display_name": "Stasis",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\stasis\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\stasis\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\stasis\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\stasis\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\stasis\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "summoner": {
+    "internal_name": "summoner",
+    "display_name": "Summoner",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\summoner\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\summoner\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\summoner\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\summoner\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\summoner\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "summonpawn": {
+    "internal_name": "summonpawn",
+    "display_name": "Summonpawn",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "suumon": {
+    "internal_name": "suumon",
+    "display_name": "Suumon",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "sword": {
+    "internal_name": "sword",
+    "display_name": "Sword",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\sword\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\sword\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\sword\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\sword\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\sword\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "synergy": {
+    "internal_name": "synergy",
+    "display_name": "Synergy",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "target": {
+    "internal_name": "target",
+    "display_name": "Target",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "temporary": {
+    "internal_name": "temporary",
+    "display_name": "Temporary",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "tesla": {
+    "internal_name": "tesla",
+    "display_name": "Tesla",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\tesla\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\tesla\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\tesla\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\tesla\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\tesla\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "thundercaller": {
+    "internal_name": "thundercaller",
+    "display_name": "Thundercaller",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "thunderer": {
+    "internal_name": "thunderer",
+    "display_name": "Thunderer",
+    "status": "NOT_FOUND",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "title": {
+    "internal_name": "title",
+    "display_name": "Title",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "tournament": {
+    "internal_name": "tournament",
+    "display_name": "Tournament",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "trapper": {
+    "internal_name": "trapper",
+    "display_name": "Trapper",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\trapper\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\trapper\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\trapper\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\trapper\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\trapper\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "treant": {
+    "internal_name": "treant",
+    "display_name": "Treant",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "treasurehunter": {
+    "internal_name": "treasurehunter",
+    "display_name": "Treasurehunter",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "tutorial": {
+    "internal_name": "tutorial",
+    "display_name": "Tutorial",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "twins": {
+    "internal_name": "twins",
+    "display_name": "Twins",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "type": {
+    "internal_name": "type",
+    "display_name": "Type",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "upgrade": {
+    "internal_name": "upgrade",
+    "display_name": "Upgrade",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "used": {
+    "internal_name": "used",
+    "display_name": "Used",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "usepoweruppawn": {
+    "internal_name": "usepoweruppawn",
+    "display_name": "Usepoweruppawn",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "valkyrie": {
+    "internal_name": "valkyrie",
+    "display_name": "Valkyrie",
+    "status": "AMBIGUOUS",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\valkyrie\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\valkyrie\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\valkyrie\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\valkyrie\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\valkyrie\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "vampire": {
+    "internal_name": "vampire",
+    "display_name": "Vampire",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\vampire\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\vampire\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\vampire\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\vampire\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\vampire\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "warning": {
+    "internal_name": "warning",
+    "display_name": "Warning",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "week": {
+    "internal_name": "week",
+    "display_name": "Week",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "weekly": {
+    "internal_name": "weekly",
+    "display_name": "Weekly",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "windarcher": {
+    "internal_name": "windarcher",
+    "display_name": "Wind Archer",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\windarcher\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\windarcher\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\windarcher\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\windarcher\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\windarcher\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "winpvp": {
+    "internal_name": "winpvp",
+    "display_name": "Winpvp",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "wins": {
+    "internal_name": "wins",
+    "display_name": "Wins",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "winwithpawn": {
+    "internal_name": "winwithpawn",
+    "display_name": "Winwithpawn",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "witch": {
+    "internal_name": "witch",
+    "display_name": "Witch",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\witch\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\witch\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\witch\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\witch\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\witch\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "witchdoctor": {
+    "internal_name": "witchdoctor",
+    "display_name": "Witchdoctor",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "with": {
+    "internal_name": "with",
+    "display_name": "With",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "wukong": {
+    "internal_name": "wukong",
+    "display_name": "Wukong",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "year": {
+    "internal_name": "year",
+    "display_name": "Year",
+    "status": "AMBIGUOUS",
+    "reference_assets": [],
+    "has_visual_template": false,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  },
+  "zealot": {
+    "internal_name": "zealot",
+    "display_name": "Zealot",
+    "status": "VERIFIED",
+    "reference_assets": [
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\zealot\\reference.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\zealot\\reference_nobg.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\zealot\\reference_crop.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\zealot\\reference_gray.png",
+      "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\dataset\\game_assets\\units\\zealot\\reference_edges.png"
+    ],
+    "has_visual_template": true,
+    "category": "Pawn",
+    "library_version": "v1.0.0-RR"
+  }
+}

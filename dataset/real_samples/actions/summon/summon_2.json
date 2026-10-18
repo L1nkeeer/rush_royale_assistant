@@ -1,0 +1,10 @@
+{
+  "action": "SUMMON",
+  "match_id": "match_20260913_130245_4c6a88",
+  "timestamp": 1789293767.9733133,
+  "target_cell": "A1",
+  "unit_type": "Harlequin",
+  "rank_after": 1,
+  "screenshot_before": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_130245_4c6a88\\before_1789293767974.jpg",
+  "screenshot_after": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_130245_4c6a88\\after_1789293767976.jpg"
+}

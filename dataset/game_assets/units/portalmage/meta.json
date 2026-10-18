@@ -1,0 +1,13 @@
+{
+  "unit": "portalmage",
+  "library_version": "v1.0.0-RR",
+  "source_asset": "Assets/Sprites/Ui/common/PlayerVisual/Avatars/Avatar_Global_Event_Season26/Avatar_26_season_GE_PortalMage_Hand1-1.png",
+  "representations": [
+    "reference.png",
+    "reference_nobg.png",
+    "reference_crop.png",
+    "reference_gray.png",
+    "reference_edges.png"
+  ],
+  "timestamp": 1789330786.7843332
+}

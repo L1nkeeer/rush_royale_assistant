@@ -1,0 +1,259 @@
+{
+  "timestamp": 1791455690863,
+  "frame_file": "frame.png",
+  "status": "PENDING_MANUAL_REVIEW",
+  "cells": [
+    {
+      "cell": "A1",
+      "occupied": true,
+      "proposed_unit": "Clock",
+      "proposed_rank": 2,
+      "confidence": 0.95,
+      "image_file": "A1__candidate-clock__rank-2__conf-95.png",
+      "source_bbox": [
+        111,
+        597,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        105,
+        591,
+        82,
+        81
+      ],
+      "reviewed": false
+    },
+    {
+      "cell": "A2",
+      "occupied": true,
+      "proposed_unit": "Witch",
+      "proposed_rank": 1,
+      "confidence": 0.98,
+      "image_file": "A2__candidate-witch__rank-1__conf-98.png",
+      "source_bbox": [
+        189,
+        597,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        183,
+        591,
+        82,
+        81
+      ],
+      "reviewed": false
+    },
+    {
+      "cell": "A3",
+      "occupied": true,
+      "proposed_unit": "Shaman",
+      "proposed_rank": 1,
+      "confidence": 1.0,
+      "image_file": "A3__candidate-shaman__rank-1__conf-100.png",
+      "source_bbox": [
+        267,
+        597,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        261,
+        591,
+        82,
+        81
+      ],
+      "reviewed": false
+    },
+    {
+      "cell": "A4",
+      "occupied": true,
+      "proposed_unit": "ColdMage",
+      "proposed_rank": 7,
+      "confidence": 1.0,
+      "image_file": "A4__candidate-coldmage__rank-7__conf-100.png",
+      "source_bbox": [
+        346,
+        597,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        340,
+        591,
+        82,
+        81
+      ],
+      "reviewed": false
+    },
+    {
+      "cell": "B1",
+      "occupied": true,
+      "proposed_unit": "ColdMage",
+      "proposed_rank": 4,
+      "confidence": 0.94,
+      "image_file": "B1__candidate-coldmage__rank-4__conf-94.png",
+      "source_bbox": [
+        111,
+        674,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        105,
+        668,
+        82,
+        81
+      ],
+      "reviewed": false
+    },
+    {
+      "cell": "B2",
+      "occupied": true,
+      "proposed_unit": "Witch",
+      "proposed_rank": 7,
+      "confidence": 1.0,
+      "image_file": "B2__candidate-witch__rank-7__conf-100.png",
+      "source_bbox": [
+        189,
+        674,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        183,
+        668,
+        82,
+        81
+      ],
+      "reviewed": false
+    },
+    {
+      "cell": "B3",
+      "occupied": true,
+      "proposed_unit": "Clock",
+      "proposed_rank": 2,
+      "confidence": 1.0,
+      "image_file": "B3__candidate-clock__rank-2__conf-100.png",
+      "source_bbox": [
+        267,
+        674,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        261,
+        668,
+        82,
+        81
+      ],
+      "reviewed": false
+    },
+    {
+      "cell": "B4",
+      "occupied": true,
+      "proposed_unit": "Witch",
+      "proposed_rank": 1,
+      "confidence": 1.0,
+      "image_file": "B4__candidate-witch__rank-1__conf-100.png",
+      "source_bbox": [
+        346,
+        674,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        340,
+        668,
+        82,
+        81
+      ],
+      "reviewed": false
+    },
+    {
+      "cell": "B5",
+      "occupied": true,
+      "proposed_unit": "Witch",
+      "proposed_rank": 2,
+      "confidence": 0.99,
+      "image_file": "B5__candidate-witch__rank-2__conf-99.png",
+      "source_bbox": [
+        424,
+        674,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        418,
+        668,
+        82,
+        81
+      ],
+      "reviewed": false
+    },
+    {
+      "cell": "C1",
+      "occupied": true,
+      "proposed_unit": "Clock",
+      "proposed_rank": 1,
+      "confidence": 0.97,
+      "image_file": "C1__candidate-clock__rank-1__conf-97.png",
+      "source_bbox": [
+        111,
+        751,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        105,
+        745,
+        82,
+        81
+      ],
+      "reviewed": false
+    },
+    {
+      "cell": "C2",
+      "occupied": true,
+      "proposed_unit": "Shaman",
+      "proposed_rank": 1,
+      "confidence": 1.0,
+      "image_file": "C2__candidate-shaman__rank-1__conf-100.png",
+      "source_bbox": [
+        189,
+        751,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        183,
+        745,
+        82,
+        81
+      ],
+      "reviewed": false
+    },
+    {
+      "cell": "C4",
+      "occupied": true,
+      "proposed_unit": "ColdMage",
+      "proposed_rank": 1,
+      "confidence": 1.0,
+      "image_file": "C4__candidate-coldmage__rank-1__conf-100.png",
+      "source_bbox": [
+        346,
+        751,
+        70,
+        69
+      ],
+      "crop_bbox": [
+        340,
+        745,
+        82,
+        81
+      ],
+      "reviewed": false
+    }
+  ]
+}

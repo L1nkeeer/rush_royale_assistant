@@ -1,0 +1,476 @@
+{
+  "abilities": {
+    "internal_name": "abilities",
+    "display_name": "Abilities",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "achievement": {
+    "internal_name": "achievement",
+    "display_name": "Achievement",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "alternative": {
+    "internal_name": "alternative",
+    "display_name": "Alternative",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "another": {
+    "internal_name": "another",
+    "display_name": "Another",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "archeress": {
+    "internal_name": "archeress",
+    "display_name": "Archeress",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "battlecry": {
+    "internal_name": "battlecry",
+    "display_name": "Battlecry",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "bestie": {
+    "internal_name": "bestie",
+    "display_name": "Bestie",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "brother": {
+    "internal_name": "brother",
+    "display_name": "Brother",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "cant": {
+    "internal_name": "cant",
+    "display_name": "Cant",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "deathwave": {
+    "internal_name": "deathwave",
+    "display_name": "Deathwave",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "defender": {
+    "internal_name": "defender",
+    "display_name": "Defender",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "demon": {
+    "internal_name": "demon",
+    "display_name": "Demon",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "description": {
+    "internal_name": "description",
+    "display_name": "Description",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "dragon": {
+    "internal_name": "dragon",
+    "display_name": "Dragon",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "duck": {
+    "internal_name": "duck",
+    "display_name": "Duck",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "elementalist": {
+    "internal_name": "elementalist",
+    "display_name": "Elementalist",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "elmt": {
+    "internal_name": "elmt",
+    "display_name": "Elmt",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "empty": {
+    "internal_name": "empty",
+    "display_name": "Empty",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "epic": {
+    "internal_name": "epic",
+    "display_name": "Epic",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "equipment": {
+    "internal_name": "equipment",
+    "display_name": "Equipment",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "exchange": {
+    "internal_name": "exchange",
+    "display_name": "Exchange",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "expedition": {
+    "internal_name": "expedition",
+    "display_name": "Expedition",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "fragment": {
+    "internal_name": "fragment",
+    "display_name": "Fragment",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "fragments": {
+    "internal_name": "fragments",
+    "display_name": "Fragments",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "future": {
+    "internal_name": "future",
+    "display_name": "Future",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "gadget": {
+    "internal_name": "gadget",
+    "display_name": "Gadget",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "gambler": {
+    "internal_name": "gambler",
+    "display_name": "Gambler",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "get": {
+    "internal_name": "get",
+    "display_name": "Get",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "glboalevent": {
+    "internal_name": "glboalevent",
+    "display_name": "Glboalevent",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "globalevent": {
+    "internal_name": "globalevent",
+    "display_name": "Globalevent",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "hero": {
+    "internal_name": "hero",
+    "display_name": "Hero",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "heroes": {
+    "internal_name": "heroes",
+    "display_name": "Heroes",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "heroic": {
+    "internal_name": "heroic",
+    "display_name": "Heroic",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "heroinfo": {
+    "internal_name": "heroinfo",
+    "display_name": "Heroinfo",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "herotoken": {
+    "internal_name": "herotoken",
+    "display_name": "Herotoken",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "heroupgrade": {
+    "internal_name": "heroupgrade",
+    "display_name": "Heroupgrade",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "hire": {
+    "internal_name": "hire",
+    "display_name": "Hire",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "inventory": {
+    "internal_name": "inventory",
+    "display_name": "Inventory",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "item": {
+    "internal_name": "item",
+    "display_name": "Item",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "legendary": {
+    "internal_name": "legendary",
+    "display_name": "Legendary",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "leveling": {
+    "internal_name": "leveling",
+    "display_name": "Leveling",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "lobby": {
+    "internal_name": "lobby",
+    "display_name": "Lobby",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "majorgrom": {
+    "internal_name": "majorgrom",
+    "display_name": "Majorgrom",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "mantle": {
+    "internal_name": "mantle",
+    "display_name": "Mantle",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "mary": {
+    "internal_name": "mary",
+    "display_name": "Mary",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "mermaid": {
+    "internal_name": "mermaid",
+    "display_name": "Mermaid",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "morale": {
+    "internal_name": "morale",
+    "display_name": "Morale",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "necromancer": {
+    "internal_name": "necromancer",
+    "display_name": "Necromancer",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "necromant": {
+    "internal_name": "necromant",
+    "display_name": "Necromant",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "new": {
+    "internal_name": "new",
+    "display_name": "New",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "offer": {
+    "internal_name": "offer",
+    "display_name": "Offer",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "pacman": {
+    "internal_name": "pacman",
+    "display_name": "Pacman",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "parameter": {
+    "internal_name": "parameter",
+    "display_name": "Parameter",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "passive": {
+    "internal_name": "passive",
+    "display_name": "Passive",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "periodic": {
+    "internal_name": "periodic",
+    "display_name": "Periodic",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "play": {
+    "internal_name": "play",
+    "display_name": "Play",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "points": {
+    "internal_name": "points",
+    "display_name": "Points",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "popup": {
+    "internal_name": "popup",
+    "display_name": "Popup",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "profile": {
+    "internal_name": "profile",
+    "display_name": "Profile",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "promo": {
+    "internal_name": "promo",
+    "display_name": "Promo",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "rare": {
+    "internal_name": "rare",
+    "display_name": "Rare",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "reform": {
+    "internal_name": "reform",
+    "display_name": "Reform",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "reward": {
+    "internal_name": "reward",
+    "display_name": "Reward",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "season": {
+    "internal_name": "season",
+    "display_name": "Season",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "seed": {
+    "internal_name": "seed",
+    "display_name": "Seed",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "send": {
+    "internal_name": "send",
+    "display_name": "Send",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "share": {
+    "internal_name": "share",
+    "display_name": "Share",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "shop": {
+    "internal_name": "shop",
+    "display_name": "Shop",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "slot": {
+    "internal_name": "slot",
+    "display_name": "Slot",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "snowflacke": {
+    "internal_name": "snowflacke",
+    "display_name": "Snowflacke",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "snowflake": {
+    "internal_name": "snowflake",
+    "display_name": "Snowflake",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "special": {
+    "internal_name": "special",
+    "display_name": "Special",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "stealer": {
+    "internal_name": "stealer",
+    "display_name": "Stealer",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "title": {
+    "internal_name": "title",
+    "display_name": "Title",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "token": {
+    "internal_name": "token",
+    "display_name": "Token",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "tooltip": {
+    "internal_name": "tooltip",
+    "display_name": "Tooltip",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "trainer": {
+    "internal_name": "trainer",
+    "display_name": "Trainer",
+    "status": "VERIFIED",
+    "category": "Hero"
+  },
+  "win": {
+    "internal_name": "win",
+    "display_name": "Win",
+    "status": "AMBIGUOUS",
+    "category": "Hero"
+  },
+  "zeus": {
+    "internal_name": "zeus",
+    "display_name": "Zeus",
+    "status": "VERIFIED",
+    "category": "Hero"
+  }
+}

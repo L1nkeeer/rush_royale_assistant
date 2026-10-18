@@ -1,0 +1,13 @@
+{
+  "unit": "soffer",
+  "library_version": "v1.0.0-RR",
+  "source_asset": "Assets/Sprites/Ui/lobby/Offers/LobbyPlates/LobbyIconCardPawnsOffer_Arrow.png",
+  "representations": [
+    "reference.png",
+    "reference_nobg.png",
+    "reference_crop.png",
+    "reference_gray.png",
+    "reference_edges.png"
+  ],
+  "timestamp": 1792283961.363934
+}

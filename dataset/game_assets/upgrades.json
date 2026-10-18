@@ -1,0 +1,32 @@
+{
+  "1": {
+    "level": 1,
+    "label": "Power-up 1",
+    "symbol": "U1",
+    "mana_cost_tier": 100
+  },
+  "2": {
+    "level": 2,
+    "label": "Power-up 2",
+    "symbol": "U2",
+    "mana_cost_tier": 200
+  },
+  "3": {
+    "level": 3,
+    "label": "Power-up 3",
+    "symbol": "U3",
+    "mana_cost_tier": 300
+  },
+  "4": {
+    "level": 4,
+    "label": "Power-up 4",
+    "symbol": "U4",
+    "mana_cost_tier": 400
+  },
+  "5": {
+    "level": 5,
+    "label": "Power-up 5",
+    "symbol": "U5",
+    "mana_cost_tier": 500
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "action": "SUMMON",
+  "match_id": "match_20260913_131108_e913af",
+  "timestamp": 1789294594.3367772,
+  "target_cell": "A1",
+  "unit_type": "Dryad",
+  "rank_after": 1,
+  "screenshot_before": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_131108_e913af\\before_1789294594337.jpg",
+  "screenshot_after": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_131108_e913af\\after_1789294594340.jpg"
+}

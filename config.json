@@ -1,0 +1,82 @@
+{
+  "current_mode": "SHADOW",
+  "capture_source": "REAL_GAME",
+  "deck_units": [
+    "shaman",
+    "witch",
+    "clock",
+    "coldmage",
+    "priestess"
+  ],
+  "classifier_model": "mobilenet",
+  "auto_mode_enabled": false,
+  "auto_summon_enabled": true,
+  "merge_mode": "AUTO",
+  "target_window_title": "Rush Royale",
+  "capture_interval_ms": 250,
+  "capture_backend": "AUTO",
+  "display_debug_overlay": false,
+  "save_rolling_buffer": true,
+  "rolling_buffer_seconds": 5.0,
+  "confidence_threshold": 0.7,
+  "min_cell_contour_area": 400,
+  "window_width": 1280,
+  "window_height": 979,
+  "window_x": 626,
+  "window_y": 0,
+  "window_maximized": false,
+  "ui_mode": "FULL_DASHBOARD",
+  "preview_fps": 30,
+  "vision_fps": 15,
+  "ai_fps": 5,
+  "base_dir": ".",
+  "data_dir": "data",
+  "dataset_dir": "dataset",
+  "review_samples_dir": "dataset\\real_samples\\review_candidates",
+  "db_name": "assistant_history.sqlite3",
+  "screenshots_dirname": "screenshots",
+  "calibration": {
+    "board_top_left_x": 0.178,
+    "board_top_left_y": 0.588,
+    "board_width": 0.651,
+    "board_height": 0.23,
+    "rows": 3,
+    "cols": 5,
+    "mana_roi": [
+      0.16,
+      0.825,
+      0.24,
+      0.06
+    ],
+    "summon_roi": [
+      0.525,
+      0.852,
+      0.11,
+      0.04
+    ],
+    "wave_roi": [
+      0.28,
+      0.515,
+      0.42,
+      0.058
+    ],
+    "hero_roi": [
+      0.795,
+      0.908,
+      0.163,
+      0.083
+    ],
+    "deck_cards_roi": [
+      0.037,
+      0.897,
+      0.747,
+      0.095
+    ],
+    "enemy_track_roi": [
+      0.005,
+      0.584,
+      0.166,
+      0.242
+    ]
+  }
+}

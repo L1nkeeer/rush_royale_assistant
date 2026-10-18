@@ -1,0 +1,307 @@
+"""
+Configuration module for Rush Royale Game Assistant.
+Manages global settings, calibration coordinates, capture preferences, and persistence paths.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from dataclasses import asdict, dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import Tuple
+
+
+_SOURCE_ROOT = Path(__file__).resolve().parent.parent
+
+
+def resource_root() -> Path:
+    """Root containing bundled read-only application resources."""
+    bundled = getattr(sys, "_MEIPASS", None)
+    return Path(bundled) if bundled else _SOURCE_ROOT
+
+
+def application_root() -> Path:
+    """Writable folder beside the EXE, or the source tree in Python mode."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return _SOURCE_ROOT
+
+
+def default_config_path() -> Path:
+    return application_root() / "config.json"
+
+
+def ensure_runtime_dataset() -> Path:
+    """Copies bundled templates to a writable EXE-side dataset on first run."""
+    target = application_root() / "dataset"
+    if getattr(sys, "frozen", False) and not target.exists():
+        source = resource_root() / "dataset"
+        if source.exists():
+            shutil.copytree(source, target)
+    return target
+
+
+class AssistantMode(str, Enum):
+    OBSERVE = "OBSERVE"
+    SHADOW = "SHADOW"
+    ANALYSIS = "ANALYSIS"
+    COACH = "COACH"
+    AUTO = "AUTO"
+
+
+class CaptureSource(str, Enum):
+    REAL_GAME = "REAL_GAME"
+    MOCK_SIMULATOR = "MOCK_SIMULATOR"
+
+
+class UIMode(str, Enum):
+    FULL_DASHBOARD = "FULL_DASHBOARD"
+    COMPACT = "COMPACT"
+    GAME_VIEW = "GAME_VIEW"
+
+
+class MergeMode(str, Enum):
+    MANUAL = "MANUAL"        # Only show recommendations/arrows; no mouse automation
+    SEMI_AUTO = "SEMI_AUTO"  # Merge on user keypress/button (Space / F8)
+    AUTO = "AUTO"            # Full automatic merging (F9)
+
+
+@dataclass
+class BoardCalibration:
+    """
+    Normalized relative coordinates (0.0 to 1.0) within the game viewport.
+    Allows resolution and aspect-ratio independent board localization.
+    Rush Royale player board has 3 rows and 5 columns (15 cells).
+    """
+    # Relative bounding box of the entire 3x5 player grid inside game viewport
+    board_top_left_x: float = 0.178
+    board_top_left_y: float = 0.588
+    board_width: float = 0.651
+    board_height: float = 0.230
+
+    # Grid specifications
+    rows: int = 3
+    cols: int = 5
+
+    # Other HUD elements relative coordinates
+    # Mana flask area (bottom center-left)
+    # Covers the mana text plus a small horizontal layout shift between
+    # PrintWindow/DXGI captures (the text moves ~15–20 px at 590×1009).
+    mana_roi: Tuple[float, float, float, float] = (0.16, 0.825, 0.24, 0.06)  # (x, y, w, h) tight pill bounds
+    # Summon button (bottom center)
+    summon_roi: Tuple[float, float, float, float] = (0.525, 0.852, 0.110, 0.040)
+    # Wave / boss timer (top center)
+    # Includes the timer, boss name, and portrait on the right edge.
+    wave_roi: Tuple[float, float, float, float] = (0.28, 0.515, 0.42, 0.058)
+    # Hero avatar & ability (bottom right)
+    hero_roi: Tuple[float, float, float, float] = (0.795, 0.908, 0.163, 0.083)
+    # Deck upgrade cards (5 cards along bottom edge)
+    deck_cards_roi: Tuple[float, float, float, float] = (0.037, 0.897, 0.747, 0.095)
+    # Enemy track (path between player gate and monster spawn)
+    enemy_track_roi: Tuple[float, float, float, float] = (0.005, 0.584, 0.166, 0.242)
+
+
+@dataclass
+class AssistantConfig:
+    # Operating Mode
+    current_mode: AssistantMode = AssistantMode.OBSERVE
+    capture_source: CaptureSource = CaptureSource.REAL_GAME
+    deck_units: list[str] = field(default_factory=list)
+    # Selects the ONNX unit classifier without changing code: unitcnn or mobilenet.
+    classifier_model: str = "unitcnn"
+    auto_mode_enabled: bool = False  # Strictly disabled by default
+    auto_summon_enabled: bool = True  # Automatically summon units in AUTO mode when mana is ready
+    merge_mode: MergeMode = MergeMode.MANUAL  # MANUAL (tips only), SEMI_AUTO (on key/button), AUTO (full bot)
+    # GUI tests and embedded callers can disable persistence explicitly.
+    save_on_close: bool = field(default=True, repr=False, compare=False)
+
+    # Capture Settings
+    target_window_title: str = "Rush Royale"
+    capture_interval_ms: int = 250  # Sample every 250ms (~4 FPS for stable CV)
+    capture_backend: str = "AUTO"  # "AUTO", "DXGI", "PrintWindow"
+    display_debug_overlay: bool = False  # Off by default to avoid screen obstruction
+    save_rolling_buffer: bool = True
+    rolling_buffer_seconds: float = 5.0
+
+    # Vision & Thresholds
+    confidence_threshold: float = 0.70
+    min_cell_contour_area: int = 400
+
+    # Window Geometry & UI State (Persisted)
+    window_width: int = 1280
+    window_height: int = 800
+    window_x: int = -1
+    window_y: int = -1
+    window_maximized: bool = False
+    ui_mode: UIMode = UIMode.FULL_DASHBOARD
+
+    # Multi-Threaded Pipeline Rates (FPS)
+    capture_fps: int = 60
+    preview_fps: int = 60
+    vision_fps: int = 15
+    ai_fps: int = 5
+
+    # Paths
+    base_dir: Path = field(default_factory=application_root)
+    data_dir: Path = field(default_factory=lambda: application_root() / "data")
+    dataset_dir: Path = field(default_factory=lambda: resource_root() / "dataset")
+    # Review samples stay beside the project dataset, or custom review folder if configured.
+    review_samples_dir: Path = field(
+        default_factory=lambda: application_root() / "dataset" / "real_samples" / "review_candidates"
+    )
+    db_name: str = "assistant_history.sqlite3"
+    screenshots_dirname: str = "screenshots"
+
+    # Calibration
+    calibration: BoardCalibration = field(default_factory=BoardCalibration)
+
+    @property
+    def is_mock(self) -> bool:
+        return self.capture_source == CaptureSource.MOCK_SIMULATOR
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / self.db_name
+
+    @property
+    def screenshots_dir(self) -> Path:
+        p = self.data_dir / self.screenshots_dirname
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def save(self, config_path: Path | None = None) -> None:
+        requested_path = config_path
+        if config_path is None:
+            config_path = default_config_path()
+
+        # Never let a GUI test or another ephemeral caller overwrite the
+        # user's persistent project config through MainWindow.closeEvent.
+        # Explicit saves to a caller-provided path remain allowed.
+        if requested_path is None:
+            base_text = str(self.base_dir).lower()
+            if "pytest-of-" in base_text or "\\temp\\" in base_text:
+                return
+
+        def _serialize_path(p: Path, root: Path) -> str:
+            """Returns a portable relative string when *p* lives inside *root*."""
+            try:
+                rp = p.resolve()
+                rr = root.resolve()
+                if rp == rr:
+                    return "."
+                if rp.is_relative_to(rr):
+                    return str(rp.relative_to(rr))
+            except (ValueError, OSError):
+                pass
+            return str(p)
+
+        data = asdict(self)
+        data.pop("save_on_close", None)
+        data["current_mode"] = self.current_mode.value
+        data["capture_source"] = self.capture_source.value
+        data["ui_mode"] = self.ui_mode.value
+        data["merge_mode"] = self.merge_mode.value
+
+        # Write portable relative paths when the project lives at the
+        # standard application_root() location.  Tests using tmp_path have
+        # a different base_dir and keep absolute paths to stay isolated.
+        app_root = application_root()
+        if self.base_dir.resolve() == app_root.resolve():
+            data["base_dir"] = _serialize_path(self.base_dir, app_root)
+            data["data_dir"] = _serialize_path(self.data_dir, app_root)
+            data["dataset_dir"] = _serialize_path(self.dataset_dir, app_root)
+            data["review_samples_dir"] = _serialize_path(self.review_samples_dir, app_root)
+        else:
+            data["base_dir"] = str(self.base_dir)
+            data["data_dir"] = str(self.data_dir)
+            data["dataset_dir"] = str(self.dataset_dir)
+            data["review_samples_dir"] = str(self.review_samples_dir)
+
+        with open(config_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+
+    @classmethod
+    def load(cls, config_path: Path | None = None) -> AssistantConfig:
+        if config_path is None:
+            config_path = default_config_path()
+
+        if not config_path.exists():
+            instance = cls()
+            if getattr(sys, "frozen", False):
+                instance.base_dir = application_root()
+                instance.data_dir = application_root() / "data"
+                instance.dataset_dir = ensure_runtime_dataset()
+            instance.save(config_path)
+            return instance
+
+        try:
+            with open(config_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+
+            calib_data = data.pop("calibration", {})
+            calib = BoardCalibration(**calib_data)
+
+            data["current_mode"] = AssistantMode(data.get("current_mode", "OBSERVE"))
+            data["capture_source"] = CaptureSource(data.get("capture_source", "REAL_GAME"))
+            data["ui_mode"] = UIMode(data.get("ui_mode", "FULL_DASHBOARD"))
+            data["merge_mode"] = MergeMode(data.get("merge_mode", "MANUAL"))
+            backend_raw = str(data.get("capture_backend", "AUTO")).strip()
+            if backend_raw.upper() in ("AUTO", "DXGI", "PRINTWINDOW"):
+                data["capture_backend"] = "PrintWindow" if backend_raw.upper() == "PRINTWINDOW" else backend_raw.upper()
+            else:
+                data["capture_backend"] = "AUTO"
+            base_raw = data.get("base_dir")
+            if not base_raw or base_raw == ".":
+                app_base = application_root()
+            else:
+                p = Path(base_raw)
+                if p.is_absolute() and not p.exists():
+                    app_base = application_root()
+                else:
+                    app_base = p if p.is_absolute() else (application_root() / p).resolve()
+            data["base_dir"] = app_base
+
+            data_raw = data.get("data_dir")
+            if not data_raw or data_raw == "data":
+                data["data_dir"] = app_base / "data"
+            else:
+                p = Path(data_raw)
+                if p.is_absolute() and not p.parent.exists():
+                    data["data_dir"] = app_base / "data"
+                else:
+                    data["data_dir"] = p if p.is_absolute() else (app_base / p).resolve()
+
+            dataset_raw = data.get("dataset_dir")
+            if not dataset_raw or dataset_raw == "dataset":
+                data["dataset_dir"] = resource_root() / "dataset"
+            else:
+                p = Path(dataset_raw)
+                if p.is_absolute() and not p.parent.exists():
+                    data["dataset_dir"] = resource_root() / "dataset"
+                else:
+                    data["dataset_dir"] = p if p.is_absolute() else (app_base / p).resolve()
+
+            review_raw = data.get("review_samples_dir")
+            if not review_raw:
+                data["review_samples_dir"] = data["dataset_dir"] / "real_samples" / "review_candidates"
+            else:
+                p = Path(review_raw)
+                if p.is_absolute() and not p.parent.exists():
+                    data["review_samples_dir"] = data["dataset_dir"] / "real_samples" / "review_candidates"
+                else:
+                    data["review_samples_dir"] = p if p.is_absolute() else (app_base / p).resolve()
+
+            if getattr(sys, "frozen", False):
+                # Ignore development-machine absolute paths stored in the seed
+                # config. Runtime data stays beside the EXE, while bundled CV
+                # templates are loaded from PyInstaller's resource directory.
+                data["base_dir"] = application_root()
+                data["data_dir"] = application_root() / "data"
+                data["dataset_dir"] = ensure_runtime_dataset()
+
+            return cls(calibration=calib, **data)
+        except Exception:
+            return cls()

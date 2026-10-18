@@ -1,0 +1,13 @@
+{
+  "unit": "offer",
+  "library_version": "v1.0.0-RR",
+  "source_asset": "Assets/Sprites/Ui/lobby/Offers/ShopPlates/All_Pawn_offer_big.png",
+  "representations": [
+    "reference.png",
+    "reference_nobg.png",
+    "reference_crop.png",
+    "reference_gray.png",
+    "reference_edges.png"
+  ],
+  "timestamp": 1789330795.786522
+}

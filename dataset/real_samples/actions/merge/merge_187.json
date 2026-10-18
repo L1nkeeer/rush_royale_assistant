@@ -1,0 +1,14 @@
+{
+  "action": "MERGE",
+  "match_id": "match_20260913_131748_578203",
+  "timestamp": 1789294683.6363826,
+  "source_cell": "A3",
+  "target_cell": "B1",
+  "unit_type": "DemonHunter",
+  "rank_before": 2,
+  "rank_after": 3,
+  "mana_before": 100,
+  "mana_after": 100,
+  "screenshot_before": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_131748_578203\\before_1789294683636.jpg",
+  "screenshot_after": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_131748_578203\\after_1789294683639.jpg"
+}

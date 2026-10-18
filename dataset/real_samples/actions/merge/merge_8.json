@@ -1,0 +1,14 @@
+{
+  "action": "MERGE",
+  "match_id": "match_20260913_130757_532263",
+  "timestamp": 1789294095.7675886,
+  "source_cell": "A2",
+  "target_cell": "A3",
+  "unit_type": "Harlequin",
+  "rank_before": 2,
+  "rank_after": 3,
+  "mana_before": 100,
+  "mana_after": 100,
+  "screenshot_before": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_130757_532263\\before_1789294095767.jpg",
+  "screenshot_after": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_130757_532263\\after_1789294095769.jpg"
+}

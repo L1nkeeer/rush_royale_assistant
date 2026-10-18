@@ -1,0 +1,13 @@
+{
+  "unit": "scontent",
+  "library_version": "v1.0.0-RR",
+  "source_asset": "Assets/Sprites/Ui/lobby/Chests/PawnsContent/roulette_chest_sup.png",
+  "representations": [
+    "reference.png",
+    "reference_nobg.png",
+    "reference_crop.png",
+    "reference_gray.png",
+    "reference_edges.png"
+  ],
+  "timestamp": 1789330796.0684707
+}

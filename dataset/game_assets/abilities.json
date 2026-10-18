@@ -1,0 +1,38 @@
+{
+  " target and a few monsters in a small radius to the start of the path; the probability of teleporting": {
+    "name": "the same target again is greatly",
+    "key": " target and a few monsters in a small radius to the start of the path; the probability of teleporting"
+  },
+  "al effect after spending</color> <color=#2b83e7>80</color> <color=#ff7e00>ability points:</color> Units in the": {
+    "name": "<color=#2b83e7>wind tiles</color",
+    "key": "al effect after spending</color> <color=#2b83e7>80</color> <color=#ff7e00>ability points:</color> Units in the"
+  },
+  "83e7>80</color> <color=#ff7e00>ability points:</color>All damage from the Elementalist's abilities": {
+    "name": "is increased.hero_elementalist_",
+    "key": "83e7>80</color> <color=#ff7e00>ability points:</color>All damage from the Elementalist's abilities"
+  },
+  "onsters down for a short period of timehero_elementalist_description_ability2_new\u0000\u0002\u0001The effect of a <color=": {
+    "name": "2b83e7>fire</color> tile is guarant",
+    "key": "onsters down for a short period of timehero_elementalist_description_ability2_new\u0000\u0002\u0001The effect of a <color="
+  },
+  "romancer_description_ability1_new\u0000\u0002\u0003Creates a <color=#2b83e7>cursed path</color> on the player’s": {
+    "name": "side and summons a <color=#2b83e",
+    "key": "romancer_description_ability1_new\u0000\u0002\u0003Creates a <color=#2b83e7>cursed path</color> on the player’s"
+  },
+  "4\u0000\u0002C\u0002<color=#2b83e7>Ghosts</color> summoned by the <color=#2b83e7>Cursed Earth</color> ability restore health to monsters": {
+    "name": "around them when they die. In ad",
+    "key": "4\u0000\u0002C\u0002<color=#2b83e7>Ghosts</color> summoned by the <color=#2b83e7>Cursed Earth</color> ability restore health to monsters"
+  },
+  "e these tiles will grant <color=#2b83e7>{2}</color> mana. This ability cannot be activated more than": {
+    "name": "<color=#2b83e7>{3}</color> times",
+    "key": "e these tiles will grant <color=#2b83e7>{2}</color> mana. This ability cannot be activated more than"
+  },
+  " ability firstpawn_synergy_open_requirements\u0000Requirements for unlocking:pawn_synergy_receive_bonus_desc\u0001Unlocks": {
+    "name": "abilities for \"<color=#FEDA00>{0",
+    "key": " ability firstpawn_synergy_open_requirements\u0000Requirements for unlocking:pawn_synergy_receive_bonus_desc\u0001Unlocks"
+  },
+  "4\u0000Each hero has several abilities, which are unlocked as stats improvetutorial_hero_ability_upgrade_step5\u0000You": {
+    "name": "can read a description of each a",
+    "key": "4\u0000Each hero has several abilities, which are unlocked as stats improvetutorial_hero_ability_upgrade_step5\u0000You"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "unit": "redhood",
+  "library_version": "v1.0.0-RR",
+  "source_asset": "Assets/Modules/Helloween23/Sprites/Collection/Card_Opened_Pawn_RedHood.png",
+  "representations": [
+    "reference.png",
+    "reference_nobg.png",
+    "reference_crop.png",
+    "reference_gray.png",
+    "reference_edges.png"
+  ],
+  "timestamp": 1792283965.0583315
+}

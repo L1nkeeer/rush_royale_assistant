@@ -1,0 +1,14 @@
+{
+  "action": "MERGE",
+  "match_id": "match_20260913_131647_85c9a4",
+  "timestamp": 1789294634.6758435,
+  "source_cell": "A1",
+  "target_cell": "A3",
+  "unit_type": "Chemist",
+  "rank_before": 1,
+  "rank_after": 2,
+  "mana_before": 100,
+  "mana_after": 100,
+  "screenshot_before": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_131647_85c9a4\\before_1789294634678.jpg",
+  "screenshot_after": "C:\\Users\\bykir\\.gemini\\antigravity-ide\\scratch\\rush_royale_assistant\\data\\screenshots\\match_20260913_131647_85c9a4\\after_1789294634683.jpg"
+}

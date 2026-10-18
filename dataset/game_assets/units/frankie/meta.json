@@ -1,0 +1,13 @@
+{
+  "unit": "frankie",
+  "library_version": "v1.0.0-RR",
+  "source_asset": "Assets/Sprites/Ui/lobby/SummerEvent2025/Card_Opened_Universal2025_Pawn_Frankie_Stein.png",
+  "representations": [
+    "reference.png",
+    "reference_nobg.png",
+    "reference_crop.png",
+    "reference_gray.png",
+    "reference_edges.png"
+  ],
+  "timestamp": 1789330704.6301486
+}
