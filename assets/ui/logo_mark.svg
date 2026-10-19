@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- soft cyan aura (no filters: QtSvg renders them inconsistently) -->
+  <g fill="none" stroke="#00E5FF" stroke-opacity="0.28" stroke-width="2.4"
+     stroke-linejoin="round">
+    <path d="M32 4 L50 11 L61 32 L50 53 L32 60 L14 53 L3 32 L14 11 Z"/>
+  </g>
+  <!-- crisp white mark -->
+  <g fill="none" stroke="#F2FCFF" stroke-width="1.5" stroke-linejoin="round"
+     stroke-linecap="round">
+    <path d="M32 4 L50 11 L61 32 L50 53 L32 60 L14 53 L3 32 L14 11 Z"/>
+    <path d="M32 14 L49 32 L32 50 L15 32 Z"/>
+  </g>
+</svg>

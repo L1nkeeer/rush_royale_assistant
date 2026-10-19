@@ -115,7 +115,7 @@ class ReplayDialog(QDialog):
         left_box.setContentsMargins(0, 0, 0, 0)
         left_box.setSpacing(4)
         left_lbl = QLabel("Actions Timeline:")
-        left_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: #8F98A6;")
+        left_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: #8EA3B6;")
         self.timeline_list = QListWidget()
         self.timeline_list.itemClicked.connect(self._on_action_selected)
         left_box.addWidget(left_lbl)
@@ -127,13 +127,13 @@ class ReplayDialog(QDialog):
         right_box.setContentsMargins(0, 0, 0, 0)
         right_box.setSpacing(4)
         right_lbl = QLabel("Action & Decision Details:")
-        right_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: #8F98A6;")
+        right_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: #8EA3B6;")
         self.details_view = QTextEdit()
         self.details_view.setReadOnly(True)
 
         # Screenshot previews container
         self.lbl_shot_info = QLabel("")
-        self.lbl_shot_info.setStyleSheet("color: #8F98A6; font-size: 10px;")
+        self.lbl_shot_info.setStyleSheet("color: #8EA3B6; font-size: 10px;")
 
         right_box.addWidget(right_lbl)
         right_box.addWidget(self.details_view, 1)

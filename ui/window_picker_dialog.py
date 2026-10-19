@@ -53,7 +53,7 @@ class WindowPickerDialog(QDialog):
         header_layout.addWidget(info_label)
 
         btn_refresh = QPushButton("REFRESH LIST")
-        btn_refresh.setStyleSheet("background-color: #1A1422; border: 1px solid #4B395B; color: #CDC5D3;")
+        btn_refresh.setStyleSheet("background-color: #101A26; border: 1px solid #2E5A78; color: #C9D6E4;")
         btn_refresh.clicked.connect(self.refresh_windows)
         header_layout.addWidget(btn_refresh)
         layout.addLayout(header_layout)
@@ -69,12 +69,14 @@ class WindowPickerDialog(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
         self.table.itemDoubleClicked.connect(self._on_table_double_clicked)
         layout.addWidget(self.table)
 
         # Status note
         self.lbl_note = QLabel("Highlighting WinRR.exe automatically if detected.")
-        self.lbl_note.setStyleSheet("color: #9FA7B3; font-size: 11px;")
+        self.lbl_note.setStyleSheet("color: #8EA3B6; font-size: 11px;")
         layout.addWidget(self.lbl_note)
 
         # Buttons

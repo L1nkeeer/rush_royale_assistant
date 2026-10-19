@@ -75,6 +75,7 @@ class GamePreviewWidget(QWidget):
         self._active_recommendation: Optional[Any] = None
         self._tactical_overlay_enabled: bool = True
         self._external_recommendation_source: bool = False
+        self._external_background: bool = False
         self._rec_engine: Optional[Any] = None
         self._last_evaluated_state_hash: Optional[str] = None
 
@@ -101,6 +102,21 @@ class GamePreviewWidget(QWidget):
         if enabled:
             self._rec_engine = None
             self._last_evaluated_state_hash = None
+
+    def set_external_background(self, enabled: bool) -> None:
+        """Lets a video background behind this widget show through while idle.
+
+        The widget normally paints an opaque cosmic canvas.  When a VideoBackground
+        is active it becomes transparent instead, so the video is visible until a
+        real game frame arrives (the frame itself is always drawn opaquely).
+        """
+        self._external_background = bool(enabled)
+        self.setStyleSheet(
+            "background-color: transparent; border: none;"
+            if self._external_background
+            else "background-color: #08070D; border: none;"
+        )
+        self.update()
 
     @property
     def debug_overlay_enabled(self) -> bool:
@@ -251,6 +267,20 @@ class GamePreviewWidget(QWidget):
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+            if self._external_background and (
+                self._current_pixmap is None or self._current_pixmap.isNull()
+            ):
+                # The video is already dimmed globally: draw no scrim here so the
+                # wallpaper stays clean, only the waiting hint floats on top.
+                painter.setPen(QPen(QColor(220, 230, 240, 210), 1))
+                painter.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+                painter.drawText(
+                    self.rect(),
+                    Qt.AlignmentFlag.AlignCenter,
+                    "RUSH ROYALE LIVE STREAM\nAwaiting game window feed (WinRR.exe)...",
+                )
+                return
 
             # Cosmic canvas keeps an empty feed visually consistent with the
             # dark violet application theme. The glow is painted here instead

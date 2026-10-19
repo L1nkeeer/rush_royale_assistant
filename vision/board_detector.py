@@ -34,6 +34,10 @@ class BoardDetector:
     CELL_THUMBNAIL_SIZE = 16
     VERIFIED_CACHE_FRAMES = 600
     UNKNOWN_REFRESH_INTERVAL = 30
+    # Re-run the (relatively expensive) pip detector on a cached tile at most
+    # every N frames; a real merge still forces an immediate check through the
+    # thumbnail difference and the verified rank cache.
+    RANK_CHECK_INTERVAL = 3
     MANA_CACHE_SECONDS = 2.0
     MANA_MIN_CONFIDENCE = 0.45
     SUMMON_MIN_CONFIDENCE = 0.70
@@ -101,6 +105,7 @@ class BoardDetector:
         self.cached_states_count: int = 0
         self._process_sequence: int = 0
         self.last_unknown_refresh: Dict[str, int] = {}
+        self._rank_last_frame: Dict[str, int] = {}
 
     def update_calibration(self, profile: Union[CalibrationProfile, Any]) -> None:
         """
@@ -189,6 +194,7 @@ class BoardDetector:
             current_thumbnail = self._cell_thumbnail(cell_crop)
             is_changed = True
             force_identity_refresh = False
+            reuse_cached = False
 
             # Cache every settled cell, including UNKNOWN classifications.
             # An unknown cell still has reliable occupancy/rank evidence; forcing
@@ -220,37 +226,56 @@ class BoardDetector:
                     # animation.  A cached EMPTY cell must be checked again:
                     # otherwise a newly summoned unit remains EMPTY forever.
                     empty_guess, _ = self.unit_detector.is_cell_empty(cell_crop)
-                    # A merge keeps the tile occupied, so occupancy alone is
-                    # not enough to invalidate the cached identity.  A
-                    # confirmed rank transition is the reliable signal that
-                    # the unit on this cell has changed and must be classified
-                    # again.
-                    previous_rank = int(self.previous_cell_results[label][1] or 0)
-                    current_rank, current_rank_conf = self.rank_detector.detect_rank(
-                        cell_crop, previous_was_occupied and not empty_guess
-                    )
-                    rank_changed = (
-                        previous_was_occupied
-                        and not empty_guess
-                        and current_rank_conf >= self.confidence_threshold
-                        and current_rank != previous_rank
-                    )
-                    force_identity_refresh = rank_changed
-                    same_occupied_tile = previous_was_occupied and not empty_guess and not rank_changed
-                if diff < self.CELL_CHANGE_DIFF_THRESHOLD or same_occupied_tile:
+                    if empty_guess and not previous_was_occupied and diff < 30.0:
+                        # Still an empty tile: only the glow/animation changed.
+                        # Reuse the cached EMPTY result and refresh the thumbnail
+                        # so the next frame becomes a cheap no-op.  Running a full
+                        # template search here for all 15 tiles was the main
+                        # reason Vision FPS stayed around 9-10.
+                        if current_thumbnail is not None:
+                            self.previous_cell_crops[label] = current_thumbnail
+                        reuse_cached = True
+                    else:
+                        # A merge keeps the tile occupied, so occupancy alone is
+                        # not enough to invalidate the cached identity.  A
+                        # confirmed rank transition is the reliable signal that
+                        # the unit on this cell has changed and must be classified
+                        # again.
+                        previous_rank = int(self.previous_cell_results[label][1] or 0)
+                        current_rank, current_rank_conf = self.rank_detector.detect_rank(
+                            cell_crop, previous_was_occupied and not empty_guess
+                        )
+                        rank_changed = (
+                            previous_was_occupied
+                            and not empty_guess
+                            and current_rank_conf >= self.confidence_threshold
+                            and current_rank != previous_rank
+                        )
+                        force_identity_refresh = rank_changed
+                        same_occupied_tile = previous_was_occupied and not empty_guess and not rank_changed
+                if diff < self.CELL_CHANGE_DIFF_THRESHOLD or same_occupied_tile or reuse_cached:
                     is_changed = False
                     det_res, rank, cell_conf, is_occupied = self.previous_cell_results[label]
                     # Rank pips are deliberately kept in the lower edge.  Run
-                    # the cheap rank pass even when the identity is reused so
-                    # a merge remains visible to DiffTracker.
-                    current_rank, rank_conf = self.rank_detector.detect_rank(cell_crop, is_occupied)
-                    if is_occupied and rank_conf >= self.confidence_threshold:
-                        rank = current_rank
-                        self.verified_rank_cache[label] = (rank, cache_frame_idx)
-                    elif is_occupied and rank == 0 and label in self.verified_rank_cache:
-                        cached_rank, cached_frame = self.verified_rank_cache[label]
-                        if cache_frame_idx - cached_frame <= self.VERIFIED_CACHE_FRAMES:
-                            rank = cached_rank
+                    # the rank pass only when the tile actually changed, when a
+                    # merge is being confirmed, or every few frames; running it
+                    # for all 15 tiles on every frame cost ~18 ms per frame.
+                    last_rank_frame = self._rank_last_frame.get(label, -10**9)
+                    run_rank = is_occupied and (
+                        force_identity_refresh
+                        or diff >= self.CELL_CHANGE_DIFF_THRESHOLD * 2.0
+                        or cache_frame_idx - last_rank_frame >= self.RANK_CHECK_INTERVAL
+                    )
+                    if run_rank:
+                        current_rank, rank_conf = self.rank_detector.detect_rank(cell_crop, is_occupied)
+                        self._rank_last_frame[label] = cache_frame_idx
+                        if is_occupied and rank_conf >= self.confidence_threshold:
+                            rank = current_rank
+                            self.verified_rank_cache[label] = (rank, cache_frame_idx)
+                        elif is_occupied and rank == 0 and label in self.verified_rank_cache:
+                            cached_rank, cached_frame = self.verified_rank_cache[label]
+                            if cache_frame_idx - cached_frame <= self.VERIFIED_CACHE_FRAMES:
+                                rank = cached_rank
                     det_res.rank = rank if is_occupied else 0
                     self.previous_cell_results[label] = (det_res, rank, cell_conf, is_occupied)
 
@@ -608,6 +633,7 @@ class BoardDetector:
             self.verified_identity_cache.clear()
             self.verified_rank_cache.clear()
             self.last_unknown_refresh.clear()
+            self._rank_last_frame.clear()
             if hasattr(self, "upgrade_detector") and hasattr(self.upgrade_detector, "reset"):
                 self.upgrade_detector.reset()
             if hasattr(self, "mana_detector") and hasattr(self.mana_detector, "reset"):

@@ -10,6 +10,9 @@ import logging
 import sys
 from pathlib import Path
 
+import os
+import threading
+
 # Add project root to sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 APPLICATION_ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else PROJECT_ROOT
@@ -20,7 +23,7 @@ from PyQt6.QtWidgets import QApplication
 
 from app.config import AssistantConfig, CaptureSource
 from ui.main_window import MainWindow
-from ui.theme import DARK_STYLESHEET
+from ui.theme import DARK_STYLESHEET, DarkDialogFilter
 
 
 _fault_log_handle = None
@@ -29,8 +32,16 @@ _fault_log_handle = None
 def setup_logging(level: int = logging.INFO) -> None:
     """Configure console + persistent diagnostics for unexpected exits."""
     global _fault_log_handle
-    debug_dir = APPLICATION_ROOT / "debug"
-    debug_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        debug_dir = APPLICATION_ROOT / "debug"
+        debug_dir.mkdir(parents=True, exist_ok=True)
+    except (PermissionError, OSError):
+        import tempfile
+        debug_dir = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "RushRoyaleAI" / "debug"
+        try:
+            debug_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            debug_dir = Path(tempfile.gettempdir())
     log_path = debug_dir / "assistant.log"
     file_handler = logging.FileHandler(log_path, encoding="utf-8")
     stream_handler = logging.StreamHandler()
@@ -61,6 +72,11 @@ def setup_exception_hook() -> None:
         logger = logging.getLogger("CrashHandler")
         logger.critical("Uncaught top-level exception:", exc_info=(exc_type, exc_value, exc_traceback))
     sys.excepthook = handle_exception
+
+    def handle_thread_exception(args):
+        logger = logging.getLogger("CrashHandler")
+        logger.critical(f"Uncaught exception in thread {args.thread.name}:", exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+    threading.excepthook = handle_thread_exception
 
 
 def parse_args() -> argparse.Namespace:
@@ -116,6 +132,24 @@ def main() -> int:
     app.setApplicationName("Rush Royale AI Assistant")
     app.setOrganizationName("Antigravity")
     app.setStyleSheet(DARK_STYLESHEET)
+    # Dialogs get the same dark chrome as the frameless main window.
+    app.installEventFilter(DarkDialogFilter(app))
+
+    # Generated window icon (silently skipped if the asset is missing).
+    from PyQt6.QtGui import QIcon
+
+    icon_candidates = (
+        Path(APPLICATION_ROOT) / "assets" / "ui" / "app_icon.ico",
+        Path(PROJECT_ROOT) / "assets" / "ui" / "app_icon.ico",
+        Path(APPLICATION_ROOT) / "assets" / "ui" / "logo_mark.svg",
+        Path(PROJECT_ROOT) / "assets" / "ui" / "logo_mark.svg",
+    )
+    for icon_path in icon_candidates:
+        if icon_path.is_file():
+            icon = QIcon(str(icon_path))
+            if not icon.isNull():
+                app.setWindowIcon(icon)
+            break
 
     window = MainWindow(config)
     window.show()

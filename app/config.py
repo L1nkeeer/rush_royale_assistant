@@ -6,12 +6,15 @@ Manages global settings, calibration coordinates, capture preferences, and persi
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
 from pathlib import Path
 from typing import Tuple
+
+logger = logging.getLogger("AssistantConfig")
 
 
 _SOURCE_ROOT = Path(__file__).resolve().parent.parent
@@ -138,6 +141,12 @@ class AssistantConfig:
     window_maximized: bool = False
     ui_mode: UIMode = UIMode.FULL_DASHBOARD
 
+    # Optional decorative video background.  The user supplies the file (default
+    # location assets/video/background.mp4); playback is skipped when it is missing.
+    background_video: bool = True
+    background_video_path: str = "assets/video/background_loop.mp4"
+    background_video_dim: float = 0.55
+
     # Multi-Threaded Pipeline Rates (FPS)
     capture_fps: int = 60
     preview_fps: int = 60
@@ -220,8 +229,20 @@ class AssistantConfig:
             data["dataset_dir"] = str(self.dataset_dir)
             data["review_samples_dir"] = str(self.review_samples_dir)
 
-        with open(config_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        try:
+            config_path.parent.mkdir(parents=True, exist_ok=True)
+            if config_path.exists():
+                bak_path = config_path.with_name(f"{config_path.name}.bak")
+                try:
+                    shutil.copy2(config_path, bak_path)
+                except Exception:
+                    pass
+            tmp_path = config_path.with_name(f"{config_path.name}.tmp")
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            tmp_path.replace(config_path)
+        except Exception as e:
+            logger.error(f"Failed to save config to {config_path}: {e}")
 
     @classmethod
     def load(cls, config_path: Path | None = None) -> AssistantConfig:
@@ -234,25 +255,66 @@ class AssistantConfig:
                 instance.base_dir = application_root()
                 instance.data_dir = application_root() / "data"
                 instance.dataset_dir = ensure_runtime_dataset()
-            instance.save(config_path)
+            try:
+                instance.save(config_path)
+            except Exception:
+                pass
             return instance
 
+        data = None
+        for candidate_path in (config_path, config_path.with_name(f"{config_path.name}.bak")):
+            if not candidate_path.exists():
+                continue
+            try:
+                with open(candidate_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    break
+            except Exception as e:
+                logger.warning(f"Failed to read json config from {candidate_path}: {e}")
+
+        if not isinstance(data, dict):
+            logger.error(f"All config candidates unreadable for {config_path}; returning default config")
+            return cls()
+
         try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            calib_data = data.pop("calibration", None)
+            if isinstance(calib_data, dict):
+                try:
+                    valid_calib_fields = {f.name for f in fields(BoardCalibration)}
+                    filtered_calib = {k: v for k, v in calib_data.items() if k in valid_calib_fields}
+                    calib = BoardCalibration(**filtered_calib)
+                except Exception as e:
+                    logger.warning(f"Error restoring BoardCalibration: {e}. Falling back to default.")
+                    calib = BoardCalibration()
+            else:
+                calib = BoardCalibration()
 
-            calib_data = data.pop("calibration", {})
-            calib = BoardCalibration(**calib_data)
+            def _parse_enum(enum_cls, raw_val, default):
+                if raw_val is None:
+                    return default
+                if isinstance(raw_val, str):
+                    clean = raw_val.strip().upper()
+                    for item in enum_cls:
+                        if item.value.upper() == clean:
+                            return item
+                try:
+                    return enum_cls(raw_val)
+                except Exception:
+                    logger.warning(f"Unknown value {raw_val!r} for {enum_cls.__name__}, falling back to {default}")
+                    return default
 
-            data["current_mode"] = AssistantMode(data.get("current_mode", "OBSERVE"))
-            data["capture_source"] = CaptureSource(data.get("capture_source", "REAL_GAME"))
-            data["ui_mode"] = UIMode(data.get("ui_mode", "FULL_DASHBOARD"))
-            data["merge_mode"] = MergeMode(data.get("merge_mode", "MANUAL"))
-            backend_raw = str(data.get("capture_backend", "AUTO")).strip()
-            if backend_raw.upper() in ("AUTO", "DXGI", "PRINTWINDOW"):
-                data["capture_backend"] = "PrintWindow" if backend_raw.upper() == "PRINTWINDOW" else backend_raw.upper()
+            data["current_mode"] = _parse_enum(AssistantMode, data.get("current_mode"), AssistantMode.OBSERVE)
+            data["capture_source"] = _parse_enum(CaptureSource, data.get("capture_source"), CaptureSource.REAL_GAME)
+            data["ui_mode"] = _parse_enum(UIMode, data.get("ui_mode"), UIMode.FULL_DASHBOARD)
+            data["merge_mode"] = _parse_enum(MergeMode, data.get("merge_mode"), MergeMode.MANUAL)
+
+            backend_raw = str(data.get("capture_backend", "AUTO")).strip().upper()
+            if backend_raw in ("AUTO", "DXGI", "PRINTWINDOW"):
+                data["capture_backend"] = "PrintWindow" if backend_raw == "PRINTWINDOW" else backend_raw
             else:
                 data["capture_backend"] = "AUTO"
+
             base_raw = data.get("base_dir")
             if not base_raw or base_raw == ".":
                 app_base = application_root()
@@ -295,13 +357,14 @@ class AssistantConfig:
                     data["review_samples_dir"] = p if p.is_absolute() else (app_base / p).resolve()
 
             if getattr(sys, "frozen", False):
-                # Ignore development-machine absolute paths stored in the seed
-                # config. Runtime data stays beside the EXE, while bundled CV
-                # templates are loaded from PyInstaller's resource directory.
                 data["base_dir"] = application_root()
                 data["data_dir"] = application_root() / "data"
                 data["dataset_dir"] = ensure_runtime_dataset()
 
-            return cls(calibration=calib, **data)
-        except Exception:
+            valid_fields = {f.name for f in fields(cls)}
+            filtered_data = {k: v for k, v in data.items() if k in valid_fields}
+
+            return cls(calibration=calib, **filtered_data)
+        except Exception as e:
+            logger.exception(f"Unexpected error constructing AssistantConfig: {e}. Returning default config.")
             return cls()

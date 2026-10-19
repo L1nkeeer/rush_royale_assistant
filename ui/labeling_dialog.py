@@ -72,7 +72,7 @@ class LabelingDialog(QDialog):
         self.img_label = QLabel()
         self.img_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.img_label.setFixedSize(140, 140)
-        self.img_label.setStyleSheet("background: #0C0E12; border: 1px solid #303642; border-radius: 7px;")
+        self.img_label.setStyleSheet("background: #081018; border: 1px solid #303642; border-radius: 7px;")
 
         if self.crop is not None and self.crop.size > 0:
             rgb = cv2.cvtColor(self.crop, cv2.COLOR_BGR2RGB)
@@ -98,7 +98,7 @@ class LabelingDialog(QDialog):
         btn_cancel = QPushButton("Cancel")
         btn_cancel.clicked.connect(self.reject)
         btn_save = QPushButton("Save & Train")
-        btn_save.setStyleSheet("background-color: #1A1422; color: #CDC5D3; border: 1px solid #4B395B; font-weight: 700;")
+        btn_save.setStyleSheet("background-color: #101A26; color: #C9D6E4; border: 1px solid #2E5A78; font-weight: 700;")
         btn_save.clicked.connect(self._save_label)
 
         btn_box.addWidget(btn_cancel)

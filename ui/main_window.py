@@ -24,13 +24,14 @@ from __future__ import annotations
 import logging
 import os
 import time
+from pathlib import Path
 from typing import Optional
-
 import cv2
 import numpy as np
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import (
     QCloseEvent,
+    QColor,
     QGuiApplication,
     QImage,
     QKeySequence,
@@ -43,6 +44,7 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
+    QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -53,6 +55,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizeGrip,
     QSizePolicy,
     QSplitter,
     QTableWidget,
@@ -77,8 +80,12 @@ from game.units import RUSSIAN_NAMES, unit_slug
 from ui.asset_scanner_dialog import AssetScannerDialog
 from ui.calibration_dialog import CalibrationDialogManager
 from ui.game_preview_widget import DebugLevel, GamePreviewWidget
+from ui.icons import apply_icon
 from ui.replay_view import ReplayDialog, ReplayWindowManager
 from ui.theme import DARK_STYLESHEET
+from ui.toggle_switch import ToggleSwitch
+from ui.video_background import VideoBackground
+from ui.window_controls import WindowControlButton
 from ui.labeling_dialog import LabelingDialog
 from ui.window_picker_dialog import WindowPickerDialog
 from vision.dataset_manager import DatasetManager
@@ -99,6 +106,11 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.config = config
         self.setWindowTitle("Rush Royale AI Game Assistant")
+        # Custom chrome: the native title bar is replaced by the top glass bar.
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window
+        )
+        self._dwm_rounded = False
         self._header_compact: Optional[bool] = None
         self._last_preview_frame_id: int = -1
         self._last_inspect_frame_id: int = -1
@@ -107,13 +119,20 @@ class MainWindow(QMainWindow):
         self._shadow_compared_count: int = 0
         self._shadow_agreement_count: int = 0
         self._calibration_open: bool = False
+        self.video_bg: Optional[VideoBackground] = None
+        self._drag_pending = False
+        self._drag_start_global = None
 
         # Responsive window geometry limits
         self.setMinimumSize(1000, 650)
         self._restore_window_geometry()
 
         # Database, Storage, and Recorder
-        self.db = Database(self.config.db_path)
+        try:
+            self.db = Database(self.config.db_path)
+        except Exception as e:
+            logger.exception(f"Fatal error initializing database at {self.config.db_path}: {e}")
+            self.db = Database(":memory:")
         self.storage = ScreenshotStorage(self.config.screenshots_dir)
         self.dataset_manager = DatasetManager(
             self.config.dataset_dir,
@@ -155,6 +174,10 @@ class MainWindow(QMainWindow):
 
         # Build UI
         self._init_ui()
+        self.size_grip = QSizeGrip(self)
+        self.size_grip.setFixedSize(14, 14)
+        self.size_grip.setStyleSheet("background: transparent;")
+        self.size_grip.raise_()
         self._apply_mode(self.config.current_mode)
         self._apply_ui_mode(self.config.ui_mode)
         self._update_real_game_pipeline_state()
@@ -197,8 +220,8 @@ class MainWindow(QMainWindow):
         self.shortcut_emergency_f10 = QShortcut(QKeySequence(Qt.Key.Key_F10), self)
         self.shortcut_emergency_f10.activated.connect(self._emergency_stop_auto_merge)
 
-        # Apply initial merge mode from config
-        self._apply_merge_mode(getattr(self.config, "merge_mode", MergeMode.MANUAL))
+        # Apply initial merge mode: Always start in MANUAL mode for safety (session-only auto mode)
+        self._apply_merge_mode(MergeMode.MANUAL)
 
         # 60 FPS Decoupled Preview Timer (smooth repeat from FastFrameBuffer)
         self.preview_timer = QTimer(self)
@@ -230,6 +253,13 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        grip = getattr(self, "size_grip", None)
+        if grip is not None:
+            grip.move(self.width() - 16, self.height() - 16)
+            grip.raise_()
+        if getattr(self, "video_bg", None) is not None and self.centralWidget() is not None:
+            self.video_bg.setGeometry(self.centralWidget().rect())
+            self.video_bg.lower()
         if not hasattr(self, "pill_connected"):
             return
         w = event.size().width()
@@ -258,21 +288,87 @@ class MainWindow(QMainWindow):
             self.btn_ui_dashboard.setText("DASHBOARD")
             self.btn_ui_gameview.setText("GAME VIEW")
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if getattr(self, "_dwm_rounded", True):
+            return
+        self._dwm_rounded = True
+        # Windows 11: round the frameless window like the glass panels.
+        try:
+            import ctypes
+
+            value = ctypes.c_int(2)  # DWMWCP_ROUND
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                int(self.winId()), 33, ctypes.byref(value), ctypes.sizeof(value)
+            )
+        except Exception:
+            pass
+
+    def _toggle_maximize(self) -> None:
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+
+    def eventFilter(self, obj, event) -> bool:
+        """Drag the frameless window by the top bar / status strip."""
+        if obj is getattr(self, "top_bar", None) or obj is getattr(self, "pill_bar", None):
+            if (
+                event.type() == QEvent.Type.MouseButtonPress
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                handle = self.windowHandle()
+                if handle is not None:
+                    handle.startSystemMove()
+                    return True
+            if event.type() == QEvent.Type.MouseButtonDblClick and obj is getattr(self, "top_bar", None):
+                self._toggle_maximize()
+                return True
+        return super().eventFilter(obj, event)
+
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Saves window geometry and stops recorder on application exit."""
+        """Saves window geometry and stops recorder safely on application exit."""
+        # 1. Emergency stop automation first
         try:
             if hasattr(self, "auto_controller"):
                 self.auto_controller.emergency_stop()
+        except Exception as e:
+            logger.exception(f"Error stopping auto_controller on close: {e}")
+
+        # 2. Stop recording before saving config to guarantee data flush
+        try:
+            if hasattr(self, "recorder"):
+                self.recorder.stop_recording()
+        except Exception as e:
+            logger.exception(f"Error stopping recorder on close: {e}")
+
+        # 3. Save config with safe geometry and ensure merge_mode is MANUAL
+        try:
             self.config.window_width = self.width()
             self.config.window_height = self.height()
             self.config.window_x = self.x()
             self.config.window_y = self.y()
             self.config.window_maximized = self.isMaximized()
+            self.config.merge_mode = MergeMode.MANUAL
             if getattr(self.config, "save_on_close", True):
                 self.config.save()
-            self.recorder.stop_recording()
         except Exception as e:
-            logger.debug(f"Error saving geometry on close: {e}")
+            logger.exception(f"Error saving config on close: {e}")
+
+        # 4. Explicitly close capture resources
+        try:
+            if hasattr(self, "recorder") and hasattr(self.recorder, "capture"):
+                self.recorder.capture.close()
+        except Exception as e:
+            logger.exception(f"Error closing capture engine on close: {e}")
+
+        # 5. Release the optional video background decoder
+        try:
+            if getattr(self, "video_bg", None) is not None:
+                self.video_bg.stop()
+        except Exception as e:
+            logger.exception(f"Error stopping video background on close: {e}")
+
         super().closeEvent(event)
 
     # ----------------------------------------------------
@@ -305,6 +401,143 @@ class MainWindow(QMainWindow):
 
         self.root_layout.addWidget(self.main_splitter, 1)
 
+        # Optional user-supplied video background, kept behind every panel.
+        self._init_video_background(main_widget)
+        self._apply_ui_icons()
+
+    def _apply_ui_icons(self) -> None:
+        """Adds the generated line icons to the dashboard buttons.
+
+        Missing files are ignored, so the UI still works with a plain checkout.
+        """
+        mapping = {
+            "btn_start": "play",
+            "btn_pause": "pause",
+            "btn_stop": "stop",
+            "btn_gv_pause": "pause",
+            "btn_gv_stop": "stop",
+            "btn_single_merge": "merge",
+            "btn_single_summon": "summon",
+            "btn_auto_merge": "loop",
+            "btn_calibration": "target",
+            "btn_select_window": "scan",
+            "btn_dataset": "map",
+            "btn_save_raw": "record",
+            "btn_open_replay_ctrl": "forward",
+            "btn_scan_assets": "network",
+        }
+        applied = 0
+        for attribute, icon_name in mapping.items():
+            button = getattr(self, attribute, None)
+            if button is not None and apply_icon(button, icon_name, 13):
+                applied += 1
+        if applied:
+            logger.info("Applied %d generated UI icons", applied)
+        self._apply_button_glow()
+
+    def _apply_button_glow(self) -> None:
+        """Adds a soft neon halo to every dashboard button."""
+        accents = {
+            "btn_start": "#43A96F",
+            "btn_pause": "#D3A832",
+            "btn_stop": "#C9566B",
+            "btn_auto_merge": "#D3A832",
+        }
+        attributes = [
+            "btn_start", "btn_pause", "btn_stop",
+            "btn_calibration", "btn_dataset", "btn_save_raw",
+            "btn_open_replay_ctrl", "btn_scan_assets",
+            "btn_single_merge", "btn_single_summon", "btn_auto_merge",
+            "btn_select_window", "btn_gv_pause", "btn_gv_stop",
+            "btn_ui_dashboard", "btn_ui_compact", "btn_ui_gameview",
+            "btn_dbg_off", "btn_dbg_compact", "btn_dbg_full",
+        ]
+        for attribute in attributes:
+            button = getattr(self, attribute, None)
+            if button is None:
+                continue
+            color = QColor(accents.get(attribute, "#2E9CC9"))
+            color.setAlpha(110)
+            effect = QGraphicsDropShadowEffect(button)
+            effect.setBlurRadius(12.0)
+            effect.setOffset(0.0, 0.0)
+            effect.setColor(color)
+            button.setGraphicsEffect(effect)
+
+    # ----------------------------------------------------
+    # OPTIONAL VIDEO BACKGROUND
+    # ----------------------------------------------------
+    def _resolve_background_video_path(self) -> Optional[Path]:
+        """Returns the configured video file, or None when it is not present."""
+        env_path = os.environ.get("RR_BACKGROUND_VIDEO", "").strip()
+        raw = env_path or str(getattr(self.config, "background_video_path", "") or "").strip()
+        if not raw:
+            return None
+        path = Path(raw)
+        if not path.is_absolute():
+            path = Path(self.config.base_dir) / path
+        try:
+            path = path.resolve()
+        except OSError:
+            pass
+        if not path.is_file():
+            logger.info("Video background file not found: %s", path)
+            return None
+        return path
+
+    def _init_video_background(self, parent: QWidget) -> None:
+        """Creates the background widget when a usable video file exists."""
+        if self.video_bg is not None:
+            return
+        if not bool(getattr(self.config, "background_video", True)):
+            return
+        path = self._resolve_background_video_path()
+        if path is None:
+            return
+        try:
+            poster = Path(self.config.base_dir) / "assets" / "ui" / "background_poster.jpg"
+            self.video_bg = VideoBackground(
+                path,
+                parent=parent,
+                dim=float(getattr(self.config, "background_video_dim", 0.55)),
+                poster_path=poster if poster.is_file() else None,
+            )
+        except Exception:
+            logger.exception("Could not create the video background widget")
+            self.video_bg = None
+            return
+        self.video_bg.setGeometry(parent.rect())
+        self.video_bg.lower()
+        self.video_bg.show()
+        if hasattr(self, "preview_widget"):
+            # While no game frame is available the preview becomes transparent,
+            # so the video is visible through the largest area of the window.
+            self.preview_widget.set_external_background(True)
+        logger.info("Video background enabled: %s", path)
+
+    def _toggle_video_background(self, enabled: bool) -> None:
+        """Turns the video background on/off and persists the preference."""
+        self.config.background_video = bool(enabled)
+        if enabled:
+            if self.video_bg is None and self.centralWidget() is not None:
+                self._init_video_background(self.centralWidget())
+            if self.video_bg is not None:
+                self.video_bg.show()
+                self.video_bg.set_active(True)
+                if hasattr(self, "preview_widget"):
+                    self.preview_widget.set_external_background(True)
+        else:
+            if self.video_bg is not None:
+                self.video_bg.set_active(False)
+                self.video_bg.hide()
+            if hasattr(self, "preview_widget"):
+                self.preview_widget.set_external_background(False)
+        if getattr(self.config, "save_on_close", True):
+            try:
+                self.config.save()
+            except Exception:
+                logger.exception("Could not persist the video background preference")
+
     # ----------------------------------------------------
     # TOP HEADER
     # ----------------------------------------------------
@@ -315,46 +548,65 @@ class MainWindow(QMainWindow):
         top_layout.setContentsMargins(2, 2, 2, 2)
         top_layout.setSpacing(5)
 
-        # App Title & Subtitle
+        # App Title & Subtitle (with the generated diamond mark)
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(8)
+        logo_path = Path(self.config.base_dir) / "assets" / "ui" / "logo_mark.svg"
+        if logo_path.is_file():
+            logo_pix = QPixmap(str(logo_path))
+            if not logo_pix.isNull():
+                logo_label = QLabel()
+                logo_label.setPixmap(
+                    logo_pix.scaled(
+                        24,
+                        24,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+                logo_label.setFixedSize(24, 24)
+                logo_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+                brand_row.addWidget(logo_label)
         brand_box = QVBoxLayout()
         brand_box.setSpacing(0)
         lbl_title = QLabel("RUSH ROYALE AI")
-        lbl_title.setStyleSheet("font-size: 12px; font-weight: 800; color: #DED8E3; letter-spacing: 0.3px;")
+        lbl_title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        lbl_title.setStyleSheet("font-size: 12px; font-weight: 800; color: #DCE9F4; letter-spacing: 0.3px;")
         self.lbl_sub = QLabel("PASSIVE / OBSERVE")
-        self.lbl_sub.setStyleSheet("font-size: 9px; font-weight: 700; color: #808AA0; letter-spacing: 0.3px;")
+        self.lbl_sub.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.lbl_sub.setStyleSheet("font-size: 9px; font-weight: 700; color: #7E93A8; letter-spacing: 0.3px;")
         brand_box.addWidget(lbl_title)
         brand_box.addWidget(self.lbl_sub)
-        top_layout.addLayout(brand_box)
+        brand_row.addLayout(brand_box)
+        top_layout.addLayout(brand_row)
 
         top_layout.addSpacing(4)
 
         # Pipeline Status Pills
         self.pill_connected = QLabel("CONNECTED")
         self.pill_connected.setProperty("class", "state-pill-inactive")
-        top_layout.addWidget(self.pill_connected)
 
         self.pill_capture = QLabel("CAPTURING")
         self.pill_capture.setProperty("class", "state-pill-inactive")
-        top_layout.addWidget(self.pill_capture)
 
         self.pill_calibrated = QLabel("CALIBRATED")
         self.pill_calibrated.setProperty("class", "state-pill-inactive")
-        top_layout.addWidget(self.pill_calibrated)
 
         self.pill_observing = QLabel("OBSERVING")
         self.pill_observing.setProperty("class", "state-pill-inactive")
-        top_layout.addWidget(self.pill_observing)
 
         self.pill_learning = QLabel("LEARNING")
         self.pill_learning.setProperty("class", "state-pill-inactive")
-        top_layout.addWidget(self.pill_learning)
 
         self.pill_shadow = QLabel("SHADOW")
         self.pill_shadow.setProperty("class", "state-pill-inactive")
-        top_layout.addWidget(self.pill_shadow)
 
-        # Pipeline state remains available in MATCH/DEBUG. The compact header
-        # no longer repeats it as six small badges.
+        # Status strip lives on its own slim glass row so the header stays clean.
+        self.pill_bar = QFrame()
+        self.pill_bar.setObjectName("pill_bar")
+        pill_layout = QHBoxLayout(self.pill_bar)
+        pill_layout.setContentsMargins(8, 2, 8, 2)
+        pill_layout.setSpacing(6)
         for pill in (
             self.pill_connected,
             self.pill_capture,
@@ -363,7 +615,9 @@ class MainWindow(QMainWindow):
             self.pill_learning,
             self.pill_shadow,
         ):
-            pill.setVisible(False)
+            pill.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            pill_layout.addWidget(pill)
+        pill_layout.addStretch()
 
         top_layout.addStretch()
 
@@ -378,67 +632,70 @@ class MainWindow(QMainWindow):
         top_layout.addWidget(self.lbl_target_chip)
 
         self.btn_select_window = QPushButton("SELECT WINDOW")
+        self.btn_select_window.setObjectName("btn_select_window")
         self.btn_select_window.clicked.connect(self._open_window_picker)
         top_layout.addWidget(self.btn_select_window)
 
         top_layout.addSpacing(8)
 
         # Interface Mode Switcher
-        lbl_mode_tag = QLabel("UI:")
-        lbl_mode_tag.setStyleSheet("font-size: 10px; font-weight: 700; color: #8FAAC1;")
-        top_layout.addWidget(lbl_mode_tag)
-
         self.btn_ui_dashboard = QPushButton("DASHBOARD")
+        self.btn_ui_dashboard.setToolTip("Полный дашборд: сайдбар + превью + панели")
         self.btn_ui_dashboard.setCheckable(True)
         self.btn_ui_dashboard.clicked.connect(lambda: self._apply_ui_mode(UIMode.FULL_DASHBOARD))
         top_layout.addWidget(self.btn_ui_dashboard)
 
         self.btn_ui_compact = QPushButton("COMPACT")
+        self.btn_ui_compact.setToolTip("Компактный режим")
         self.btn_ui_compact.setCheckable(True)
         self.btn_ui_compact.clicked.connect(lambda: self._apply_ui_mode(UIMode.COMPACT))
         top_layout.addWidget(self.btn_ui_compact)
 
         self.btn_ui_gameview = QPushButton("GAME VIEW")
+        self.btn_ui_gameview.setToolTip("Только игровое окно")
         self.btn_ui_gameview.setCheckable(True)
         self.btn_ui_gameview.clicked.connect(lambda: self._apply_ui_mode(UIMode.GAME_VIEW))
         top_layout.addWidget(self.btn_ui_gameview)
 
+        # Custom window controls (the native title bar is disabled).
+        top_layout.addSpacing(6)
+        self.btn_win_min = WindowControlButton("min")
+        self.btn_win_min.setToolTip("Свернуть")
+        self.btn_win_min.clicked.connect(self.showMinimized)
+        self.btn_win_max = WindowControlButton("max")
+        self.btn_win_max.setToolTip("Развернуть / восстановить")
+        self.btn_win_max.clicked.connect(self._toggle_maximize)
+        self.btn_win_close = WindowControlButton("close")
+        self.btn_win_close.setToolTip("Закрыть")
+        self.btn_win_close.clicked.connect(self.close)
+        for button in (self.btn_win_min, self.btn_win_max, self.btn_win_close):
+            top_layout.addWidget(button)
+
+        self.top_bar.installEventFilter(self)
+        self.pill_bar.installEventFilter(self)
+
         self.root_layout.addWidget(self.top_bar)
+        self.root_layout.addWidget(self.pill_bar)
 
     # ----------------------------------------------------
     # LEFT SIDEBAR
     # ----------------------------------------------------
     def _build_left_sidebar(self) -> None:
         self.left_sidebar = QWidget()
-        self.left_sidebar.setMinimumWidth(230)
-        self.left_sidebar.setMaximumWidth(265)
+        self.left_sidebar.setMinimumWidth(250)
+        self.left_sidebar.setMaximumWidth(300)
 
         sidebar_scroll = QScrollArea(self.left_sidebar)
         sidebar_scroll.setWidgetResizable(True)
         sidebar_content = QWidget()
         side_layout = QVBoxLayout(sidebar_content)
         side_layout.setContentsMargins(4, 4, 4, 4)
-        side_layout.setSpacing(6)
+        side_layout.setSpacing(4)
 
         # SECTION 1: MODE
-        grp_mode = self._create_section_frame("MODE")
-        grp_mode_layout = QVBoxLayout(grp_mode)
-        grp_mode_layout.setContentsMargins(6, 6, 6, 6)
-        grp_mode_layout.setSpacing(4)
-
-        self.combo_ai_mode = QComboBox()
-        self.combo_ai_mode.setObjectName("combo_ai_mode")
-        for title, mode in [
-            ("SHADOW (Советник ходов)", AssistantMode.SHADOW),
-            ("OBSERVE (Наблюдение)", AssistantMode.OBSERVE),
-            ("COACH (Обучение)", AssistantMode.COACH),
-            ("ANALYSIS (Анализ матча)", AssistantMode.ANALYSIS),
-        ]:
-            self.combo_ai_mode.addItem(title, mode)
-        self.combo_ai_mode.currentIndexChanged.connect(self._on_ai_combo_changed)
-        grp_mode_layout.addWidget(self.combo_ai_mode)
-
-        # Backward compatibility buttons for tests
+        # The selector was removed from the sidebar: the mode comes from the
+        # config and is shown in the header ("PASSIVE / SHADOW").  The buttons
+        # stay as hidden state holders for the existing mode logic.
         self.mode_group = QButtonGroup(self)
         self.btn_mode_observe = QPushButton("OBSERVE")
         self.btn_mode_shadow = QPushButton("SHADOW")
@@ -453,15 +710,10 @@ class MainWindow(QMainWindow):
             self.mode_group.addButton(btn)
             btn.clicked.connect(lambda checked, mode=m: self._on_mode_selected(mode))
 
-        side_layout.addWidget(grp_mode)
         deck_names = [RUSSIAN_NAMES.get(unit_slug(unit), str(unit)) for unit in self.config.deck_units]
         deck_label = QLabel("Колода: " + ", ".join(deck_names))
         deck_label.setWordWrap(True)
         side_layout.addWidget(deck_label)
-        self.match_result_combo = QComboBox()
-        for title, value in [("Результат не указан", "UNKNOWN"), ("Победа", "WIN"), ("Поражение", "LOSS"), ("Ничья", "DRAW"), ("Матч покинут", "ABANDONED")]:
-            self.match_result_combo.addItem(title, value)
-        side_layout.addWidget(self.match_result_combo)
 
         # SECTION 2: GAME STATUS (Compact Grid)
         grp_status = self._create_section_frame("GAME STATUS")
@@ -536,8 +788,9 @@ class MainWindow(QMainWindow):
         self.btn_calibration.clicked.connect(self._open_calibration)
         r2.addWidget(self.btn_calibration)
 
-        self.btn_dataset = QPushButton("DATASET CAPTURE")
+        self.btn_dataset = QPushButton("DATASET")
         self.btn_dataset.setObjectName("btn_dataset")
+        self.btn_dataset.setToolTip("Снимок текущего кадра и клеток в датасет")
         self.btn_dataset.clicked.connect(self._capture_dataset_snapshot)
         r2.addWidget(self.btn_dataset)
         ctrl_layout.addLayout(r2)
@@ -545,8 +798,9 @@ class MainWindow(QMainWindow):
         # Row 3: RAW FRAME, REPLAY, SCAN ASSETS
         r3 = QHBoxLayout()
         r3.setSpacing(4)
-        self.btn_save_raw = QPushButton("RAW FRAME")
+        self.btn_save_raw = QPushButton("FRAME")
         self.btn_save_raw.setObjectName("btn_raw")
+        self.btn_save_raw.setToolTip("Сохранить сырой кадр в debug/raw_capture.png")
         self.btn_save_raw.clicked.connect(self._save_raw_frame)
         r3.addWidget(self.btn_save_raw)
 
@@ -555,8 +809,9 @@ class MainWindow(QMainWindow):
         self.btn_open_replay_ctrl.clicked.connect(self._open_replay)
         r3.addWidget(self.btn_open_replay_ctrl)
 
-        self.btn_scan_assets = QPushButton("SCAN ASSETS")
+        self.btn_scan_assets = QPushButton("SCAN")
         self.btn_scan_assets.setObjectName("btn_scan")
+        self.btn_scan_assets.setToolTip("Сканировать ассеты установленной игры")
         self.btn_scan_assets.clicked.connect(self._open_asset_scanner)
         r3.addWidget(self.btn_scan_assets)
         ctrl_layout.addLayout(r3)
@@ -587,6 +842,17 @@ class MainWindow(QMainWindow):
             self.dbg_group.addButton(b)
             r4.addWidget(b)
 
+        self.chk_video_bg = ToggleSwitch("VIDEO BG")
+        self.chk_video_bg.setToolTip(
+            "Видео-фон. Положи файл в assets/video/background_loop.mp4 "
+            "или укажи путь в background_video_path."
+        )
+        self.chk_video_bg.blockSignals(True)
+        self.chk_video_bg.setChecked(bool(getattr(self.config, "background_video", True)))
+        self.chk_video_bg.blockSignals(False)
+        self.chk_video_bg.toggled.connect(self._toggle_video_background)
+        ctrl_layout.addWidget(self.chk_video_bg)
+
         self.btn_dbg_off.clicked.connect(lambda: self._set_debug_level(DebugLevel.OFF))
         self.btn_dbg_compact.clicked.connect(lambda: self._set_debug_level(DebugLevel.COMPACT))
         self.btn_dbg_full.clicked.connect(lambda: self._set_debug_level(DebugLevel.FULL))
@@ -605,9 +871,9 @@ class MainWindow(QMainWindow):
 
         self.combo_merge_mode = QComboBox()
         self.combo_merge_mode.setObjectName("combo_merge_mode")
-        self.combo_merge_mode.addItem("🛡️ Ручной (Только подсказки)", MergeMode.MANUAL)
-        self.combo_merge_mode.addItem("⚡ По кнопке [F8 / Space]", MergeMode.SEMI_AUTO)
-        self.combo_merge_mode.addItem("🤖 Авто-пилот [F9]", MergeMode.AUTO)
+        self.combo_merge_mode.addItem("Ручной (только подсказки)", MergeMode.MANUAL)
+        self.combo_merge_mode.addItem("По кнопке [F8 / Space]", MergeMode.SEMI_AUTO)
+        self.combo_merge_mode.addItem("Авто-пилот [F9]", MergeMode.AUTO)
         self.combo_merge_mode.currentIndexChanged.connect(self._on_merge_mode_combo_changed)
         ctrl_layout.addWidget(self.combo_merge_mode)
 
@@ -655,11 +921,10 @@ class MainWindow(QMainWindow):
         self.btn_single_summon.clicked.connect(self._execute_single_summon_now)
         r_summon_btns.addWidget(self.btn_single_summon)
 
-        self.chk_auto_summon = QCheckBox("Авто-призыв")
+        self.chk_auto_summon = ToggleSwitch("Авто-призыв")
         self.chk_auto_summon.setObjectName("chk_auto_summon")
         self.chk_auto_summon.setChecked(getattr(self.config, "auto_summon_enabled", True))
         self.chk_auto_summon.setToolTip("Автоматически призывать пешки в режиме Авто-пилот при наличии достаточной маны")
-        self.chk_auto_summon.setStyleSheet("QCheckBox { color: #8F98A6; font-size: 10px; font-weight: 600; }")
         self.chk_auto_summon.toggled.connect(self._on_auto_summon_toggled)
         r_summon_btns.addWidget(self.chk_auto_summon)
 
@@ -828,7 +1093,7 @@ class MainWindow(QMainWindow):
         lbl_rh_title.setStyleSheet("font-size: 10px; font-weight: 800; color: #D7D0DB;")
         rec_head.addWidget(lbl_rh_title)
         rec_head.addStretch()
-        self.lbl_rec_status = QLabel("● IDLE")
+        self.lbl_rec_status = QLabel("IDLE")
         self.lbl_rec_status.setStyleSheet("font-size: 10px; font-weight: 800; color: #8F98A6;")
         rec_head.addWidget(self.lbl_rec_status)
         grec_layout.addLayout(rec_head)
@@ -1057,22 +1322,7 @@ class MainWindow(QMainWindow):
         self._apply_mode(mode)
         self._update_real_game_pipeline_state()
 
-    def _on_ai_combo_changed(self, index: int) -> None:
-        if not hasattr(self, "combo_ai_mode"):
-            return
-        mode = self.combo_ai_mode.itemData(index)
-        if mode:
-            self._on_mode_selected(mode)
-
     def _apply_mode(self, mode: AssistantMode) -> None:
-        if hasattr(self, "combo_ai_mode"):
-            self.combo_ai_mode.blockSignals(True)
-            for idx in range(self.combo_ai_mode.count()):
-                if self.combo_ai_mode.itemData(idx) == mode:
-                    self.combo_ai_mode.setCurrentIndex(idx)
-                    break
-            self.combo_ai_mode.blockSignals(False)
-
         self.btn_mode_observe.setChecked(mode == AssistantMode.OBSERVE)
         self.btn_mode_shadow.setChecked(mode == AssistantMode.SHADOW)
         self.btn_mode_analysis.setChecked(mode == AssistantMode.ANALYSIS)
@@ -1127,7 +1377,6 @@ class MainWindow(QMainWindow):
                 )
                 return
 
-            self.match_result_combo.setCurrentIndex(0)
             mid = self.session_service.start_match()
             self.match_start_time = time.time()
             self.btn_start.setEnabled(False)
@@ -1137,6 +1386,10 @@ class MainWindow(QMainWindow):
             self.btn_gv_stop.setEnabled(True)
             self._update_real_game_pipeline_state()
             logger.info(f"Match recording successfully initiated: {mid}")
+            if self.video_bg is not None:
+                # The live game frame covers the preview; pause decoding to keep
+                # CPU for the vision pipeline.
+                self.video_bg.set_active(False)
         except Exception as e:
             logger.error(f"Failed to start recording: {e}", exc_info=True)
             self._show_recording_error("Match Start", str(e), "STOPPED")
@@ -1158,7 +1411,7 @@ class MainWindow(QMainWindow):
 
     def _stop_recording(self) -> None:
         try:
-            summary = self.session_service.finish_match(result=self.match_result_combo.currentData()) or {}
+            summary = self.session_service.finish_match(result="UNKNOWN") or {}
             self.btn_start.setEnabled(True)
             self.btn_pause.setEnabled(False)
             self.btn_stop.setEnabled(False)
@@ -1170,6 +1423,8 @@ class MainWindow(QMainWindow):
 
             # Update preview badge
             self.preview_widget.set_recording_status(active=False)
+            if self.video_bg is not None and bool(getattr(self.config, "background_video", True)):
+                self.video_bg.set_active(True)
 
             # Requirement 17: Show RECORDING COMPLETE dialog
             QMessageBox.information(
@@ -1468,13 +1723,13 @@ class MainWindow(QMainWindow):
         if hasattr(self, "lbl_rec_status"):
             if self.recorder.is_running:
                 if self.recorder.is_paused:
-                    self.lbl_rec_status.setText("● PAUSED")
+                    self.lbl_rec_status.setText("PAUSED")
                     self.lbl_rec_status.setStyleSheet("font-size: 10px; font-weight: 800; color: #D2A95C;")
                 else:
-                    self.lbl_rec_status.setText("● ACTIVE")
+                    self.lbl_rec_status.setText("ACTIVE")
                     self.lbl_rec_status.setStyleSheet("font-size: 10px; font-weight: 800; color: #D26F6F;")
             else:
-                self.lbl_rec_status.setText("● IDLE")
+                self.lbl_rec_status.setText("IDLE")
                 self.lbl_rec_status.setStyleSheet("font-size: 10px; font-weight: 800; color: #8F98A6;")
 
             self.lbl_rec_dur.setText(dur_str)
@@ -1495,6 +1750,14 @@ class MainWindow(QMainWindow):
         label.setProperty("class", cls_name)
         label.style().unpolish(label)
         label.style().polish(label)
+        # Soft neon halo, matching the generated status-pill reference sheet.
+        effect = label.graphicsEffect()
+        if not isinstance(effect, QGraphicsDropShadowEffect):
+            effect = QGraphicsDropShadowEffect(label)
+            effect.setOffset(0.0, 0.0)
+            effect.setBlurRadius(12.0)
+            label.setGraphicsEffect(effect)
+        effect.setColor(QColor(63, 189, 123, 190) if is_active else QColor(0, 0, 0, 0))
 
     def _refresh_observation_statistics(self) -> None:
         try:
@@ -1860,11 +2123,6 @@ class MainWindow(QMainWindow):
         if mode:
             self.config.merge_mode = mode
             self._apply_merge_mode(mode)
-            if getattr(self.config, "save_on_close", True):
-                try:
-                    self.config.save()
-                except Exception:
-                    pass
 
     def _apply_merge_mode(self, mode: MergeMode) -> None:
         """Applies MergeMode to controller, combo, buttons, and status labels."""

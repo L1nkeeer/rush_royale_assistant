@@ -357,6 +357,7 @@ class ScreenCaptureEngine:
         self._dib_view: Optional[np.ndarray] = None
         self._gdi_lock = threading.RLock()
         self._dxgi_lock = threading.RLock()
+        self._capture_lock = threading.RLock()
         self._closed = False
         self._timer_period_active = False
         self._mss_local = threading.local()
@@ -418,12 +419,16 @@ class ScreenCaptureEngine:
                 pass
 
     def _shutdown_dxgi(self) -> None:
-        with self._dxgi_lock:
+        acquired = self._dxgi_lock.acquire(timeout=2.0)
+        try:
             camera = self._bettercam_instance
             self._bettercam_instance = None
             self._dxgi_available = False
             self._dxgi_bound_rect = None
             self._release_camera(camera)
+        finally:
+            if acquired:
+                self._dxgi_lock.release()
 
     def set_preferred_backend(self, backend: str) -> None:
         """Dynamically switches preferred capture backend without recreating engine."""
@@ -980,6 +985,15 @@ class ScreenCaptureEngine:
         caller whether the pixels changed since the previous call (static scene) so the
         vision pipeline can skip re-processing identical frames.
         """
+        if getattr(self, "_closed", False):
+            return None, False
+
+        with self._capture_lock:
+            if getattr(self, "_closed", False):
+                return None, False
+            return self._capture_frame_locked()
+
+    def _capture_frame_locked(self) -> Tuple[Optional[np.ndarray], bool]:
         self._pace()
         start_t = time.perf_counter()
 
@@ -1175,10 +1189,16 @@ class ScreenCaptureEngine:
         Uses PW_CLIENTONLY so the bitmap (client-sized) matches what is rendered;
         without it a window with a frame/title bar came out shifted and cropped.
         """
-        if not IS_WINDOWS or not hwnd:
+        if not IS_WINDOWS or not hwnd or getattr(self, "_closed", False):
+            return None
+
+        if hasattr(_user32, "IsHungAppWindow") and _user32.IsHungAppWindow(hwnd):
+            logger.debug(f"Target window {hwnd} is not responding (hung); skipping PrintWindow.")
             return None
 
         with self._gdi_lock:
+            if getattr(self, "_closed", False):
+                return None
             try:
                 if not self._ensure_dib(width, height):
                     return None
@@ -1209,7 +1229,8 @@ class ScreenCaptureEngine:
 
     def _release_gdi_cache(self) -> None:
         """Frees the persistent PrintWindow surface (safe to call repeatedly)."""
-        with self._gdi_lock:
+        acquired = self._gdi_lock.acquire(timeout=2.0)
+        try:
             self._dib_view = None
             mem_dc, dib, old = self._mem_dc, self._dib, self._old_bitmap
             self._mem_dc = None
@@ -1232,6 +1253,9 @@ class ScreenCaptureEngine:
                     _gdi32.DeleteDC(mem_dc)
                 except Exception:
                     pass
+        finally:
+            if acquired:
+                self._gdi_lock.release()
 
     # ------------------------------------------------------------------ DXGI
     def _capture_dxgi(self, hwnd: int, width: int, height: int) -> Optional[Tuple[np.ndarray, bool]]:
@@ -1271,6 +1295,8 @@ class ScreenCaptureEngine:
                 deadline = time.perf_counter() + DXGI_NEW_FRAME_WAIT_S
                 frame = None
                 while True:
+                    if getattr(self, "_closed", False):
+                        return None
                     frame = camera.grab(region=region)
                     if frame is not None or time.perf_counter() >= deadline:
                         break

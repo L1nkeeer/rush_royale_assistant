@@ -7,10 +7,13 @@ Integrates data.mappers for robust, lossless domain-to-database bidirectional co
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger("Database")
 
 from data.mappers import (
     action_record_to_db_row,
@@ -35,15 +38,48 @@ class ClosingConnection(sqlite3.Connection):
 class Database:
     def __init__(self, db_path: Path | str):
         self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._init_db()
+        try:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            logger.warning(f"Could not create database directory {self.db_path.parent}: {e}")
+        try:
+            self._init_db()
+        except (sqlite3.DatabaseError, sqlite3.OperationalError) as e:
+            logger.error(f"Database error initializing {self.db_path}: {e}. Attempting recovery...")
+            self._recover_corrupted_db()
+
+    def _recover_corrupted_db(self) -> None:
+        """Backs up a corrupted database file and reinitializes a fresh database."""
+        timestamp = int(time.time())
+        corrupt_backup = self.db_path.with_name(f"{self.db_path.name}.corrupt.{timestamp}.bak")
+        for suffix in ("", "-wal", "-shm"):
+            src = Path(str(self.db_path) + suffix)
+            if src.exists():
+                dst = Path(str(corrupt_backup) + suffix)
+                try:
+                    src.replace(dst)
+                except Exception as ex:
+                    logger.error(f"Failed to move corrupted db file {src} to {dst}: {ex}")
+        try:
+            self._init_db()
+            logger.info(f"Reinitialized fresh database after backing up corrupted file to {corrupt_backup}")
+        except Exception as ex:
+            logger.exception(f"Failed to reinitialize database after corruption recovery: {ex}")
+            raise
 
     def _get_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=15.0, factory=ClosingConnection)
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA foreign_keys=ON;")
-        conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            conn.row_factory = sqlite3.Row
+            return conn
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            raise
 
     def _init_db(self) -> None:
         with self._get_connection() as conn:

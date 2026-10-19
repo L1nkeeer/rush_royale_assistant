@@ -102,11 +102,14 @@ def test_dxgi_overlap_rule_disables_dxgi():
         mp.setattr(engine, "_capture_dxgi", lambda hwnd, w, h: dxgi_called.append(True) or np.zeros((100, 100, 3), dtype=np.uint8))
         mp.setattr(engine, "_capture_printwindow", lambda hwnd, w, h: pw_called.append(True) or np.zeros((100, 100, 3), dtype=np.uint8))
         engine.target_client_size = (800, 600)
-        # Fake valid target id and window validity
         import win32gui
         import ctypes
         mp.setattr(win32gui, "IsWindow", lambda h: True)
         mp.setattr(ctypes.windll.user32, "IsIconic", lambda h: 0)
+        import vision.screen_capture
+        if hasattr(vision.screen_capture, "_user32") and vision.screen_capture._user32:
+            mp.setattr(vision.screen_capture._user32, "IsWindow", lambda h: 1)
+            mp.setattr(vision.screen_capture._user32, "IsIconic", lambda h: 0)
         mp.setattr(engine.self_capture_detector, "validate_target_identity", lambda h, p, pr: (True, "OK"))
         # Geometry is validated before capture; this test only exercises
         # the overlapping-window backend decision.

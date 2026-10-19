@@ -70,7 +70,7 @@ class AssetScannerDialog(QDialog):
 
         self.lbl_status = QLabel("Ready to scan local game assets.")
         self.lbl_status.setFont(QFont("Segoe UI", 9))
-        self.lbl_status.setStyleSheet("color: #9FA7B3;")
+        self.lbl_status.setStyleSheet("color: #8EA3B6;")
 
         header_layout.addWidget(self.lbl_title)
         header_layout.addWidget(self.lbl_status)
@@ -97,7 +97,7 @@ class AssetScannerDialog(QDialog):
         self.val_files.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         self.val_files.setStyleSheet("color: #F1F3F5;")
         lbl_files = QLabel("Files Scanned")
-        lbl_files.setStyleSheet("color: #8F98A6; font-size: 11px;")
+        lbl_files.setStyleSheet("color: #8EA3B6; font-size: 11px;")
         grid.addWidget(lbl_files, 0, 0)
         grid.addWidget(self.val_files, 1, 0)
 
@@ -106,7 +106,7 @@ class AssetScannerDialog(QDialog):
         self.val_assets.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         self.val_assets.setStyleSheet("color: #F1F3F5;")
         lbl_assets = QLabel("Assets Extracted")
-        lbl_assets.setStyleSheet("color: #8F98A6; font-size: 11px;")
+        lbl_assets.setStyleSheet("color: #8EA3B6; font-size: 11px;")
         grid.addWidget(lbl_assets, 0, 1)
         grid.addWidget(self.val_assets, 1, 1)
 
@@ -115,7 +115,7 @@ class AssetScannerDialog(QDialog):
         self.val_units.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         self.val_units.setStyleSheet("color: #F1F3F5;")
         lbl_units = QLabel("Units Mapped")
-        lbl_units.setStyleSheet("color: #8F98A6; font-size: 11px;")
+        lbl_units.setStyleSheet("color: #8EA3B6; font-size: 11px;")
         grid.addWidget(lbl_units, 0, 2)
         grid.addWidget(self.val_units, 1, 2)
 
@@ -124,7 +124,7 @@ class AssetScannerDialog(QDialog):
         self.val_heroes.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         self.val_heroes.setStyleSheet("color: #F1F3F5;")
         lbl_heroes = QLabel("Heroes Mapped")
-        lbl_heroes.setStyleSheet("color: #8F98A6; font-size: 11px;")
+        lbl_heroes.setStyleSheet("color: #8EA3B6; font-size: 11px;")
         grid.addWidget(lbl_heroes, 2, 0)
         grid.addWidget(self.val_heroes, 3, 0)
 
@@ -133,17 +133,17 @@ class AssetScannerDialog(QDialog):
         self.val_errors.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         self.val_errors.setStyleSheet("color: #F1F3F5;")
         lbl_errors = QLabel("Errors Handled")
-        lbl_errors.setStyleSheet("color: #8F98A6; font-size: 11px;")
+        lbl_errors.setStyleSheet("color: #8EA3B6; font-size: 11px;")
         grid.addWidget(lbl_errors, 2, 1)
         grid.addWidget(self.val_errors, 3, 1)
 
         # Current file
         self.val_current_file = QLabel("Idle")
         self.val_current_file.setFont(QFont("Segoe UI", 9))
-        self.val_current_file.setStyleSheet("color: #8F98A6;")
+        self.val_current_file.setStyleSheet("color: #8EA3B6;")
         self.val_current_file.setWordWrap(True)
         lbl_current = QLabel("Current File")
-        lbl_current.setStyleSheet("color: #8F98A6; font-size: 11px;")
+        lbl_current.setStyleSheet("color: #8EA3B6; font-size: 11px;")
         grid.addWidget(lbl_current, 2, 2)
         grid.addWidget(self.val_current_file, 3, 2)
 
@@ -180,8 +180,8 @@ class AssetScannerDialog(QDialog):
             DARK_STYLESHEET
             + """
             QFrame#metricsFrame {
-                background-color: #12151B;
-                border: 1px solid #252A33;
+                background-color: #0C1621;
+                border: 1px solid #1E3448;
                 border-radius: 7px;
             }
             """
@@ -207,7 +207,7 @@ class AssetScannerDialog(QDialog):
     def cancel_scan(self) -> None:
         if self.scanner and self.scanner.isRunning():
             self.lbl_status.setText("Cancelling scan...")
-            self.lbl_status.setStyleSheet("color: #D26F6F;")
+            self.lbl_status.setStyleSheet("color: #C9566B;")
             self.btn_cancel.setEnabled(False)
             self.scanner.cancel()
 
@@ -240,7 +240,7 @@ class AssetScannerDialog(QDialog):
 
     def _on_error(self, err_msg: str) -> None:
         self.lbl_status.setText(f"Scan encountered an error: {err_msg}")
-        self.lbl_status.setStyleSheet("color: #D26F6F;")
+        self.lbl_status.setStyleSheet("color: #C9566B;")
         self.btn_start.setEnabled(True)
         self.btn_cancel.setEnabled(False)
         self.btn_close.setEnabled(True)

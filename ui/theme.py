@@ -7,6 +7,9 @@ color, typography, focus, and component states across the application.
 
 from pathlib import Path
 
+from PyQt6.QtCore import QEvent, QObject
+from PyQt6.QtWidgets import QDialog
+
 DARK_STYLESHEET = """
 QMainWindow, QDialog {
     background-color: #0D0D0D;
@@ -591,22 +594,22 @@ QListWidget, QTableWidget, QTreeWidget {
     selection-color: #FFFFFF;
 }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
-QTextEdit:focus, QPlainTextEdit:focus { border-color: #B66CFF; }
+QTextEdit:focus, QPlainTextEdit:focus { border-color: #4E7F9E; }
 QTabBar::tab { background-color: #0A0912; color: #A995BC; border-color: #302242; }
-QTabBar::tab:selected { background-color: #321653; color: #F0C8FF; border-color: #B66CFF; border-bottom-color: #D184FF; }
-QTabBar::tab:hover { background-color: #24153A; color: #FFFFFF; }
+QTabBar::tab:selected { background-color: #10283C; color: #D9ECF7; border-color: #4E7F9E; border-bottom-color: #3E86A8; }
+QTabBar::tab:hover { background-color: #0A1520; color: #FFFFFF; }
 QListWidget::item:selected, QTableWidget::item:selected, QTreeWidget::item:selected {
     background-color: #1B4056; color: #FFFFFF; border-left-color: #39D5FF;
 }
 QHeaderView::section { background-color: #211531; color: #E0C8F1; border-color: #493266; }
 QProgressBar { background-color: #0F0D1A; border-color: #3A2A58; }
-QProgressBar::chunk { background-color: #B66CFF; }
+QProgressBar::chunk { background-color: #4E7F9E; }
 QScrollBar:vertical, QScrollBar:horizontal { background-color: #080A0F; }
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background-color: #34516A; }
 QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background-color: #39D5FF; }
 QSplitter::handle { background-color: #211633; }
-QSplitter::handle:hover { background-color: #B66CFF; }
-QToolTip { background-color: #24153A; color: #FFF5FF; border-color: #B66CFF; }
+QSplitter::handle:hover { background-color: #4E7F9E; }
+QToolTip { background-color: #0A1520; color: #D6E6F2; border-color: #4E7F9E; }
 QLabel.state-pill-active { color: #86FFC0; background-color: #123B2A; border-color: #3FBD7B; }
 QLabel.state-pill-inactive { color: #A5B8C9; background-color: #151E29; border-color: #355067; }
 QLabel.conf-insufficient { color: #FFB3BD; background-color: #421D29; border-color: #C4586D; }
@@ -626,15 +629,37 @@ except OSError:
 class Theme:
     """Shared calm-cosmic colours used by custom painters and overlays."""
 
-    BG = "#08070D"
-    PANEL_PRIMARY = "#100D16"
-    PANEL_SECONDARY = "#17121F"
-    BORDER = "#30263B"
-    BORDER_HOVER = "#5B4770"
-    WHITE = "#E3DEE8"
-    LIGHT_GRAY = "#CEC8D5"
-    DARK_GRAY = "#8F8797"
-    ACCENT = "#71558E"
+    BG = "#06080D"
+    PANEL_PRIMARY = "#0B1119"
+    PANEL_SECONDARY = "#101A26"
+    BORDER = "#1E3448"
+    BORDER_HOVER = "#3F7090"
+    WHITE = "#E6EFF7"
+    LIGHT_GRAY = "#C9D6E4"
+    DARK_GRAY = "#8EA3B6"
+    ACCENT = "#2E9CC9"
     SUCCESS = "#4C765E"
     WARNING = "#806D3E"
     ERROR = "#8A4D5B"
+
+
+class DarkDialogFilter(QObject):
+    """Gives every dialog a dark title bar and rounded corners on Windows 11."""
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.Show and isinstance(obj, QDialog):
+            try:
+                import ctypes
+
+                hwnd = int(obj.winId())
+                dark = ctypes.c_int(1)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark)
+                )
+                rounded = ctypes.c_int(2)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, 33, ctypes.byref(rounded), ctypes.sizeof(rounded)
+                )
+            except Exception:
+                pass
+        return False

@@ -191,7 +191,7 @@ class CalibrationDialog(QDialog):
         # ----------------------------------------------------
         left_box = QFrame()
         left_box.setStyleSheet(
-            "background-color: #12151B; border: 1px solid #252A33; border-radius: 6px;"
+            "background-color: #0C1621; border: 1px solid #1E3448; border-radius: 12px;"
         )
         left_layout = QVBoxLayout(left_box)
         left_layout.setContentsMargins(8, 8, 8, 8)
@@ -205,14 +205,14 @@ class CalibrationDialog(QDialog):
         header_row.addStretch()
 
         self.lbl_viewport_info = QLabel("Viewport: Auto-detecting...")
-        self.lbl_viewport_info.setStyleSheet("font-size: 10px; font-weight: 700; color: #9FA7B3;")
+        self.lbl_viewport_info.setStyleSheet("font-size: 10px; font-weight: 700; color: #8EA3B6;")
         header_row.addWidget(self.lbl_viewport_info)
         left_layout.addLayout(header_row)
 
         self.lbl_preview = QLabel("Loading frame...")
         self.lbl_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_preview.setStyleSheet(
-            "background-color: #0C0E12; border: 1px solid #252A33; border-radius: 4px;"
+            "background: qradialgradient(cx: 0.70, cy: 0.18, radius: 1.15, stop: 0 #122033, stop: 0.55 #0A121C, stop: 1 #070B11); border: 1px solid #2E5A78; border-radius: 12px;"
         )
         self.lbl_preview.setMinimumSize(480, 480)
         left_layout.addWidget(self.lbl_preview, stretch=1)
@@ -223,14 +223,14 @@ class CalibrationDialog(QDialog):
 
         btn_refresh = QPushButton("REFRESH FRAME FROM STREAM")
         btn_refresh.setStyleSheet(
-            "background-color: #191D25; border: 1px solid #4A5361; color: #F1F3F5; font-weight: 700; padding: 6px 12px;"
+            "background-color: #0E1B26; border: 1px solid #2E5A78; color: #F1F3F5; font-weight: 700; padding: 6px 12px;"
         )
         btn_refresh.clicked.connect(self._on_refresh_clicked)
         tb_layout.addWidget(btn_refresh)
 
         btn_auto_detect = QPushButton("AUTO-DETECT VIEWPORT")
         btn_auto_detect.setStyleSheet(
-            "background-color: #252A33; border: 1px solid #4A5361; color: #F1F3F5; font-weight: 700; padding: 6px 12px;"
+            "background-color: #1E3448; border: 1px solid #2E5A78; color: #F1F3F5; font-weight: 700; padding: 6px 12px;"
         )
         btn_auto_detect.clicked.connect(self._auto_detect_viewport)
         tb_layout.addWidget(btn_auto_detect)
@@ -243,7 +243,7 @@ class CalibrationDialog(QDialog):
         # ----------------------------------------------------
         right_scroll = QScrollArea()
         right_scroll.setWidgetResizable(True)
-        right_scroll.setStyleSheet("background-color: #0C0E12; border: none;")
+        right_scroll.setStyleSheet("background-color: #081018; border: none;")
 
         right_panel = QWidget()
         right_layout = QVBoxLayout(right_panel)
@@ -292,7 +292,7 @@ class CalibrationDialog(QDialog):
 
         # 6. CALIBRATION STATUS Summary Block
         self.grp_summary = QFrame()
-        self.grp_summary.setStyleSheet("background-color: #12151B; border: 1px solid #252A33; border-radius: 6px; padding: 6px;")
+        self.grp_summary.setStyleSheet("background-color: #0C1621; border: 1px solid #1E3448; border-radius: 12px; padding: 6px;")
         sum_layout = QVBoxLayout(self.grp_summary)
         sum_layout.setContentsMargins(6, 6, 6, 6)
         sum_layout.setSpacing(4)
@@ -320,17 +320,17 @@ class CalibrationDialog(QDialog):
 
         self.btn_save = QPushButton("SAVE & APPLY CALIBRATION")
         self.btn_save.setStyleSheet(
-            "QPushButton { background-color: #1A1422; color: #CDC5D3; font-weight: 800; border: 1px solid #4B395B; border-radius: 5px; padding: 8px 12px; }"
+            "QPushButton { background-color: #101A26; color: #C9D6E4; font-weight: 800; border: 1px solid #2E5A78; border-radius: 5px; padding: 8px 12px; }"
             "QPushButton:hover { background-color: #C9B57C; }"
             "QPushButton:focus { border: 1px solid #F3E6BF; }"
-            "QPushButton:disabled { background-color: #252A33; color: #66707E; border: 1px solid #303642; }"
+            "QPushButton:disabled { background-color: #1E3448; color: #66707E; border: 1px solid #303642; }"
         )
         self.btn_save.clicked.connect(self._on_save_clicked)
         btn_box.addWidget(self.btn_save, stretch=2)
 
         btn_close = QPushButton("CLOSE")
         btn_close.setStyleSheet(
-            "background-color: #191D25; border: 1px solid #4A5361; color: #E7EAEE; font-weight: 700; padding: 8px 12px;"
+            "background-color: #0E1B26; border: 1px solid #2E5A78; color: #E7EAEE; font-weight: 700; padding: 8px 12px;"
         )
         btn_close.clicked.connect(self.close)
         btn_box.addWidget(btn_close, stretch=1)
@@ -348,7 +348,7 @@ class CalibrationDialog(QDialog):
         self, title: str, x: float, y: float, w: float, h: float
     ) -> Tuple[QFrame, QLabel, Tuple[QDoubleSpinBox, QDoubleSpinBox, QDoubleSpinBox, QDoubleSpinBox]]:
         frame = QFrame()
-        frame.setStyleSheet("background-color: #12151B; border: 1px solid #252A33; border-radius: 6px;")
+        frame.setStyleSheet("background-color: #0C1621; border: 1px solid #1E3448; border-radius: 12px;")
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(4)
@@ -362,13 +362,13 @@ class CalibrationDialog(QDialog):
 
         lbl_live = QLabel("LIVE")
         lbl_live.setStyleSheet(
-            "font-size: 10px; font-weight: 700; color: #9FA7B3; background-color: #191D25; border: 1px solid #252A33; border-radius: 3px; padding: 1px 4px;"
+            "font-size: 10px; font-weight: 700; color: #8EA3B6; background-color: #0E1B26; border: 1px solid #1E3448; border-radius: 8px; padding: 1px 4px;"
         )
         header.addWidget(lbl_live)
 
         lbl_val = QLabel("VALID")
         lbl_val.setStyleSheet(
-            "font-size: 10px; font-weight: 800; color: #79B887; background-color: rgba(121, 184, 135, 30); border: 1px solid #79B887; border-radius: 3px; padding: 1px 4px;"
+            "font-size: 10px; font-weight: 800; color: #79B887; background-color: rgba(121, 184, 135, 30); border: 1px solid #79B887; border-radius: 8px; padding: 1px 4px;"
         )
         header.addWidget(lbl_val)
         layout.addLayout(header)
@@ -394,7 +394,7 @@ class CalibrationDialog(QDialog):
         box = QHBoxLayout()
         box.setSpacing(4)
         lbl = QLabel(label)
-        lbl.setStyleSheet("font-size: 10px; font-weight: 700; color: #8F98A6; min-width: 40px;")
+        lbl.setStyleSheet("font-size: 10px; font-weight: 700; color: #8EA3B6; min-width: 40px;")
         box.addWidget(lbl)
         box.addWidget(widget)
         container = QWidget()
@@ -405,7 +405,7 @@ class CalibrationDialog(QDialog):
         box = QHBoxLayout()
         box.setContentsMargins(2, 1, 2, 1)
         lbl_name = QLabel(label)
-        lbl_name.setStyleSheet("font-size: 10px; color: #9FA7B3;")
+        lbl_name.setStyleSheet("font-size: 10px; color: #8EA3B6;")
         box.addWidget(lbl_name)
 
         lbl_state = QLabel("VALID")
@@ -426,7 +426,7 @@ class CalibrationDialog(QDialog):
         spin.setValue(initial_val)
         spin.setStyleSheet(
             "QDoubleSpinBox { background-color: #151920; border: 1px solid #303642; border-radius: 5px; color: #F1F3F5; font-size: 11px; padding: 4px 6px; }"
-            "QDoubleSpinBox:hover { border-color: #4A5361; }"
+            "QDoubleSpinBox:hover { border-color: #2E5A78; }"
             "QDoubleSpinBox:focus { border: 1px solid #71558E; }"
         )
         spin.valueChanged.connect(self._on_param_changed)
@@ -481,8 +481,8 @@ class CalibrationDialog(QDialog):
             )
             btn_apply = msg_box.addButton("APPLY SUGGESTION", QMessageBox.ButtonRole.AcceptRole)
             btn_keep = msg_box.addButton("KEEP CURRENT", QMessageBox.ButtonRole.RejectRole)
-            btn_apply.setStyleSheet("background-color: #1A1422; color: #CDC5D3; border: 1px solid #4B395B; font-weight: 700; padding: 5px 10px;")
-            btn_keep.setStyleSheet("background-color: #252A33; color: #F1F3F5; font-weight: 700; padding: 4px 10px;")
+            btn_apply.setStyleSheet("background-color: #101A26; color: #C9D6E4; border: 1px solid #2E5A78; font-weight: 700; padding: 5px 10px;")
+            btn_keep.setStyleSheet("background-color: #1E3448; color: #F1F3F5; font-weight: 700; padding: 4px 10px;")
 
             msg_box.exec()
 
@@ -712,7 +712,7 @@ class CalibrationDialog(QDialog):
             label.setStyleSheet("font-size: 10px; font-weight: 800; color: #79B887;")
         else:
             label.setText("INVALID")
-            label.setStyleSheet("font-size: 10px; font-weight: 800; color: #D26F6F;")
+            label.setStyleSheet("font-size: 10px; font-weight: 800; color: #C9566B;")
 
     def _on_save_clicked(self) -> None:
         """Validates all ROIs safely, auto-saves to config, and notifies application."""

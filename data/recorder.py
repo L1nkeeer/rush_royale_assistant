@@ -23,6 +23,8 @@ import cv2
 import numpy as np
 import psutil
 
+from concurrent.futures import ThreadPoolExecutor
+
 from ai.shadow_ai import ShadowAI, ShadowComparison, ShadowExplanation
 from app.config import AssistantConfig, AssistantMode, CaptureSource
 from data.database import Database
@@ -95,6 +97,7 @@ class MatchRecorder:
         self._state_lock = threading.RLock()
         self._stable_frame = None
         self._candidate_frame = None
+        self._media_executor = None
         self.match_end_time = None
 
         self._capture_gen = 0
@@ -132,6 +135,7 @@ class MatchRecorder:
         self.match_start_time: Optional[float] = None
         self.last_error_component: str = ""
         self.last_error_message: str = ""
+        self._finalized: bool = False
 
         # Per-match live action counters (strictly reset per match)
         self.match_actions_count: int = 0
@@ -234,6 +238,9 @@ class MatchRecorder:
 
             self._running = True
             self._paused = False
+            self._media_executor = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="MediaWriter"
+            )
             self.last_frame = None
             self.latest_state = None
             self.previous_verified_state = None
@@ -249,6 +256,7 @@ class MatchRecorder:
             self.diff_tracker.reset()
             self.replay_buffer.clear()
             self.frame_buffer.reset()
+            self._finalized = False
 
             # Clear stop signals
             self._capture_stop = threading.Event()
@@ -324,7 +332,8 @@ class MatchRecorder:
             self.recording_state = RecordingSessionState.ERROR
             raise RuntimeError("Worker is still stopping. Recording retained; retry STOP after it returns.")
 
-        if not self._db_stop.is_set():
+        if not self._finalized:
+            self._finalized = True
             self.match_end_time = time.time()
             self._queue_ready_replays(final=True)
             if self.current_match_id:
@@ -344,8 +353,23 @@ class MatchRecorder:
         if (self._db_thread and self._db_thread.is_alive()) or self._db_queue.unfinished_tasks:
             self.recording_state = RecordingSessionState.ERROR
             raise RuntimeError("Database is still flushing. Data retained; retry STOP.")
+        if self._media_executor is not None:
+            # Wait for the last clips to be written before reporting COMPLETED.
+            self._media_executor.shutdown(wait=True)
+            self._media_executor = None
         self.recording_state = RecordingSessionState.COMPLETED
         return self.get_session_summary()
+
+    def _save_replay_safe(self, match_id: str, event: dict) -> None:
+        """Writes a replay clip on the media thread; never raises into SQLite."""
+        try:
+            self.storage.save_replay(match_id, event)
+        except Exception as exc:
+            with self._state_lock:
+                self.recording_error_count += 1
+                self.last_error_component = "ReplayStorage"
+                self.last_error_message = str(exc)
+            logger.error("Replay write failed: %s", exc)
 
     def _save_frame(self, frame, tag):
         if frame is None or not self.current_match_id:
@@ -749,7 +773,13 @@ class MatchRecorder:
                         self.shadow_ai.invalidate_db_cache()
                 elif op == "save_replay":
                     mid, event = data
-                    self.storage.save_replay(mid, event)
+                    # JPEG clips are hundreds of files: never block SQLite writes
+                    # behind them, otherwise DB FPS collapses to ~1 and actions
+                    # are queued for seconds.
+                    if self._media_executor is not None:
+                        self._media_executor.submit(self._save_replay_safe, mid, event)
+                    else:
+                        self._save_replay_safe(mid, event)
                 elif op == "log_action":
                     mid, action = data
                     self.db.log_action(mid, action)
