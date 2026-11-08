@@ -96,8 +96,8 @@ def test_move_evaluator_genie_and_harlequin_priorities():
         rank=2,
         merge_kind="dryad_upgrade",
     )
-    res_dryad = evaluator.evaluate(cand_dryad, state)
-    assert any("Genie hyper-carry" in w for w in res_dryad.why_points)
+    score_dryad, factors_dryad, reason_dryad, why_points_dryad = evaluator.evaluate(cand_dryad, state)
+    assert any("Genie hyper-carry" in w for w in why_points_dryad)
 
     # Harlequin copy Summoner when board has space should be highly rewarded
     c_hq = state.board.get_cell_by_label("A5")
@@ -118,5 +118,5 @@ def test_move_evaluator_genie_and_harlequin_priorities():
         rank=1,
         merge_kind="harlequin_copy",
     )
-    res_hq = evaluator.evaluate(cand_hq, state)
-    assert any("Harlequin copy Summoner" in w for w in res_hq.why_points)
+    score_hq, factors_hq, reason_hq, why_points_hq = evaluator.evaluate(cand_hq, state)
+    assert any("Harlequin copy Summoner" in w for w in why_points_hq)

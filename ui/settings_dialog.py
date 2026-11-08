@@ -610,6 +610,11 @@ class SettingsDialog(QDialog):
         self.chk_overlay_stacks.setToolTip("Микро-точки: синие сферы баффа Меча и прогресс поглощений Утильщика")
         self.chk_overlay_stacks.toggled.connect(self._on_overlay_stacks_changed)
         box2.addWidget(self.chk_overlay_stacks)
+
+        self.chk_overlay_armor = QCheckBox("Показывать процент сломанной брони на боссах и пешках (Armor Shred)")
+        self.chk_overlay_armor.setToolTip("Отображает % среза брони на боссе сверху экрана и точный срез/ослабление на пешках")
+        self.chk_overlay_armor.toggled.connect(self._on_overlay_armor_changed)
+        box2.addWidget(self.chk_overlay_armor)
         layout.addWidget(card2)
 
         card3, box3 = _card(
@@ -678,6 +683,10 @@ class SettingsDialog(QDialog):
 
     def _on_overlay_stacks_changed(self, checked: bool) -> None:
         self.config.in_game_overlay_stacks_enabled = bool(checked)
+        self._persist()
+
+    def _on_overlay_armor_changed(self, checked: bool) -> None:
+        self.config.in_game_overlay_armor_shred = bool(checked)
         self._persist()
 
     def _on_overlay_width_changed(self, val: int) -> None:
@@ -963,6 +972,11 @@ class SettingsDialog(QDialog):
             self.chk_overlay_stacks.blockSignals(True)
             self.chk_overlay_stacks.setChecked(bool(getattr(cfg, "in_game_overlay_stacks_enabled", True)))
             self.chk_overlay_stacks.blockSignals(False)
+
+        if hasattr(self, "chk_overlay_armor"):
+            self.chk_overlay_armor.blockSignals(True)
+            self.chk_overlay_armor.setChecked(bool(getattr(cfg, "in_game_overlay_armor_shred", True)))
+            self.chk_overlay_armor.blockSignals(False)
 
         if hasattr(self, "slider_overlay_width"):
             w_val = int(getattr(cfg, "in_game_overlay_line_width", 3) or 3)
