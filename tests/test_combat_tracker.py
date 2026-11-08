@@ -120,3 +120,41 @@ def test_combat_tracker_boss_threat_and_dodge():
     # Threat on A1 should be cleared (successful dodge!)
     assert "A1" not in tracker.targeted_cells
     assert c1.is_targeted is False
+
+
+def test_combat_tracker_armor_shred():
+    tracker = CombatTracker()
+    board = Board(rows=3, cols=5)
+
+    # Place Chemist Rank 3 on B1
+    c_chem = board.get_cell_by_label("B1")
+    c_chem.unit_type = "chemist"
+    c_chem.rank = 3
+    c_chem.occupied = True
+
+    # Place Trapper Rank 2 on B2
+    c_trap = board.get_cell_by_label("B2")
+    c_trap.unit_type = "trapper"
+    c_trap.rank = 2
+    c_trap.occupied = True
+
+    state = GameState(
+        game_screen_state="IN_MATCH",
+        board=board,
+        upcoming_boss="BEDLAM",
+        boss_timer_sec=15.0,
+        upgrade_levels={"chemist": 3, "trapper": 1},
+    )
+    tracker.update(state, action=None)
+
+    # Chemist shred: 38 + (3-1)*6.5 + (3-1)*2.5 = 38 + 13 + 5 = 56.0%
+    assert state.pawn_shred_output.get("B1") == 56.0
+    assert c_chem.armor_shred == 56.0
+
+    # Trapper shred: 25 + (2-1)*5.0 = 30.0%
+    assert state.pawn_shred_output.get("B2") == 30.0
+    assert c_trap.armor_shred == 30.0
+
+    # Boss total shred should be combined (primary 56% + secondary 30*0.25 = 63.5%)
+    assert state.boss_armor_broken_pct == 63.5
+

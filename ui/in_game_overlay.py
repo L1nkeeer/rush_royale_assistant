@@ -327,10 +327,6 @@ class InGameTacticalOverlay(QWidget):
                                 if coords:
                                     r_cell = coords[2].adjusted(4, 4, -4, -4)
                                     painter.drawRoundedRect(r_cell, 8, 8)
-                                    # Little protective shield badge
-                                    painter.setPen(QPen(QColor(245, 158, 11, 240), 1))
-                                    painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-                                    painter.drawText(r_cell.adjusted(4, 2, -4, -2), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight, "🛡️")
                         except Exception:
                             continue
 
@@ -650,69 +646,167 @@ class InGameTacticalOverlay(QWidget):
             opp_mana = getattr(self._state, "opponent_mana", None)
             opp_ready = getattr(self._state, "opponent_hero_ready", None)
             opp_cd = getattr(self._state, "opponent_hero_cooldown_sec", None)
-            opp_ch = getattr(self._state, "opponent_hero_charge", None)
 
             if opp_mana is not None or opp_cd is not None or opp_ready is not None:
-                spy_w = 215
-                spy_h = 24
+                spy_w = 185
+                spy_h = 22
                 spy_rect = QRectF(12, 12, spy_w, spy_h)
-                painter.setBrush(QColor(12, 16, 26, 210))
-                painter.setPen(QPen(QColor(244, 63, 94, 180), 1))
-                painter.drawRoundedRect(spy_rect, 4, 4)
+                painter.setBrush(QColor(10, 14, 22, 200))
+                painter.setPen(QPen(QColor(45, 55, 72, 180), 1))
+                painter.drawRoundedRect(spy_rect, 3, 3)
 
-                mana_text = f"💧 {opp_mana}" if opp_mana is not None else "💧 —"
+                mana_text = f"MP {opp_mana}" if opp_mana is not None else "MP —"
 
                 if opp_ready is True:
-                    ability_text = "🔥 ГОТОВО!"
+                    ability_text = "READY"
                     ability_color = QColor("#EF4444")
                 elif opp_cd is not None:
-                    pct = f" ({int(opp_ch * 100)}%)" if opp_ch is not None else ""
-                    ability_text = f"⏳ {int(opp_cd)}с{pct}"
-                    ability_color = QColor("#FBBF24")
+                    ability_text = f"{int(opp_cd)}s"
+                    ability_color = QColor("#E2E8F0")
                 else:
-                    ability_text = "⏳ —"
+                    ability_text = "—"
                     ability_color = QColor("#94A3B8")
 
-                painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-                painter.setPen(QColor(220, 235, 255, 240))
+                painter.setFont(QFont("Segoe UI", 8, QFont.Weight.DemiBold))
+                painter.setPen(QColor(56, 189, 248, 230))
                 painter.drawText(
-                    QRectF(spy_rect.left() + 8, spy_rect.top(), 75, spy_h),
+                    QRectF(spy_rect.left() + 8, spy_rect.top(), 60, spy_h),
                     Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                     mana_text,
                 )
+                painter.setPen(QColor(148, 163, 184, 180))
+                painter.drawText(
+                    QRectF(spy_rect.left() + 72, spy_rect.top(), 36, spy_h),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    "OPP:",
+                )
                 painter.setPen(ability_color)
                 painter.drawText(
-                    QRectF(spy_rect.left() + 80, spy_rect.top(), spy_w - 88, spy_h),
-                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                    f"ВРАГ: {ability_text}",
+                    QRectF(spy_rect.left() + 108, spy_rect.top(), spy_w - 116, spy_h),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    ability_text,
                 )
 
             # 7. Local Hero Cooldown Chip (above bottom hero widget)
             my_ready = getattr(self._state, "hero_ability_ready", None)
             my_cd = getattr(self._state, "my_hero_cooldown_sec", None)
             if my_ready is not None or my_cd is not None:
-                h_chip_w = 110
-                h_chip_h = 20
+                h_chip_w = 90
+                h_chip_h = 18
                 h_x = bx + 8
                 h_y = by + (bh * 1.55) - 44.0
                 h_rect = QRectF(h_x, h_y, h_chip_w, h_chip_h)
-                painter.setBrush(QColor(10, 16, 26, 205))
-                painter.setPen(QPen(QColor(16, 185, 129, 180) if my_ready else QColor(56, 189, 248, 140), 1))
-                painter.drawRoundedRect(h_rect, 4, 4)
+                painter.setBrush(QColor(10, 14, 22, 200))
+                painter.setPen(QPen(QColor(16, 185, 129, 160) if my_ready else QColor(45, 55, 72, 160), 1))
+                painter.drawRoundedRect(h_rect, 3, 3)
 
                 if my_ready:
-                    h_text = "🔥 ГОТОВО"
+                    h_text = "HERO READY"
                     h_color = QColor("#34D399")
                 elif my_cd is not None:
-                    h_text = f"⏳ {int(my_cd)}с"
-                    h_color = QColor("#38BDF8")
-                else:
-                    h_text = "⏳ —"
+                    h_text = f"HERO {int(my_cd)}s"
                     h_color = QColor("#94A3B8")
+                else:
+                    h_text = "HERO —"
+                    h_color = QColor("#64748B")
 
-                painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
                 painter.setPen(h_color)
                 painter.drawText(h_rect, Qt.AlignmentFlag.AlignCenter, h_text)
+
+            # 8. Armor Destruction / Shred on Boss and Pawns
+            if bool(getattr(self.config, "in_game_overlay_armor_shred", True)):
+                boss_shred = float(getattr(self._state, "boss_armor_broken_pct", 0.0) or 0.0)
+                upcoming_boss = str(getattr(self._state, "upcoming_boss", "") or "").strip()
+                boss_timer = getattr(self._state, "boss_timer_sec", None)
+                show_boss_shred = (boss_shred > 0) or bool(upcoming_boss) or (boss_timer is not None and boss_timer <= 20.0)
+
+                # Boss Armor Shred Badge (Top Center of game window)
+                if show_boss_shred:
+                    b_chip_w = 205.0
+                    b_chip_h = 24.0
+                    b_chip_x = w * 0.5 - b_chip_w / 2.0
+                    b_chip_y = 12.0
+                    b_chip_rect = QRectF(b_chip_x, b_chip_y, b_chip_w, b_chip_h)
+
+                    painter.setBrush(QColor(10, 15, 24, 215))
+                    border_color = QColor(245, 158, 11, 230) if boss_shred > 0 else QColor(100, 116, 139, 160)
+                    painter.setPen(QPen(border_color, 1.2))
+                    painter.drawRoundedRect(b_chip_rect, 5, 5)
+
+                    if boss_shred > 0:
+                        # Progress bar for shredded armor %
+                        bar_w = b_chip_w - 14.0
+                        bar_h = 3.0
+                        bar_rect = QRectF(b_chip_x + 7.0, b_chip_y + b_chip_h - 5.0, bar_w, bar_h)
+                        painter.setBrush(QColor(30, 41, 59, 200))
+                        painter.setPen(Qt.PenStyle.NoPen)
+                        painter.drawRoundedRect(bar_rect, 1.5, 1.5)
+
+                        fill_w = max(3.0, bar_w * min(1.0, boss_shred / 80.0))
+                        fill_rect = QRectF(b_chip_x + 7.0, b_chip_y + b_chip_h - 5.0, fill_w, bar_h)
+                        painter.setBrush(QColor(245, 158, 11, 240))
+                        painter.drawRoundedRect(fill_rect, 1.5, 1.5)
+
+                        # Text label
+                        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                        painter.setPen(QColor(254, 243, 199, 245))
+                        painter.drawText(
+                            QRectF(b_chip_x, b_chip_y, b_chip_w, b_chip_h - 4.0),
+                            Qt.AlignmentFlag.AlignCenter,
+                            f"🛡️ СРЕЗ БРОНИ БОССА: -{boss_shred:.0f}%",
+                        )
+                    else:
+                        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                        painter.setPen(QColor(148, 163, 184, 230))
+                        painter.drawText(
+                            b_chip_rect,
+                            Qt.AlignmentFlag.AlignCenter,
+                            "🛡️ БРОНЯ БОССА: 100% (БЕЗ СРЕЗА)",
+                        )
+
+                # Per-Pawn Shred Output (Chemist/Trapper) & Debuff Penalty on Cells
+                pawn_shreds = getattr(self._state, "pawn_shred_output", {}) or {}
+                pawn_debuffs = getattr(self._state, "pawn_armor_debuff", {}) or {}
+                if (pawn_shreds or pawn_debuffs) and self._state and hasattr(self._state, "board") and self._state.board:
+                    for cell in getattr(self._state.board, "cells", []):
+                        if getattr(cell, "is_empty", False):
+                            continue
+                        lbl = getattr(cell, "label", "")
+                        coords = get_cell_rect(lbl)
+                        if not coords:
+                            continue
+                        r_cell = coords[2]
+
+                        # Active Armor Shredder (Chemist / Trapper / Sharpshooter)
+                        if lbl in pawn_shreds:
+                            shred_val = pawn_shreds[lbl]
+                            t_w = 46.0
+                            t_h = 14.0
+                            t_x = r_cell.center().x() - t_w / 2.0
+                            t_y = r_cell.top() + 4.0
+                            t_rect = QRectF(t_x, t_y, t_w, t_h)
+                            painter.setBrush(QColor(10, 20, 28, 220))
+                            painter.setPen(QPen(QColor(245, 158, 11, 230), 1.0))
+                            painter.drawRoundedRect(t_rect, 3, 3)
+                            painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+                            painter.setPen(QColor(254, 243, 199, 245))
+                            painter.drawText(t_rect, Qt.AlignmentFlag.AlignCenter, f"🛡️-{shred_val:.0f}%")
+
+                        # Broken Armor / Curse Debuff suffered on pawn
+                        elif lbl in pawn_debuffs:
+                            pen_val = pawn_debuffs[lbl]
+                            t_w = 46.0
+                            t_h = 14.0
+                            t_x = r_cell.center().x() - t_w / 2.0
+                            t_y = r_cell.top() + 4.0
+                            t_rect = QRectF(t_x, t_y, t_w, t_h)
+                            painter.setBrush(QColor(30, 10, 15, 225))
+                            painter.setPen(QPen(QColor(239, 68, 68, 235), 1.0))
+                            painter.drawRoundedRect(t_rect, 3, 3)
+                            painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+                            painter.setPen(QColor(254, 202, 202, 245))
+                            painter.drawText(t_rect, Qt.AlignmentFlag.AlignCenter, f"💔{pen_val:.0f}%")
 
         except Exception as e:
             logger.debug(f"Error in overlay paintEvent: {e}")

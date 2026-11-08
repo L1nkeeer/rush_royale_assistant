@@ -3070,12 +3070,11 @@ class MainWindow(QMainWindow):
 
         hero_name = state.hero if (state.hero and state.hero != "UNKNOWN") else ""
         if getattr(state, "hero_ability_ready", None) is True:
-            hero_str = f"{hero_name} [ГОТОВО]" if hero_name else "ГОТОВО"
+            hero_str = f"{hero_name} READY" if hero_name else "READY"
             self._set_metric(self.lbl_hero, hero_str, known=True)
         elif getattr(state, "my_hero_cooldown_sec", None) is not None:
             cd = int(state.my_hero_cooldown_sec)
-            pct = f" ({int(state.hero_ability_charge * 100)}%)" if state.hero_ability_charge is not None else ""
-            hero_str = f"{hero_name} {cd}с{pct}".strip()
+            hero_str = f"{hero_name} {cd}s".strip()
             self._set_metric(self.lbl_hero, hero_str, known=True)
         elif hero_name:
             self._set_metric(self.lbl_hero, hero_name, known=True)
@@ -3092,12 +3091,10 @@ class MainWindow(QMainWindow):
         if hasattr(self, "lbl_opp_hero"):
             opp_ready = getattr(state, "opponent_hero_ready", None)
             opp_cd = getattr(state, "opponent_hero_cooldown_sec", None)
-            opp_ch = getattr(state, "opponent_hero_charge", None)
             if opp_ready is True:
-                self._set_metric(self.lbl_opp_hero, "ГОТОВО!", known=True)
+                self._set_metric(self.lbl_opp_hero, "READY", known=True)
             elif opp_cd is not None:
-                pct = f" ({int(opp_ch * 100)}%)" if opp_ch is not None else ""
-                self._set_metric(self.lbl_opp_hero, f"{int(opp_cd)}с{pct}", known=True)
+                self._set_metric(self.lbl_opp_hero, f"{int(opp_cd)}s", known=True)
             else:
                 self._set_metric(self.lbl_opp_hero, "—", known=False)
 
