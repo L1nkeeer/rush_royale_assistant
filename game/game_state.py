@@ -122,6 +122,7 @@ class GameState:
     # Core resources (None indicates not yet detected or unknown)
     mana: Optional[int] = None
     wave: Optional[Any] = None
+    wave_total: Optional[int] = None  # total waves in the run ("13/25"), None if unknown
     wave_detection: Optional[Any] = None
     summon_cost: Optional[int] = None
     deck_units: List[str] = field(default_factory=list)
@@ -132,16 +133,68 @@ class GameState:
     enemies: int = 0
     enemy_health: float = 0.0
     danger_level: float = 0.0  # 0.0 to 1.0
+    # False when the enemy track was not evaluated at all (no ROI / no frame).
+    # `danger_level` alone cannot express that: 0.0 is also a real "no danger",
+    # and the UI used to print a confident 0 % for a value nobody measured.
+    danger_known: bool = False
     upcoming_boss: str = "UNKNOWN"
     boss_timer_sec: float = 30.0
 
     # Hero & Deck powers
     hero: str = "UNKNOWN"
     hero_ability: str = "UNKNOWN"  # "READY", "ACTIVE", "COOLDOWN", "UNKNOWN"
+    # Exact ability readiness from the client HUD (memory/signals.py).  `None`
+    # means "not measured"; `False` is a real "not ready", and the automation
+    # only presses on an explicit `True`.
+    hero_ability_ready: Optional[bool] = None
+    hero_ability_charge: Optional[float] = None
+    my_hero_cooldown_sec: Optional[float] = None
+    battle_spell_ready: Optional[bool] = None
+    battle_spell_charge: Optional[float] = None
+
+    # Opponent / teammate stats from memory
+    opponent_name: str = ""
+    opponent_mana: Optional[int] = None
+    opponent_hero_charge: Optional[float] = None
+    opponent_hero_ready: Optional[bool] = None
+    opponent_hero_cooldown_sec: Optional[float] = None
     abilities: Dict[str, str] = field(default_factory=dict)
     cooldowns: Dict[str, float] = field(default_factory=dict)
     upgrade_levels: Dict[str, int] = field(default_factory=dict)
     game_screen_state: str = "IN_MATCH"
+
+    # Memory-only signals (exact reads, see memory/dps.py and memory/hand.py).
+    # pawn_damage is keyed by cell label ("A1") so a merge candidate can be
+    # scored by what its pawn actually contributed; hand_units holds the slugs
+    # currently available to place, in hand order.
+    pawn_damage: Dict[str, float] = field(default_factory=dict)
+    pawn_stacks: Dict[str, int] = field(default_factory=dict)
+    targeted_cells: Dict[str, str] = field(default_factory=dict)
+    boss_armor_broken_pct: float = 0.0
+    pawn_armor_debuff: Dict[str, float] = field(default_factory=dict)
+    pawn_shred_output: Dict[str, float] = field(default_factory=dict)
+    # Board-wide damage rate measured from the client's floating hit numbers
+    # (memory/damage_feed.py), in damage per second over a ~5 s window, plus how
+    # many popups moved in that window.  A popup carries no slot, so this is one
+    # number for the whole board: it must never be split across cells or treated
+    # as one pawn's share.  None = not measured (menu, no popups, stale feed);
+    # 0.0 is never reported for "nothing observed", because "no hits seen" and
+    # "hits worth zero" are different claims.
+    damage_rate: Optional[float] = None
+    damage_rate_hits: int = 0
+    # Enemy HP from memory (memory/enemy_health.py): sum of the HP labels of
+    # continuously visible enemies, plus the guarded drop total for the match.
+    # None = not measured (menu, no visible enemy, stale sampler); a 0.0
+    # damage total is a real "no drop observed", never a placeholder.
+    enemy_hp_total: Optional[float] = None
+    enemy_hp_visible: int = 0
+    enemy_hp_damage: float = 0.0
+    hand_units: List[str] = field(default_factory=list)
+    can_spawn: Optional[bool] = None
+    # Round clock exactly as the client shows it ("05:42").  In endless/PVE runs
+    # this is the only time signal; empty means the mode has no clock or it was
+    # not read, never a guessed value.
+    time_left: str = ""
 
     # Computed state metrics
     overall_confidence: float = 0.0
@@ -255,13 +308,24 @@ class GameState:
             "board": self.board.to_dict(),
             "mana": self.mana,
             "wave": self.wave,
+            "wave_total": self.wave_total,
+            "time_left": self.time_left,
             "enemies": self.enemies,
             "enemy_health": self.enemy_health,
             "danger_level": round(self.danger_level, 4),
+            "danger_known": bool(self.danger_known),
             "upcoming_boss": self.upcoming_boss,
             "boss_timer_sec": self.boss_timer_sec,
             "hero": self.hero,
             "hero_ability": self.hero_ability,
+            "hero_ability_ready": self.hero_ability_ready,
+            "hero_ability_charge": self.hero_ability_charge,
+            "my_hero_cooldown_sec": self.my_hero_cooldown_sec,
+            "opponent_name": self.opponent_name,
+            "opponent_mana": self.opponent_mana,
+            "opponent_hero_charge": self.opponent_hero_charge,
+            "opponent_hero_ready": self.opponent_hero_ready,
+            "opponent_hero_cooldown_sec": self.opponent_hero_cooldown_sec,
             "abilities": self.abilities,
             "cooldowns": self.cooldowns,
             "upgrade_levels": self.upgrade_levels,
@@ -286,13 +350,24 @@ class GameState:
             board=board,
             mana=data.get("mana"),
             wave=data.get("wave"),
+            wave_total=data.get("wave_total"),
+            time_left=data.get("time_left", ""),
             enemies=data.get("enemies", 0),
             enemy_health=data.get("enemy_health", 0.0),
             danger_level=data.get("danger_level", 0.0),
+            danger_known=bool(data.get("danger_known", False)),
             upcoming_boss=data.get("upcoming_boss", "UNKNOWN"),
             boss_timer_sec=data.get("boss_timer_sec", 30.0),
             hero=data.get("hero", "UNKNOWN"),
             hero_ability=data.get("hero_ability", "UNKNOWN"),
+            hero_ability_ready=data.get("hero_ability_ready"),
+            hero_ability_charge=data.get("hero_ability_charge"),
+            my_hero_cooldown_sec=data.get("my_hero_cooldown_sec"),
+            opponent_name=data.get("opponent_name", ""),
+            opponent_mana=data.get("opponent_mana"),
+            opponent_hero_charge=data.get("opponent_hero_charge"),
+            opponent_hero_ready=data.get("opponent_hero_ready"),
+            opponent_hero_cooldown_sec=data.get("opponent_hero_cooldown_sec"),
             abilities=data.get("abilities", {}),
             cooldowns=data.get("cooldowns", {}),
             upgrade_levels=data.get("upgrade_levels", {}),

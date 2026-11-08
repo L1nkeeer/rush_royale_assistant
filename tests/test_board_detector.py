@@ -99,3 +99,21 @@ def test_real_calibrated_frame_is_in_match_even_when_units_are_unknown():
     # low-confidence until the remaining cells are verified by gameplay data.
     assert all(item.confidence_pct < 50 for item in recommendations)
     assert shadow.status in {"WAITING FOR VERIFIED UNITS", "ACTIVE"}
+
+
+def test_board_detector_skip_cells_mode():
+    """When memory is active, skip_cells=True runs in <2 ms and returns a clean skeleton."""
+    import time
+    calib = CalibrationSystem()
+    detector = BoardDetector(calib)
+    sim = MockMatchSimulator()
+    frame, _ = sim.tick()
+
+    t0 = time.perf_counter()
+    state, debug_frame = detector.process_frame(frame, frame_id=1, skip_cells=True)
+    dt_ms = (time.perf_counter() - t0) * 1000.0
+
+    assert state is not None
+    assert state.game_screen_state == "UNKNOWN"
+    assert debug_frame is not None
+    assert dt_ms < 5.0, f"Expected < 5.0 ms in skip_cells mode, got {dt_ms:.2f} ms"

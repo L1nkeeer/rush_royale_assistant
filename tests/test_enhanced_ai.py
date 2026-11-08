@@ -1,6 +1,6 @@
 """
 Tests for Two-Stage AI Enhancements:
-1. ONNX Neural Network Pawn Recognition (Perception AI - Eyes)
+1. Image pawn recognition is removed (pawn identity comes from memory).
 2. Spatial Layout & Synergy Heuristics (Strategy AI - Brain):
    - Cultist Cross Pattern
    - Blade Dancer Collision / Checkerboard
@@ -18,24 +18,7 @@ from ai.recommendation_engine import RecommendationEngine, AIConfidenceState
 from game.action import PlayerActionType
 from game.board import Board
 from game.game_state import GameState
-from vision.unit_classifier_onnx import UnitClassifierONNX
 from vision.unit_detector import UnitDetector
-
-
-def test_onnx_classifier_availability_and_latency():
-    clf = UnitClassifierONNX()
-    assert clf.is_available, "UnitClassifierONNX should successfully load model and classes."
-    assert len(clf.classes) >= 15
-
-    # Benchmark latency on 15 board cells
-    dummy_cells = [np.random.randint(0, 255, (64, 64, 3), dtype=np.uint8) for _ in range(15)]
-    t0 = time.time()
-    results = clf.classify_cells_batch(dummy_cells)
-    elapsed_ms = (time.time() - t0) * 1000.0
-
-    assert len(results) == 15
-    print(f"\n[OK] 15 cells batch inference latency: {elapsed_ms:.2f} ms")
-    assert elapsed_ms < 50.0  # Must be well within frame budget (<50ms)
 
 
 def test_cultist_cross_protection():

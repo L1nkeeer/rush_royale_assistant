@@ -1,7 +1,7 @@
 {
   "unit": "demonhunter",
   "library_version": "v1.0.0-RR",
-  "source_asset": "Assets/Sprites/Ui/common/PawnsIcon/PawnDemonHunter_icon_Skin_Superiority.png",
+  "source_asset": "Assets/Sprites/Ui/lobby/Currency/AdditionalPalantir/Icon_PalantirDemonHunter.png",
   "representations": [
     "reference.png",
     "reference_nobg.png",
@@ -9,5 +9,5 @@
     "reference_gray.png",
     "reference_edges.png"
   ],
-  "timestamp": 1792283958.1216447
+  "timestamp": 1792419555.7525904
 }

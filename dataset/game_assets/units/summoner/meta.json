@@ -1,7 +1,7 @@
 {
   "unit": "summoner",
   "library_version": "v1.0.0-RR",
-  "source_asset": "Assets/Sprites/Ui/common/PawnsIcon/PawnSummoner_icon.png",
+  "source_asset": "Assets/Sprites/Ui/lobby/Currency/AdditionalPalantir/Icon_PalantirSummoner.png",
   "representations": [
     "reference.png",
     "reference_nobg.png",
@@ -9,5 +9,5 @@
     "reference_gray.png",
     "reference_edges.png"
   ],
-  "timestamp": 1792283957.1150389
+  "timestamp": 1792419559.7257833
 }

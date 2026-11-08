@@ -1,0 +1,22 @@
+{
+  "label": "clock",
+  "label_source": "autolabel_confirmed",
+  "verified": true,
+  "confirmed_by": "user",
+  "match_id": "match_20261019_140349_c56dc2",
+  "source_file": "C:\\Users\\bykir\\OneDrive\\Desktop\\rush_royale_assistant\\data\\screenshots\\match_20261019_140349_c56dc2\\act_32ccbaa1b3_before_1792408184152.jpg",
+  "cell": "B2",
+  "rank": 4,
+  "frame": "act_32ccbaa1b3_before_1792408184152.jpg",
+  "clip": "stills",
+  "proposed_unit": "clock",
+  "proposed_rank": 1,
+  "unit_confidence": 1.0,
+  "rank_confidence": 0.8166,
+  "crop_px": [
+    67,
+    68
+  ],
+  "low_res": false,
+  "timestamp": 1792452004.6624231
+}

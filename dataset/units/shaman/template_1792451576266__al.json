@@ -1,0 +1,22 @@
+{
+  "label": "shaman",
+  "label_source": "autolabel_confirmed",
+  "verified": true,
+  "confirmed_by": "user",
+  "match_id": "match_20260916_234410_9f2194",
+  "source_file": "C:\\Users\\bykir\\OneDrive\\Desktop\\rush_royale_assistant\\data\\screenshots\\match_20260916_234410_9f2194\\act_0ca8e52556_before_1789591662455.jpg",
+  "cell": "A1",
+  "rank": 1,
+  "frame": "act_0ca8e52556_before_1789591662455.jpg",
+  "clip": "stills",
+  "proposed_unit": "shaman",
+  "proposed_rank": 7,
+  "unit_confidence": 0.96,
+  "rank_confidence": 0.8926,
+  "crop_px": [
+    69,
+    68
+  ],
+  "low_res": false,
+  "timestamp": 1792451576.2674003
+}

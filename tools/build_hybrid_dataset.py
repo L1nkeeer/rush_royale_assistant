@@ -16,6 +16,9 @@ from typing import Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
 def _resolve_user_photos_dir() -> Path:
     env = os.environ.get("RUSH_ROYALE_PHOTOS_DIR")
     if env:
@@ -159,6 +162,27 @@ def build_dataset():
 
         real_sources = [f for f in real_sources if f.suffix.lower() in (".png", ".jpg", ".jpeg")]
 
+        # Crops below MIN_TEMPLATE_PX (44 px) are upscaled mush: they teach the
+        # model "blurry blob" instead of a unit silhouette.  Old clips produced
+        # 30-32 px cells that slipped into dataset/units before the AUTOLABEL
+        # guard existed, so filter them here as well.
+        min_side = 44
+        usable_sources = []
+        dropped = 0
+        for src in real_sources:
+            img = read_image_safe(src)
+            if img is None:
+                continue
+            if min(img.shape[:2]) < min_side:
+                dropped += 1
+                continue
+            usable_sources.append(src)
+        if dropped:
+            logger.warning(
+                "Class '%s': skipped %d crop(s) below %d px", cls_name, dropped, min_side
+            )
+        real_sources = usable_sources
+
         if len(real_sources) >= 5:
             logger.info(f"Class '{cls_name}': Found {len(real_sources)} real photos! Building leakage-free augmented set...")
             # 1. Split real source images first to prevent data leakage between train and val
@@ -253,6 +277,18 @@ def build_dataset():
     random.Random(42).shuffle(train_samples)
     random.Random(42).shuffle(val_samples)
     total_samples = len(train_samples) + len(val_samples)
+
+    empty_classes = sorted(
+        {c for c in CLASSES if not any(s["class"] == c for s in train_samples)}
+    )
+    if empty_classes:
+        logger.error(
+            "No training samples for %d class(es): %s. Run "
+            "`python tools/generate_synthetic_dataset.py` first, otherwise the "
+            "model silently learns only part of the roster.",
+            len(empty_classes),
+            ", ".join(empty_classes),
+        )
 
     manifest = {
         "classes": CLASSES,

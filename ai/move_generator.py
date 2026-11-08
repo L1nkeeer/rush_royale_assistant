@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 from ai.rules_engine import RulesEngine
+from ai import merge_policy
 from game.action import PlayerActionType
 from game.game_state import GameState
 
@@ -30,32 +31,56 @@ class MoveGenerator:
 
     def _determine_merge_meta(self, c_src, c_tgt) -> Optional[Tuple[str, str]]:
         """Returns (merge_kind, description) or None if directional merge is illegal."""
-        s_u = (c_src.unit_type or "").strip().lower().replace("_", "")
-        t_u = (c_tgt.unit_type or "").strip().lower().replace("_", "")
+        s_u = merge_policy.norm_unit(c_src.unit_type)
+        t_u = merge_policy.norm_unit(c_tgt.unit_type)
         new_rank = c_src.rank + 1
 
-        # Dryad: only dragging Dryad onto target
+        # Dryad: only dragging Dryad onto target (promotes the target's rank).
+        # The game requires equal merge ranks here too: a rank mismatch is
+        # rejected with gameplay_error_merge_pawn_level, so emitting a
+        # "dryad_upgrade" across ranks would be a move the game ignores.
         if s_u == "dryad" and t_u != "dryad":
-            return "dryad_upgrade", f"Dryad promotion: upgrade {c_tgt.label} ({c_tgt.unit_type}) to Rank {new_rank}"
+            if c_src.rank != c_tgt.rank:
+                return None
+            promoted_rank = c_tgt.rank + 1
+            return "dryad_upgrade", f"Dryad promotion: upgrade {c_tgt.label} ({c_tgt.unit_type}) to Rank {promoted_rank}"
         if t_u == "dryad" and s_u != "dryad":
             return None
 
         # Harlequin: only dragging Harlequin onto target
         if s_u == "harlequin" and t_u != "harlequin":
+            if c_src.rank != c_tgt.rank:
+                return None
             return "harlequin_copy", f"Harlequin copy: transform into {c_tgt.unit_type} at Rank {c_src.rank}"
         if t_u == "harlequin" and s_u != "harlequin":
             return None
 
-        # Scrapper: eats target (or pawn dragged onto scrapper)
+        # Scrapper: eats target (strictly drag Scrapper onto food)
+        # Constraint: food_rank <= scrapper_rank, essential wildcards never consumed
         if s_u == "scrapper" and t_u != "scrapper":
-            return "scrapper_consume", f"Scrapper consume: feed {c_tgt.label} to charge board-wide rank buff"
+            if t_u in ("dryad", "harlequin"):
+                return None
+            if c_tgt.rank > c_src.rank:
+                return None
+            return "scrapper_consume", f"Scrapper consume: feed {c_tgt.label} ({c_tgt.unit_type} R{c_tgt.rank}) to charge board-wide rank buff"
         if t_u == "scrapper" and s_u != "scrapper":
-            return "scrapper_consume", f"Scrapper consume: feed {c_src.label} to charge board-wide rank buff"
+            # Dragging food onto Scrapper is rejected by the Rush Royale client
+            return None
+        if s_u == "scrapper" and t_u == "scrapper" and c_src.rank != c_tgt.rank:
+            # Higher-rank Scrapper eats lower-rank Scrapper
+            if c_src.rank > c_tgt.rank:
+                return "scrapper_consume", f"Scrapper consume: feed {c_tgt.label} (R{c_tgt.rank}) into {c_src.label} (R{c_src.rank}) to charge board-wide rank buff"
+            return None
 
         if s_u == "mime" or t_u == "mime":
+            if c_src.rank != c_tgt.rank:
+                return None
             return "mime_merge", f"Mime wildcard merge: {c_src.label} -> {c_tgt.label} (Rank {new_rank})"
 
         if s_u != t_u:
+            return None
+
+        if c_src.rank != c_tgt.rank:
             return None
 
         return "standard", f"Merge {c_src.label} into {c_tgt.label} (Rank {c_src.rank} -> {new_rank})"
@@ -64,6 +89,11 @@ class MoveGenerator:
         candidates: List[CandidateAction] = []
         summon_cost = state.summon_cost if summon_cost is None else summon_cost
 
+        # Policy snapshot for filtering vetoed merge candidates.  VETO is
+        # separate from scoring: a vetoed move never becomes a candidate.
+        view = merge_policy.damage_view_from_state(state)
+        danger = float(getattr(state, "danger_level", 0.0) or 0.0)
+
         # 1. Candidate Merges
         merges = state.board.find_available_merges()
         for c1, c2 in merges:
@@ -71,28 +101,34 @@ class MoveGenerator:
             meta_12 = self._determine_merge_meta(c1, c2)
             if meta_12 is not None:
                 kind_12, desc_12 = meta_12
-                candidates.append(CandidateAction(
-                    action_type=PlayerActionType.MERGE,
-                    source_cell=c1.label,
-                    target_cell=c2.label,
-                    unit_type=c1.unit_type,
-                    rank=c1.rank,
-                    description=desc_12,
-                    merge_kind=kind_12,
-                ))
+                if merge_policy.check_merge(
+                    state.board, c1.label, c2.label, kind_12, view, danger=danger
+                ).allowed:
+                    candidates.append(CandidateAction(
+                        action_type=PlayerActionType.MERGE,
+                        source_cell=c1.label,
+                        target_cell=c2.label,
+                        unit_type=c1.unit_type,
+                        rank=c1.rank,
+                        description=desc_12,
+                        merge_kind=kind_12,
+                    ))
             # Merge c2 -> c1 (symmetric option with different target tile location)
             meta_21 = self._determine_merge_meta(c2, c1)
             if meta_21 is not None:
                 kind_21, desc_21 = meta_21
-                candidates.append(CandidateAction(
-                    action_type=PlayerActionType.MERGE,
-                    source_cell=c2.label,
-                    target_cell=c1.label,
-                    unit_type=c2.unit_type,
-                    rank=c2.rank,
-                    description=desc_21,
-                    merge_kind=kind_21,
-                ))
+                if merge_policy.check_merge(
+                    state.board, c2.label, c1.label, kind_21, view, danger=danger
+                ).allowed:
+                    candidates.append(CandidateAction(
+                        action_type=PlayerActionType.MERGE,
+                        source_cell=c2.label,
+                        target_cell=c1.label,
+                        unit_type=c2.unit_type,
+                        rank=c2.rank,
+                        description=desc_21,
+                        merge_kind=kind_21,
+                    ))
 
         # 2. Candidate Deck Upgrades
         for unit_key in state.available_upgrades:

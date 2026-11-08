@@ -202,7 +202,9 @@ def test_recommendation_engine_end_to_end():
     board.set_cell(idx=1, unit_type="Inquisitor", rank=1)
     board.set_cell(idx=14, unit_type="Inquisitor", rank=1)
 
-    state = GameState(board=board, danger_level=0.15, mana=200)
+    # Confidence is deliberately scaled by the board's own certainty: a state
+    # without any confidence value must not report a high-confidence move.
+    state = GameState(board=board, danger_level=0.15, mana=200, overall_confidence=0.95)
     engine = RecommendationEngine()
     recs = engine.get_top_recommendations(state, confidence_state=AIConfidenceState.READY, top_n=3)
 

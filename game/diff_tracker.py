@@ -151,9 +151,12 @@ class DiffTracker:
         if s1.hero_ability != s2.hero_ability:
             return True
 
-        # Check upgrade levels
-        for k, lvl in s1.upgrade_levels.items():
-            if s2.upgrade_levels.get(k, lvl) != lvl:
+        # Check upgrade levels.  Walking only s1 missed a key that appeared in
+        # s2 (e.g. the first level of a faction upgrade bought in the same
+        # stabilized step): the difference was invisible and no upgrade action
+        # was ever recorded.
+        for k in set(s1.upgrade_levels) | set(s2.upgrade_levels):
+            if s1.upgrade_levels.get(k) != s2.upgrade_levels.get(k):
                 return True
 
         return False
@@ -185,9 +188,12 @@ class DiffTracker:
         screenshot_after: Optional[str] = None,
     ) -> list[ActionRecord]:
         """Infers one or more actions between two stabilized states."""
-        # 1. Hero Ability usage
+        derived: list[ActionRecord] = []
+
+        # 1. Hero Ability usage.  This used to return immediately, so a merge
+        # or summon that stabilized in the same window was never recorded.
         if prev.hero_ability == "READY" and curr.hero_ability in ("ACTIVE", "COOLDOWN"):
-            return [ActionRecord(
+            derived.append(ActionRecord(
                 timestamp=curr.timestamp,
                 action=PlayerActionType.HERO_ABILITY,
                 event_category=EventCategory.PLAYER_ACTION,
@@ -203,13 +209,16 @@ class DiffTracker:
                 result="Hero ability activated",
                 screenshot_before=screenshot_before,
                 screenshot_after=screenshot_after,
-            )]
+            ))
 
-        # 2. Deck Upgrades
-        for unit_key, prev_lvl in prev.upgrade_levels.items():
-            curr_lvl = curr.upgrade_levels.get(unit_key, prev_lvl)
+        # 2. Deck Upgrades.  Iterate the union: a slot that was unreadable in
+        # prev can first appear at level 2+, and the old prev-only loop dropped
+        # that upgrade entirely.
+        for unit_key in set(prev.upgrade_levels) | set(curr.upgrade_levels):
+            prev_lvl = int(prev.upgrade_levels.get(unit_key, 1))
+            curr_lvl = int(curr.upgrade_levels.get(unit_key, prev_lvl))
             if curr_lvl > prev_lvl:
-                return [ActionRecord(
+                derived.append(ActionRecord(
                     timestamp=curr.timestamp,
                     action=PlayerActionType.UPGRADE,
                     event_category=EventCategory.PLAYER_ACTION,
@@ -229,7 +238,27 @@ class DiffTracker:
                     result=f"Upgraded {unit_key} to level {curr_lvl}",
                     screenshot_before=screenshot_before,
                     screenshot_after=screenshot_after,
-                )]
+                ))
+
+        # Only hero/upgrade changed: no board event to add.
+        board_changed = False
+        for r in range(prev.board.rows):
+            for c in range(prev.board.cols):
+                c1 = prev.board.get_cell(r, c)
+                c2 = curr.board.get_cell(r, c)
+                if not c1 or not c2:
+                    continue
+                if (
+                    c1.occupied != c2.occupied
+                    or c1.rank != c2.rank
+                    or (c1.is_known and c2.is_known and c1.unit_type != c2.unit_type)
+                ):
+                    board_changed = True
+                    break
+            if board_changed:
+                break
+        if not board_changed:
+            return derived
 
         # 3. Analyze Cells
         freed = []
@@ -331,9 +360,9 @@ class DiffTracker:
                 ))
 
             if merge_actions and len(merge_actions) == len(freed):
-                return merge_actions
+                return derived + merge_actions
             if len(freed) == 1 and len(rank_up) == 1:
-                return [ActionRecord(
+                return derived + [ActionRecord(
                     timestamp=curr.timestamp,
                     action=PlayerActionType.OTHER,
                     event_category=EventCategory.STATE_EVENT,
@@ -348,7 +377,7 @@ class DiffTracker:
         # 5. Confirmed SUMMON: exactly 1 cell filled, none freed
         if len(filled) == 1 and len(freed) == 0 and not rank_up and filled[0].rank == 1 and filled[0].is_known:
             summoned = filled[0]
-            return [ActionRecord(
+            return derived + [ActionRecord(
                 timestamp=curr.timestamp,
                 action=PlayerActionType.SUMMON,
                 event_category=EventCategory.PLAYER_ACTION,
@@ -370,8 +399,128 @@ class DiffTracker:
                 screenshot_after=screenshot_after,
             )]
 
-        # 6. General board change -> STATE_EVENT, never a fake "OTHER" player action
-        return [ActionRecord(
+        # 6. Confirmed RELOCATION (e.g. Flicker/Dragon moving to empty cell): 1 freed, 1 filled, rank and unit same
+        if len(freed) == 1 and len(filled) == 1 and not rank_up:
+            src = freed[0]
+            tgt = filled[0]
+            src_u = src.unit_type.strip().lower().replace("_", "").replace("-", "")
+            tgt_u = tgt.unit_type.strip().lower().replace("_", "").replace("-", "")
+            if src.rank == tgt.rank and (src_u == tgt_u or not src.is_known or not tgt.is_known):
+                dragon_aliases = ("scrapper", "herodragon", "dragon", "pawnherodragon", "дракончик", "дракон")
+                is_dragon = src_u in dragon_aliases or tgt_u in dragon_aliases
+                label = "Дракончик" if is_dragon else "Пешка"
+                return derived + [ActionRecord(
+                    timestamp=curr.timestamp,
+                    action=PlayerActionType.SWAP,
+                    event_category=EventCategory.PLAYER_ACTION,
+                    lifecycle_state=ActionLifecycleState.CONFIRMED,
+                    source_cell=src.label,
+                    target_cell=tgt.label,
+                    unit_type=tgt.unit_type if tgt.is_known else src.unit_type,
+                    rank_before=src.rank,
+                    rank_after=tgt.rank,
+                    mana_before=prev.mana,
+                    mana_after=curr.mana,
+                    wave=self._norm_wave(curr.wave),
+                    hero_state=curr.hero_ability,
+                    state_before=prev.to_dict(),
+                    state_after=curr.to_dict(),
+                    game_state_before=prev.to_dict(),
+                    board_state_after=curr.board.to_dict(),
+                    result=f"{label}: перемещение {src.label} -> {tgt.label} ({tgt.unit_type} R{tgt.rank})",
+                    screenshot_before=screenshot_before,
+                    screenshot_after=screenshot_after,
+                )]
+
+        # 7. Confirmed SWAP: 2 cells exchanged positions directly (0 freed, 0 filled)
+        if not freed and not filled:
+            changed_cells = []
+            for r in range(prev.board.rows):
+                for c in range(prev.board.cols):
+                    c1 = prev.board.get_cell(r, c)
+                    c2 = curr.board.get_cell(r, c)
+                    if c1 and c2 and not c1.is_empty and not c2.is_empty:
+                        if c1.rank != c2.rank or c1.unit_type != c2.unit_type:
+                            changed_cells.append((c1, c2))
+            if len(changed_cells) == 2:
+                (a_prev, a_curr), (b_prev, b_curr) = changed_cells[0], changed_cells[1]
+                a_u_p = a_prev.unit_type.strip().lower().replace("_", "").replace("-", "")
+                b_u_c = b_curr.unit_type.strip().lower().replace("_", "").replace("-", "")
+                b_u_p = b_prev.unit_type.strip().lower().replace("_", "").replace("-", "")
+                a_u_c = a_curr.unit_type.strip().lower().replace("_", "").replace("-", "")
+                if (
+                    a_prev.rank == b_curr.rank and b_prev.rank == a_curr.rank
+                    and (a_u_p == b_u_c or not a_prev.is_known or not b_curr.is_known)
+                    and (b_u_p == a_u_c or not b_prev.is_known or not a_curr.is_known)
+                ):
+                    dragon_aliases = ("scrapper", "herodragon", "dragon", "pawnherodragon", "дракончик", "дракон")
+                    is_dragon = (a_u_p in dragon_aliases or b_u_p in dragon_aliases)
+                    tag = "Дракончик (обмен)" if is_dragon else "Обмен местами"
+                    return derived + [ActionRecord(
+                        timestamp=curr.timestamp,
+                        action=PlayerActionType.SWAP,
+                        event_category=EventCategory.PLAYER_ACTION,
+                        lifecycle_state=ActionLifecycleState.CONFIRMED,
+                        source_cell=a_prev.label,
+                        target_cell=b_prev.label,
+                        unit_type=f"{a_prev.unit_type} <-> {b_prev.unit_type}",
+                        rank_before=a_prev.rank,
+                        rank_after=b_prev.rank,
+                        mana_before=prev.mana,
+                        mana_after=curr.mana,
+                        wave=self._norm_wave(curr.wave),
+                        hero_state=curr.hero_ability,
+                        state_before=prev.to_dict(),
+                        state_after=curr.to_dict(),
+                        game_state_before=prev.to_dict(),
+                        board_state_after=curr.board.to_dict(),
+                        result=f"{tag}: {a_prev.label} ({a_prev.unit_type} R{a_prev.rank}) <-> {b_prev.label} ({b_prev.unit_type} R{b_prev.rank})",
+                        screenshot_before=screenshot_before,
+                        screenshot_after=screenshot_after,
+                    )]
+
+        # 8. Confirmed DRAGON/SCRAPPER CONSUME: 1 cell freed, 0 filled, 0 rank_up
+        if len(freed) == 1 and not filled and not rank_up:
+            src = freed[0]
+            dragon_aliases = ("scrapper", "herodragon", "dragon", "pawnherodragon", "дракончик", "дракон")
+            dragon_cell = None
+            for r in range(curr.board.rows):
+                for c in range(curr.board.cols):
+                    cell = curr.board.get_cell(r, c)
+                    if cell and not cell.is_empty:
+                        u_name = cell.unit_type.strip().lower().replace("_", "").replace("-", "")
+                        if u_name in dragon_aliases:
+                            dragon_cell = cell
+                            break
+                if dragon_cell:
+                    break
+
+            if dragon_cell is not None:
+                return derived + [ActionRecord(
+                    timestamp=curr.timestamp,
+                    action=PlayerActionType.CONSUME,
+                    event_category=EventCategory.PLAYER_ACTION,
+                    lifecycle_state=ActionLifecycleState.CONFIRMED,
+                    source_cell=src.label,
+                    target_cell=dragon_cell.label,
+                    unit_type=src.unit_type,
+                    rank_before=src.rank,
+                    rank_after=0,
+                    mana_before=prev.mana,
+                    mana_after=curr.mana,
+                    wave=self._norm_wave(curr.wave),
+                    hero_state=curr.hero_ability,
+                    state_before=prev.to_dict(),
+                    state_after=curr.to_dict(),
+                    game_state_before=prev.to_dict(),
+                    board_state_after=curr.board.to_dict(),
+                    result=f"Дракончик поглотил {src.label} ({src.unit_type} R{src.rank})",
+                    screenshot_before=screenshot_before,
+                    screenshot_after=screenshot_after,
+                )]
+
+        # 9. General board change -> STATE_EVENT, never a fake "OTHER" player action
+        return derived + [ActionRecord(
             timestamp=curr.timestamp,
             action=PlayerActionType.OTHER,
             event_category=EventCategory.STATE_EVENT,

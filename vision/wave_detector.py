@@ -99,9 +99,11 @@ class WaveDetector:
         root = Path(__file__).resolve().parent.parent / "dataset" / "game_assets" / "bosses"
         templates: Dict[str, np.ndarray] = {}
         for name in BOSS_DISPLAY_NAMES:
-            image = cv2.imread(str(root / f"{name}.png"), cv2.IMREAD_GRAYSCALE)
-            if image is not None and image.size:
-                templates[name] = image
+            target = root / f"{name}.png"
+            if target.is_file():
+                image = cv2.imread(str(target), cv2.IMREAD_GRAYSCALE)
+                if image is not None and image.size:
+                    templates[name] = image
         return templates
 
     def _match_boss_template(self, wave_crop_bgr: np.ndarray, name: str) -> float:
@@ -213,9 +215,15 @@ class WaveDetector:
             if len(matched_chars) == 4:
                 timer_str = f"{matched_chars[0]}{matched_chars[1]}:{matched_chars[2]}{matched_chars[3]}"
                 timer_conf = float(np.mean(scores)) if scores else 0.75
-            elif len(matched_chars) >= 5 and ":" in "".join(matched_chars):
-                timer_str = "".join(matched_chars[:5])
-                timer_conf = float(np.mean(scores)) if scores else 0.75
+            elif len(matched_chars) >= 5:
+                # matched_chars only ever contains digits (the colon contour is
+                # ignored above), so the old `":" in ...` check was dead and
+                # every 5-glyph timer was dropped.  The fifth box is normally
+                # the stopwatch icon or a split glyph; keep the right-most four
+                # digits and format them as MM:SS.
+                digits = matched_chars[-4:]
+                timer_str = f"{digits[0]}{digits[1]}:{digits[2]}{digits[3]}"
+                timer_conf = float(np.mean(scores[-4:])) if scores else 0.75
 
         # 2. Boss Name Detection (usually on the right half)
         boss_name = None

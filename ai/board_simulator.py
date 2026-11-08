@@ -11,14 +11,17 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from ai.move_generator import CandidateAction
+from ai.merge_policy import norm_unit as _norm_unit
 from game.action import PlayerActionType
 from game.board import Board
 from game.cell import Cell
 from game.game_state import GameState
 
-# Canonical DPS vs Support classification for brick risk calculations
-def _norm_unit(name: Optional[str]) -> str:
-    return (name or "").strip().lower().replace("_", "").replace("-", "")
+
+# Canonical DPS vs Support classification for brick risk calculations.
+# `_norm_unit` is merge_policy's single normalizer (case, spaces, '_', '-' and
+# known prefab aliases), so a unit cannot be "coldmage" for the policy and
+# something else for the simulator.
 
 
 CORE_DPS_UNITS = {
@@ -28,8 +31,9 @@ CORE_DPS_UNITS = {
 
 SUPPORT_UNITS = {
     "dryad", "harlequin", "mime", "scrapper", "shaman", "witch",
-    "clock", "coldmage", "priestess", "sword", "chemist", "summoner",
-    "portalkeeper", "portal_keeper", "knightstatue", "knight_statue", "grindstone"
+    "clock", "coldmage", "priestess", "sword", "mysticalsword", "chemist",
+    "summoner", "portalkeeper", "portal_keeper", "knightstatue",
+    "knight_statue", "grindstone"
 }
 
 
@@ -129,7 +133,7 @@ class BoardSimulator:
                 adj = board.get_adjacent_cells(c)
                 adj_dps = sum(1 for n in adj if _norm_unit(n.unit_type) in CORE_DPS_UNITS)
                 power += 2.0 * rank_multiplier + adj_dps * 1.5
-            elif u in ("chemist", "trapper", "sword"):
+            elif u in ("chemist", "trapper", "sword", "mysticalsword"):
                 power += 1.8 * rank_multiplier
             else:
                 power += 0.8 * rank_multiplier
@@ -174,8 +178,12 @@ class BoardSimulator:
         # Case A: Dryad targeted upgrade
         if kind == "dryad_upgrade":
             promoted_unit = tgt_cell.unit_type if _norm_unit(src_cell.unit_type) == "dryad" else src_cell.unit_type
+            # Dryad promotes the unit it is dropped onto: the resulting rank is
+            # the TARGET's rank + 1, not the dryad's own rank + 1.
+            dryad_new_rank = min(7, tgt_cell.rank + 1)
             cloned = self.clone_board(state.board)
-            self.apply_merge(cloned, action.source_cell or "", action.target_cell or "", promoted_unit, new_rank)
+            self.apply_merge(cloned, action.source_cell or "", action.target_cell or "", promoted_unit, dryad_new_rank)
+            new_rank = dryad_new_rank
             power = self.evaluate_board_simple_power(cloned)
             outcome = SimulatedOutcome(
                 unit_type=promoted_unit,

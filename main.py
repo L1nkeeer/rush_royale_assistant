@@ -19,6 +19,14 @@ _qt_preloaded_dlls = []
 
 def _prepare_qt_runtime() -> None:
     global _qt_dll_directory, _qt_preloaded_dlls
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "rushroyale.ai.assistant.v1"
+            )
+        except Exception:
+            pass
     if not sys.platform.startswith("win") or not getattr(sys, "frozen", False):
         return
     qt_bin = Path(sys._MEIPASS) / "PyQt6" / "Qt6" / "bin"

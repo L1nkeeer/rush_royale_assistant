@@ -1,7 +1,7 @@
 {
   "unit": "boreas",
   "library_version": "v1.0.0-RR",
-  "source_asset": "Assets/Sprites/Ui/common/PawnsIcon/PawnBoreas_icon.png",
+  "source_asset": "Assets/Sprites/Ui/lobby/Currency/AdditionalPalantir/Icon_PalantirBoreas.png",
   "representations": [
     "reference.png",
     "reference_nobg.png",
@@ -9,5 +9,5 @@
     "reference_gray.png",
     "reference_edges.png"
   ],
-  "timestamp": 1792283957.5729053
+  "timestamp": 1792419558.6340084
 }

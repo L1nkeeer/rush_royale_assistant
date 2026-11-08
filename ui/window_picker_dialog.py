@@ -22,19 +22,19 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ui.theme import DARK_STYLESHEET
 from vision.screen_capture import ScreenCaptureEngine
+from ui.theme import install_dark_titlebar
 
 
 class WindowPickerDialog(QDialog):
     def __init__(self, capture_engine: ScreenCaptureEngine, parent=None):
         super().__init__(parent)
+        install_dark_titlebar(self)
         self.capture_engine = capture_engine
         self.selected_hwnd: Optional[int] = None
         self.selected_window_info: Optional[Dict[str, Any]] = None
 
         self.setWindowTitle("Select Target Game Window")
-        self.setStyleSheet(DARK_STYLESHEET)
         self.resize(780, 460)
         self.setModal(True)
 
@@ -107,8 +107,8 @@ class WindowPickerDialog(QDialog):
             item_size = QTableWidgetItem(f"{w['width']}x{w['height']}")
             item_title = QTableWidgetItem(w["title"])
 
-            # Highlight WinRR.exe
-            if "winrr" in w["process"].lower() or "rush royale" in w["title"].lower():
+            # Highlight the configured game process
+            if self.capture_engine.matches_target_process(w["process"]) or "rush royale" in w["title"].lower():
                 accent = QColor("#71558E")
                 item_proc.setForeground(accent)
                 item_title.setForeground(accent)
@@ -125,7 +125,7 @@ class WindowPickerDialog(QDialog):
             self.table.selectRow(selected_row)
             self.lbl_note.setText(f"Rush Royale found at row {selected_row + 1} and preselected.")
         else:
-            self.lbl_note.setText("Rush Royale (WinRR.exe) not automatically detected. Select manually from the list.")
+            self.lbl_note.setText("Rush Royale not automatically detected. Select it manually from the list.")
 
     def _on_table_double_clicked(self, item):
         self._on_bind_clicked()

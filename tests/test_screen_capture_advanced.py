@@ -141,3 +141,42 @@ def test_fps_optimization_settings(tmp_path):
     assert widget._current_pixmap is not None
     assert not widget._current_pixmap.isNull()
     assert widget.fps_text == "60.0 FPS"
+
+
+class _BusyLock:
+    """Lock stub that always reports a timeout, so the caller must not proceed."""
+
+    def acquire(self, timeout=None):  # noqa: ARG002
+        return False
+
+    def release(self):  # pragma: no cover - must never be called
+        raise AssertionError("release() called on a lock that was not acquired")
+
+
+def test_release_gdi_cache_does_not_free_surface_when_busy():
+    """A timed-out acquire must not delete the DIB a capture thread is using."""
+    engine = ScreenCaptureEngine(source=CaptureSource.MOCK_SIMULATOR)
+    engine._gdi_lock = _BusyLock()
+    engine._dib_view = object()
+    engine._dib_ptr = 0x1000
+    engine._dib_size = (64, 32)
+
+    engine._release_gdi_cache()
+
+    assert engine._dib_view is not None
+    assert engine._dib_ptr == 0x1000
+    assert engine._dib_size == (64, 32)
+
+
+def test_shutdown_dxgi_does_not_release_camera_when_busy():
+    """A timed-out acquire must not release the duplication object in use."""
+    engine = ScreenCaptureEngine(source=CaptureSource.MOCK_SIMULATOR)
+    sentinel = object()
+    engine._bettercam_instance = sentinel
+    engine._dxgi_available = True
+    engine._dxgi_lock = _BusyLock()
+
+    engine._shutdown_dxgi()
+
+    assert engine._bettercam_instance is sentinel
+

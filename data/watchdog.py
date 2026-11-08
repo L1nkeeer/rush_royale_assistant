@@ -48,27 +48,43 @@ class WorkerWatchdog:
             self._heartbeats[name] = time.time()
 
     def start(self) -> None:
-        if self._running:
-            return
+        # One thread per run, each holding its own stop event.  With a single
+        # shared flag a quick stop()+start() revived the dying monitor loop and
+        # two watchdogs restarted the same worker forever; the check and the
+        # spawn also have to happen under the lock so a double start cannot
+        # leave two monitors running.
         with self._lock:
+            if self._running:
+                return
+            stop_event = threading.Event()
+            self._stop_event = stop_event
             self._heartbeats = {name: time.time() for name in self._heartbeats}
-        self._stop_event.clear()
-        self._running = True
-        self._thread = threading.Thread(target=self._monitor_loop, daemon=True, name="WatchdogThread")
-        self._thread.start()
+            self._running = True
+            self._thread = threading.Thread(
+                target=self._monitor_loop,
+                args=(stop_event,),
+                daemon=True,
+                name="WatchdogThread",
+            )
+            thread = self._thread
+            # Start under the lock: stop() waits for the lock, so it can never
+            # observe a thread object that has not been started yet (join()
+            # would raise RuntimeError).
+            thread.start()
         logger.info("Worker Watchdog started.")
 
     def stop(self) -> None:
-        self._running = False
-        self._stop_event.set()
-        if self._thread and self._thread is not threading.current_thread():
-            self._thread.join(timeout=3.0)
+        with self._lock:
+            self._running = False
+            stop_event = self._stop_event
+            thread = self._thread
+        stop_event.set()
+        if thread and thread is not threading.current_thread():
+            thread.join(timeout=3.0)
 
-    def _monitor_loop(self) -> None:
-        while self._running:
-            if self._stop_event.wait(max(0.02, min(0.5, self.timeout_sec / 4.0))):
-                break
-            if not self._running:
+    def _monitor_loop(self, stop_event: threading.Event) -> None:
+        while not stop_event.is_set():
+            if stop_event.wait(max(0.02, min(0.5, self.timeout_sec / 4.0))):
                 break
             now = time.time()
             timed_out_workers = []
@@ -79,7 +95,7 @@ class WorkerWatchdog:
                         timed_out_workers.append(name)
 
             for name in timed_out_workers:
-                if not self._running:
+                if stop_event.is_set():
                     break
                 logger.warning(
                     f"WATCHDOG ALERT: Worker '{name}' unresponsive for >{self.timeout_sec}s. Restarting worker..."

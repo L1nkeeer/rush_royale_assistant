@@ -27,7 +27,9 @@ def test_shadow_ai_comparison():
     recs = shadow.update_state(state)
     assert len(recs) > 0
 
-    # Step 2: Simulate player making the recommended merge
+    # Step 2: Simulate player making the recommended merge.  Real actions carry
+    # the pre-action snapshot (DiffTracker fills state_before); without it the
+    # shadow comparison is skipped instead of scoring against the wrong board.
     player_action = ActionRecord(
         timestamp=time.time(),
         action=PlayerActionType.MERGE,
@@ -37,6 +39,7 @@ def test_shadow_ai_comparison():
         rank_before=2,
         rank_after=3,
         score=10.0,
+        state_before=state.to_dict(),
     )
 
     comparison = shadow.on_player_action(player_action)

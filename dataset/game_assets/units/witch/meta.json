@@ -1,7 +1,7 @@
 {
   "unit": "witch",
   "library_version": "v1.0.0-RR",
-  "source_asset": "Assets/Modules/Helloween23/Sprites/Collection/Card_Opened_Pawn_Witch.png",
+  "source_asset": "Assets/Sprites/Ui/lobby/Currency/AdditionalPalantir/Icon_PalantirWitch.png",
   "representations": [
     "reference.png",
     "reference_nobg.png",
@@ -9,5 +9,5 @@
     "reference_gray.png",
     "reference_edges.png"
   ],
-  "timestamp": 1792283965.2656248
+  "timestamp": 1792419560.209409
 }

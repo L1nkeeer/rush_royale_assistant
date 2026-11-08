@@ -82,3 +82,60 @@ def test_diff_tracker_detects_upgrade():
     assert action.action == PlayerActionType.UPGRADE
     assert action.unit_type == "unit_1"
     assert action.upgrade_level == 2
+
+
+def test_diff_tracker_detects_dragon_swap_and_consume():
+    tracker = DiffTracker()
+
+    # 1. Test swap between Flicker (dragon) on A1 and Genie on B2
+    state_1 = GameState(mana=350, wave=2)
+    c_a1 = state_1.board.get_cell_by_label("A1")
+    c_a1.occupied = True
+    c_a1.unit_type = "herodragon"
+    c_a1.rank = 1
+
+    c_b2 = state_1.board.get_cell_by_label("B2")
+    c_b2.occupied = True
+    c_b2.unit_type = "genie"
+    c_b2.rank = 3
+
+    state_2 = GameState(mana=350, wave=2)
+    c_a1_new = state_2.board.get_cell_by_label("A1")
+    c_a1_new.occupied = True
+    c_a1_new.unit_type = "genie"
+    c_a1_new.rank = 3
+
+    c_b2_new = state_2.board.get_cell_by_label("B2")
+    c_b2_new.occupied = True
+    c_b2_new.unit_type = "herodragon"
+    c_b2_new.rank = 1
+
+    act_swap = tracker.detect_action(state_1, state_2)
+    assert act_swap is not None
+    assert act_swap.action == PlayerActionType.SWAP
+    assert "Дракончик" in act_swap.result
+
+    # 2. Test dragon consume: pawn on C1 disappears while dragon is on B2
+    state_3 = GameState(mana=350, wave=2)
+    c_c1 = state_2.board.get_cell_by_label("C1")
+    c_c1.occupied = True
+    c_c1.unit_type = "Summoner"
+    c_c1.rank = 1
+
+    c_b2_3 = state_3.board.get_cell_by_label("B2")
+    c_b2_3.occupied = True
+    c_b2_3.unit_type = "herodragon"
+    c_b2_3.rank = 1
+
+    c_a1_3 = state_3.board.get_cell_by_label("A1")
+    c_a1_3.occupied = True
+    c_a1_3.unit_type = "genie"
+    c_a1_3.rank = 3
+
+    act_consume = tracker.detect_action(state_2, state_3)
+    assert act_consume is not None
+    assert act_consume.action == PlayerActionType.CONSUME
+    assert act_consume.source_cell == "C1"
+    assert act_consume.target_cell == "B2"
+    assert "поглотил" in act_consume.result
+

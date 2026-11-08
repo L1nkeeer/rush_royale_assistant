@@ -19,6 +19,7 @@ from unittest.mock import MagicMock
 
 import cv2
 import numpy as np
+import psutil
 import pytest
 
 from app.config import AssistantConfig, CaptureSource
@@ -27,6 +28,8 @@ from data.recorder import MatchRecorder, RecordingSessionState
 from data.storage import ScreenshotStorage
 from game.action import ActionRecord, PlayerActionType
 from game.game_state import GameState
+
+pytestmark = pytest.mark.slow  # thread lifecycle & priority testing
 
 
 @pytest.fixture
@@ -269,3 +272,72 @@ def test_recording_acceptance_simulation(recorder_env):
     # Verify summary integrity
     assert summary["actions"] == 3
     assert summary["errors"] == 0
+
+
+def test_boost_game_priority_sets_above_normal(recorder_env, monkeypatch):
+    """
+    _boost_game_priority raises the bound game process to ABOVE_NORMAL_PRIORITY_CLASS
+    and never touches the assistant's own process.  A failed tweak is non-fatal.
+    """
+    recorder, db, storage, config = recorder_env
+
+    fake_proc = MagicMock()
+    fake_proc.pid = 7777
+    fake_proc.name.return_value = "WinRR.exe"
+    fake_proc.nice.return_value = 32  # NORMAL
+
+    recorder.capture = MagicMock()
+    recorder.capture.target_pid = 7777
+    recorder.capture.target_process_names = ("winrr",)
+
+    monkeypatch.setattr("data.recorder.psutil.pid_exists", lambda pid: True)
+    monkeypatch.setattr("data.recorder.psutil.Process", lambda pid: fake_proc)
+
+    recorder._boost_game_priority()
+
+    fake_proc.nice.assert_any_call(psutil.ABOVE_NORMAL_PRIORITY_CLASS)
+
+
+def test_boost_game_priority_skips_own_pid(recorder_env, monkeypatch):
+    """Never boosts the assistant's own process."""
+    recorder, db, storage, config = recorder_env
+
+    recorder.capture = MagicMock()
+    recorder.capture.target_pid = os.getpid()
+    recorder.capture.target_process_names = ()
+
+    lifted = []
+
+    def fake_nice(value):
+        lifted.append(value)
+
+    fake_proc = MagicMock()
+    fake_proc.pid = os.getpid()
+    fake_proc.nice = MagicMock(side_effect=fake_nice)
+
+    monkeypatch.setattr("data.recorder.psutil.pid_exists", lambda pid: True)
+    monkeypatch.setattr("data.recorder.psutil.Process", lambda pid: fake_proc)
+
+    recorder._boost_game_priority()
+
+    assert lifted == []
+
+
+def test_boost_game_priority_noop_when_no_pid(recorder_env, monkeypatch):
+    """With no bound PID and an empty name allowlist the method is a safe no-op."""
+    recorder, db, storage, config = recorder_env
+
+    recorder.capture = MagicMock()
+    recorder.capture.target_pid = 0
+    recorder.capture.target_process_names = ()
+
+    called = []
+
+    def fake_process_iter(attrs=None):
+        called.append(True)
+        return iter([])
+
+    monkeypatch.setattr("data.recorder.psutil.process_iter", fake_process_iter)
+
+    # Must not raise, even with no discoverable process.
+    recorder._boost_game_priority()

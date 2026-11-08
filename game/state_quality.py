@@ -172,8 +172,10 @@ class StateQualityEvaluator:
         # 2. Board structure
         board_score = 1.0 if board and hasattr(board, "cells") and len(board.cells) == 15 else 0.0
 
-        # 3. Units detection quality
-        units_score = 0.50
+        # 3. Units detection quality.  No detections is *no evidence*, not a
+        #    mediocre-but-passing 0.50: an empty/undetected board used to score
+        #    0.835 overall ("HIGH") and pass the action gates.
+        units_score = 0.0
         if unit_detections:
             scores = []
             for det in unit_detections.values():
@@ -184,14 +186,18 @@ class StateQualityEvaluator:
             if scores:
                 units_score = float(sum(scores) / len(scores))
 
-        # 4. Rank validity
-        rank_score = 0.70
+        # 4. Rank validity, only over the cells that actually hold a unit.
+        occupied = []
         if board and hasattr(board, "cells"):
-            ranks_valid = sum(1 for c in board.cells if (c.is_empty or 1 <= c.rank <= 7))
-            rank_score = ranks_valid / 15.0
+            occupied = [c for c in board.cells if not getattr(c, "is_empty", True)]
+        rank_score = 0.0
+        if occupied:
+            ranks_valid = sum(1 for c in occupied if 1 <= int(getattr(c, "rank", 0) or 0) <= 7)
+            rank_score = ranks_valid / len(occupied)
 
-        # 5. Upgrade validity
-        upgrade_score = 0.80
+        # 5. Upgrade validity.  The upgrade panel is not read at all in many
+        #    states, and "nobody looked" must not score 0.80.
+        upgrade_score = 0.0
         if upgrade_levels:
             valid_upgrades = sum(1 for v in upgrade_levels.values() if 1 <= v <= 5)
             upgrade_score = valid_upgrades / max(1, len(upgrade_levels))

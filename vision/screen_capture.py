@@ -36,7 +36,7 @@ import threading
 import time
 import weakref
 from ctypes import wintypes
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -44,10 +44,14 @@ import numpy as np
 logger = logging.getLogger("ScreenCapture")
 IS_WINDOWS = platform.system() == "Windows"
 _desktop_attachment = threading.local()
+_dpi_local = threading.local()
 
 # --------------------------------------------------------------------------- tuning
 INVALID_FRAME_RECOVERY_THRESHOLD = 30
 DEFAULT_MAX_FPS = 60.0                 # frame pacing cap; 0 disables pacing
+# Process allowlist for REAL_GAME mode: a hardcoded exe name silently refuses
+# capture when the game runs under a wrapper, so the list is configurable.
+DEFAULT_TARGET_PROCESS_NAMES = ("winrr",)
 DXGI_NEW_FRAME_WAIT_S = 0.005          # low-latency fresh DXGI frame wait
 DXGI_STATIC_CACHE_S = 5.0              # serve cached frame this long, then probe with PrintWindow
 OBSTRUCTION_CHECK_INTERVAL_S = 0.10    # z-order scan rate
@@ -209,21 +213,39 @@ def _per_monitor_dpi():
     Window/monitor geometry is then reported in real physical pixels, which is what
     DXGI and PrintWindow work in. The previous awareness is restored on exit, so a
     GUI thread (Qt/Tk) is not affected.
+
+    Per-thread fast path: the capture worker runs one ``capture_frame`` after
+    another on the same thread, and each call pushed and popped the DPI context
+    several times (nested ``@_dpi_aware`` methods). A depth counter means only
+    the outermost context flips awareness; nested contexts skip the redundant
+    Win32 calls, halving the per-frame overhead at 60 FPS.
     """
-    previous = None
+    depth = int(getattr(_dpi_local, "depth", 0))
     if _set_thread_dpi is not None:
-        try:
-            previous = _set_thread_dpi(ctypes.c_void_p(DPI_CONTEXT_PER_MONITOR_AWARE_V2))
-        except Exception:
-            previous = None
+        if depth == 0:
+            # Only the outermost context on this thread actually flips the
+            # awareness; nested contexts (capture_frame -> _query_monitor) are
+            # already correct and skip the redundant Win32 call entirely.
+            try:
+                _dpi_local.previous = _set_thread_dpi(
+                    ctypes.c_void_p(DPI_CONTEXT_PER_MONITOR_AWARE_V2)
+                )
+            except Exception:
+                _dpi_local.previous = None
+        _dpi_local.depth = depth + 1
     try:
         yield
     finally:
-        if previous:
-            try:
-                _set_thread_dpi(previous)
-            except Exception:
-                pass
+        if _set_thread_dpi is not None:
+            if depth == 0:
+                # Outermost exit restores the thread to its original awareness.
+                prev = getattr(_dpi_local, "previous", None)
+                if prev:
+                    try:
+                        _set_thread_dpi(prev)
+                    except Exception:
+                        pass
+            _dpi_local.depth = depth
 
 
 def _dpi_aware(func):
@@ -273,6 +295,12 @@ def _backend_key(backend_name: str) -> str:
     return "DXGI" if backend_name.startswith("DXGI") else "PrintWindow"
 
 
+def _normalized_process_names(names: Optional[Sequence[str]]) -> List[str]:
+    """Normalizes a configured process allowlist, falling back to the default."""
+    cleaned = [str(name).strip().lower() for name in (names or []) if str(name or "").strip()]
+    return cleaned or list(DEFAULT_TARGET_PROCESS_NAMES)
+
+
 class ScreenCaptureEngine:
     def __init__(
         self,
@@ -282,12 +310,15 @@ class ScreenCaptureEngine:
         preferred_backend: str = "AUTO",
         max_fps: float = DEFAULT_MAX_FPS,
         raw_frame_copy: bool = True,
+        target_process_names: Optional[Sequence[str]] = None,
     ):
         """
         max_fps:         pacing cap for capture_frame (0 = unpaced).
         raw_frame_copy:  keep an independent copy of each frame for last_raw_captured_frame
                          and static-scene reuse. Set False only if nothing downstream
                          modifies returned frames in place (saves ~0.5 ms/frame).
+        target_process_names: process allowlist for REAL_GAME mode, matched as
+                         case-insensitive substrings. Defaults to WinRR.exe.
         """
         self.target_window_title = target_window_title
         self.source = source
@@ -295,11 +326,14 @@ class ScreenCaptureEngine:
         self.preferred_backend = preferred_backend  # "AUTO", "DXGI", "PrintWindow"
         self.max_fps = float(max_fps)
         self.raw_frame_copy = raw_frame_copy
+        self.target_process_names = _normalized_process_names(target_process_names)
 
         # Validators & Self-Capture Prevention
         self.frame_validator = FrameValidator(min_width=320, min_height=320, assistant_hwnd=assistant_hwnd)
         self.recursion_detector = RecursionDetector(assistant_hwnd)
-        self.self_capture_detector = SelfCaptureDetector(assistant_hwnd)
+        self.self_capture_detector = SelfCaptureDetector(
+            assistant_hwnd, target_process_names=self.target_process_names
+        )
 
         # Raw capture storage
         self.last_raw_captured_frame: Optional[np.ndarray] = None
@@ -419,7 +453,14 @@ class ScreenCaptureEngine:
                 pass
 
     def _shutdown_dxgi(self) -> None:
-        acquired = self._dxgi_lock.acquire(timeout=2.0)
+        # Releasing the duplication object while a capture thread is inside
+        # grab() frees memory under it and crashes the process.  If the lock
+        # cannot be taken, leave the device alone: the process is shutting down
+        # (or the driver is wedged), and a leaked camera is better than an
+        # access violation.
+        if not self._dxgi_lock.acquire(timeout=2.0):
+            logger.warning("DXGI device is busy; skipping teardown to avoid a use-after-free.")
+            return
         try:
             camera = self._bettercam_instance
             self._bettercam_instance = None
@@ -427,8 +468,7 @@ class ScreenCaptureEngine:
             self._dxgi_bound_rect = None
             self._release_camera(camera)
         finally:
-            if acquired:
-                self._dxgi_lock.release()
+            self._dxgi_lock.release()
 
     def set_preferred_backend(self, backend: str) -> None:
         """Dynamically switches preferred capture backend without recreating engine."""
@@ -824,31 +864,45 @@ class ScreenCaptureEngine:
         _user32.EnumWindows(callback, 0)
         return int(candidate["hwnd"])
 
+    def matches_target_process(self, process_name: Optional[str]) -> bool:
+        """
+        True when *process_name* passes the configured allowlist.
+
+        Matching is a case-insensitive substring test so "winrr" still catches
+        WinRR.exe, while a wrapper/emulator exe can be added through config.
+        """
+        if not process_name:
+            return False
+        lowered = str(process_name).lower()
+        return any(token in lowered for token in self.target_process_names)
+
     @_dpi_aware
     def auto_bind_game_window(self) -> bool:
-        """Finds and binds to WinRR.exe / Rush Royale dynamically without hardcoded PID."""
+        """Finds and binds to the game window dynamically without a hardcoded PID."""
         windows = self.list_available_windows()
 
-        # Priority 1: WinRR.exe executable (Strictly required in REAL_GAME mode)
+        # Priority 1: configured game executable (required in REAL_GAME mode)
         for w in windows:
-            if not w["is_assistant"] and "winrr" in w["process"].lower():
+            if not w["is_assistant"] and self.matches_target_process(w["process"]):
                 if self.bind_window_by_hwnd(w["hwnd"]):
-                    logger.info(f"Auto-bound to WinRR.exe (HWND: {w['hwnd']}, PID: {w['pid']})")
+                    logger.info(f"Auto-bound to {w['process']} (HWND: {w['hwnd']}, PID: {w['pid']})")
                     return True
 
-        # WinRR can own an inactive or hidden top-level window.  Locate it by
+        # The game can own an inactive or hidden top-level window. Locate it by
         # PID as a fallback so a rebind does not depend on window visibility.
         if IS_WINDOWS:
             for proc in psutil.process_iter(["pid", "name"]):
-                if "winrr" not in (proc.info.get("name") or "").lower():
+                if not self.matches_target_process(proc.info.get("name")):
                     continue
                 hwnd = self._find_window_for_process(int(proc.info["pid"]))
                 if hwnd and self.bind_window_by_hwnd(hwnd):
-                    logger.info(f"Auto-bound to hidden WinRR.exe window (HWND: {hwnd}, PID: {proc.info['pid']})")
+                    logger.info(f"Auto-bound to hidden {proc.info.get('name')} window (HWND: {hwnd}, PID: {proc.info['pid']})")
                     return True
 
         if self.source == CaptureSource.REAL_GAME:
-            logger.warning("Rush Royale (WinRR.exe) not found among visible windows.")
+            logger.warning(
+                f"Game process not found among visible windows (allowlist: {self.target_process_names})."
+            )
             return False
 
         # Priority 2: Window title containing 'Rush Royale' (for other sources)
@@ -883,9 +937,12 @@ class ScreenCaptureEngine:
         except Exception:
             pname = "unknown"
 
-        # PRIMARY: In REAL_GAME mode, require WinRR.exe
-        if self.source == CaptureSource.REAL_GAME and "winrr" not in pname.lower():
-            self.last_error_message = f"ERROR: Target process '{pname}' is not WinRR.exe in REAL GAME mode."
+        # PRIMARY: in REAL_GAME mode the bound process must pass the allowlist
+        if self.source == CaptureSource.REAL_GAME and not self.matches_target_process(pname):
+            self.last_error_message = (
+                f"ERROR: Target process '{pname}' is not in the game allowlist "
+                f"{self.target_process_names} in REAL GAME mode."
+            )
             logger.error(self.last_error_message)
             return False
 
@@ -1229,7 +1286,13 @@ class ScreenCaptureEngine:
 
     def _release_gdi_cache(self) -> None:
         """Frees the persistent PrintWindow surface (safe to call repeatedly)."""
-        acquired = self._gdi_lock.acquire(timeout=2.0)
+        # The capture thread paints into this DIB while holding _gdi_lock.
+        # Previously a timed-out acquire fell through and deleted the surface
+        # anyway, which crashed the capture thread with an access violation
+        # (see debug/assistant_crash.log).
+        if not self._gdi_lock.acquire(timeout=2.0):
+            logger.warning("PrintWindow surface is busy; skipping release to avoid a use-after-free.")
+            return
         try:
             self._dib_view = None
             mem_dc, dib, old = self._mem_dc, self._dib, self._old_bitmap
@@ -1254,8 +1317,7 @@ class ScreenCaptureEngine:
                 except Exception:
                     pass
         finally:
-            if acquired:
-                self._gdi_lock.release()
+            self._gdi_lock.release()
 
     # ------------------------------------------------------------------ DXGI
     def _capture_dxgi(self, hwnd: int, width: int, height: int) -> Optional[Tuple[np.ndarray, bool]]:
@@ -1292,15 +1354,12 @@ class ScreenCaptureEngine:
 
                 camera = self._bettercam_instance
                 region = (x1, y1, x2, y2)
-                deadline = time.perf_counter() + DXGI_NEW_FRAME_WAIT_S
-                frame = None
-                while True:
-                    if getattr(self, "_closed", False):
-                        return None
-                    frame = camera.grab(region=region)
-                    if frame is not None or time.perf_counter() >= deadline:
-                        break
+                frame = camera.grab(region=region)
+                if frame is None and not getattr(self, "_closed", False):
+                    # Brief 1ms yield if desktop duplication didn't have a fresh frame ready yet,
+                    # avoiding a busy-spin loop that hammers the DirectX driver thousands of times.
                     time.sleep(0.001)
+                    frame = camera.grab(region=region)
 
                 if frame is not None:
                     if frame.ndim != 3 or frame.shape[0] != height or frame.shape[1] != width:

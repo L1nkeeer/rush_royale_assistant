@@ -1,0 +1,22 @@
+{
+  "label": "witch",
+  "label_source": "autolabel_confirmed",
+  "verified": true,
+  "confirmed_by": "user",
+  "match_id": "match_20260916_202027_f4de9d",
+  "source_file": "C:\\Users\\bykir\\OneDrive\\Desktop\\rush_royale_assistant\\data\\screenshots\\match_20260916_202027_f4de9d\\act_59114aa54f_before_1789579394069.jpg",
+  "cell": "B5",
+  "rank": 2,
+  "frame": "act_59114aa54f_before_1789579394069.jpg",
+  "clip": "stills",
+  "proposed_unit": "witch",
+  "proposed_rank": 1,
+  "unit_confidence": 0.97,
+  "rank_confidence": 0.9992,
+  "crop_px": [
+    68,
+    68
+  ],
+  "low_res": false,
+  "timestamp": 1792451550.62033
+}

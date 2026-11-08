@@ -1,3 +1,4 @@
+# --- Python / tooling -------------------------------------------------------
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -5,18 +6,37 @@ __pycache__/
 .ruff_cache/
 .venv/
 venv/
+.initial_env/
 build/
 dist/
 *.exe
 *.spec
+*.tmp
+*.bak
+*.log
+
+# --- local runtime state ----------------------------------------------------
+# config.json is tracked app state; only its rolling backup is local.
+config.json.bak
 *.sqlite3
-debug/*.log
-debug/*.png
 data/screenshots/
+debug/*.log
+debug/**/*.png
+debug/**/*.json
+
+# --- generated datasets -----------------------------------------------------
+# Source of truth is dataset/units + dataset/real_samples; these are staging.
 dataset/manifest_*.json
 dataset/hybrid_training/
 dataset/synthetic_training/
+dataset/autolabel/
+dataset/quarantine/
+dataset/real_samples/review_candidates/
+
+# --- generated reports and model backups ------------------------------------
 reports/*.json
 reports/*.csv
-*.tmp
-*.bak
+models/backup_*/
+
+# --- local safety archive ---------------------------------------------------
+_archive/

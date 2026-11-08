@@ -55,11 +55,10 @@ def test_directional_merge_legality():
     # Illegal: Inquisitor -> Harlequin
     assert gen._determine_merge_meta(c_inq, c_hq) is None
 
-    # Legal: Scrapper -> Pawn and Pawn -> Scrapper
+    # Legal: Scrapper -> Pawn; Illegal: Pawn -> Scrapper (client rejects food onto scrapper)
     meta_scrap_1 = gen._determine_merge_meta(c_scrapper, c_inq)
-    meta_scrap_2 = gen._determine_merge_meta(c_inq, c_scrapper)
     assert meta_scrap_1 is not None and meta_scrap_1[0] == "scrapper_consume"
-    assert meta_scrap_2 is not None and meta_scrap_2[0] == "scrapper_consume"
+    assert gen._determine_merge_meta(c_inq, c_scrapper) is None
 
     # Illegal: Inquisitor -> Cultist (different regular units)
     assert gen._determine_merge_meta(c_inq, c_cultist) is None

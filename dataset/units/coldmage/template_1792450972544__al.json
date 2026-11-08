@@ -1,0 +1,22 @@
+{
+  "label": "coldmage",
+  "label_source": "autolabel_confirmed",
+  "verified": true,
+  "confirmed_by": "user",
+  "match_id": "match_20260916_234410_9f2194",
+  "source_file": "C:\\Users\\bykir\\OneDrive\\Desktop\\rush_royale_assistant\\data\\screenshots\\match_20260916_234410_9f2194\\act_c9fe24ce90_before_1789591578721.jpg",
+  "cell": "B4",
+  "rank": 2,
+  "frame": "act_c9fe24ce90_before_1789591578721.jpg",
+  "clip": "stills",
+  "proposed_unit": "coldmage",
+  "proposed_rank": 2,
+  "unit_confidence": 1.0,
+  "rank_confidence": 0.8696,
+  "crop_px": [
+    69,
+    68
+  ],
+  "low_res": false,
+  "timestamp": 1792450972.545331
+}

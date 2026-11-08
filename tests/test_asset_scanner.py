@@ -10,7 +10,7 @@ def test_asset_scanner_resolves_current_game_aliases():
     cases = {
         "PawnMageCold_icon": "coldmage",
         "PawnMasterDial_icon": "clock",
-        "PawnWitchDoctor": "witch",
+        "PawnWitchDoctor": "shaman",
         "Shaman_Mask": "shaman",
         "Card_Opened_Pawn_Shaman": "shaman",
         "PawnPriestess_icon": "priestess",

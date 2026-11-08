@@ -22,6 +22,8 @@ from data.database import Database
 from game.action import ActionRecord, PlayerActionType
 from ui.replay_view import ReplayDialog, ReplayWindowManager
 
+pytestmark = pytest.mark.slow  # session replays with modal Qt dialogs
+
 
 @pytest.fixture(scope="module")
 def qapp():
@@ -144,4 +146,27 @@ def test_replay_all_seven_edge_cases(qapp, tmp_path):
     assert ReplayWindowManager.is_open() is True
     dlg_reopened.close()
     assert ReplayWindowManager.is_open() is False
+
+
+def test_replay_null_score_renders_without_an_error(qapp, tmp_path):
+    # ``actions.score`` is nullable.  Formatting None with ``:.2f`` used to
+    # replace the whole detail pane with "Error rendering action details".
+    db = Database(str(tmp_path / "null_score.db"))
+    db.create_match("nullable_score")
+    with db._get_connection() as conn:
+        conn.execute(
+            "INSERT INTO actions (match_id, timestamp, action_type, score) "
+            "VALUES (?, ?, ?, NULL)",
+            ("nullable_score", time.time(), "SUMMON"),
+        )
+
+    dlg = ReplayDialog(db)
+    assert dlg.timeline_list.count() == 1
+    dlg._on_action_selected(dlg.timeline_list.item(0))
+
+    text = dlg.details_view.toPlainText()
+    assert "SUMMON" in text
+    assert "Tactical Score:  N/A" in text
+    assert "Error rendering" not in text
+    dlg.close()
 

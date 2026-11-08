@@ -1,7 +1,7 @@
 {
   "unit": "stasis",
   "library_version": "v1.0.0-RR",
-  "source_asset": "Assets/Sprites/Ui/common/PawnsIcon/PawnStasis_icon.png",
+  "source_asset": "Assets/Sprites/Ui/lobby/Currency/AdditionalPalantir/Icon_PalantirStasis.png",
   "representations": [
     "reference.png",
     "reference_nobg.png",
@@ -9,5 +9,5 @@
     "reference_gray.png",
     "reference_edges.png"
   ],
-  "timestamp": 1792283955.6999173
+  "timestamp": 1792419560.5426216
 }

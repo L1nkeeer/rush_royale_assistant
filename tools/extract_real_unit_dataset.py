@@ -77,11 +77,20 @@ class RealUnitDatasetExtractor:
             if not unit or unit in ("UNKNOWN", "None", ""):
                 continue
 
-            unit_slug = unit.lower().replace("_", "").replace("-", "")
-            target_dir = self.units_dir / unit_slug
+            # Keep only characters that are safe on Windows.  The old slug
+            # only stripped "_" and "-", so a corrupted/hand-edited label like
+            # "../../foo" wrote PNGs outside dataset/units.
+            unit_slug = "".join(ch for ch in unit.lower() if ch.isalnum())
+            if not unit_slug:
+                continue
+            target_dir = (self.units_dir / unit_slug).resolve()
+            if self.units_dir.resolve() not in target_dir.parents:
+                continue
             target_dir.mkdir(parents=True, exist_ok=True)
             empty_dir = self.units_dir / "empty"
             empty_dir.mkdir(parents=True, exist_ok=True)
+            safe_cell = "".join(ch for ch in str(target_cell or "") if ch.isalnum())
+            safe_source = "".join(ch for ch in str(source_cell or "") if ch.isalnum())
 
             # Extract from after screenshot for target cell (where unit is confirmed present)
             if s_aft_path and os.path.exists(s_aft_path) and target_cell:
@@ -90,7 +99,7 @@ class RealUnitDatasetExtractor:
                     cell_crop = self._crop_cell(frame, target_cell)
                     if cell_crop is not None and cell_crop.size > 0:
                         stem = Path(s_aft_path).stem
-                        fname = f"{match_id}_{stem}_{target_cell}_{unit_slug}_R{rank_aft}.png"
+                        fname = f"{match_id}_{stem}_{safe_cell}_{unit_slug}_R{rank_aft}.png"
                         out_p = target_dir / fname
                         cv2.imwrite(str(out_p), cell_crop)
 
@@ -113,7 +122,7 @@ class RealUnitDatasetExtractor:
                     cell_crop = self._crop_cell(frame, target_cell)
                     if cell_crop is not None and cell_crop.size > 0:
                         stem = Path(s_bef_path).stem
-                        fname = f"{match_id}_{stem}_{target_cell}_empty.png"
+                        fname = f"{match_id}_{stem}_{safe_cell}_empty.png"
                         out_p = empty_dir / fname
                         cv2.imwrite(str(out_p), cell_crop)
 
@@ -136,7 +145,7 @@ class RealUnitDatasetExtractor:
                     cell_crop = self._crop_cell(frame, source_cell)
                     if cell_crop is not None and cell_crop.size > 0:
                         stem = Path(s_bef_path).stem
-                        fname = f"{match_id}_{stem}_{source_cell}_{unit_slug}_R{rank_bef}.png"
+                        fname = f"{match_id}_{stem}_{safe_source}_{unit_slug}_R{rank_bef}.png"
                         out_p = target_dir / fname
                         cv2.imwrite(str(out_p), cell_crop)
 

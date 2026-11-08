@@ -15,6 +15,8 @@ from game.game_state import GameState
 from ui.game_preview_widget import GamePreviewWidget
 from ui.main_window import MainWindow
 
+pytestmark = pytest.mark.slow  # real MainWindow builds & 25x HUD toggling cycles
+
 
 @pytest.fixture(scope="module")
 def qapp():

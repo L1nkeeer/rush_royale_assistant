@@ -1,7 +1,7 @@
 {
   "unit": "bard",
   "library_version": "v1.0.0-RR",
-  "source_asset": "Assets/Modules/MayFestival24/Sprites/MayFestival_CardCollection/UniversalCard_Opened_Pawns_Bard.png",
+  "source_asset": "Assets/Sprites/Ui/lobby/ProfilePerk/Icons/Perk_PawnBard_superiority.png",
   "representations": [
     "reference.png",
     "reference_nobg.png",
@@ -9,5 +9,5 @@
     "reference_gray.png",
     "reference_edges.png"
   ],
-  "timestamp": 1792283963.8109958
+  "timestamp": 1792419557.876296
 }

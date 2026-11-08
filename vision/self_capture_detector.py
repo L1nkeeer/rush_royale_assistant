@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-from typing import Optional, Tuple
+from typing import Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
@@ -22,9 +22,12 @@ logger = logging.getLogger("SelfCaptureDetector")
 
 
 class SelfCaptureDetector:
-    def __init__(self, assistant_hwnd: int = 0):
+    def __init__(self, assistant_hwnd: int = 0, target_process_names: Optional[Sequence[str]] = None):
         self.assistant_hwnd: int = assistant_hwnd
         self.assistant_pid: int = os.getpid()
+        # Configured game-process allowlist; an empty list disables the name check
+        # (the window/pixel identity checks still apply).
+        self.target_process_names = [str(n).strip().lower() for n in (target_process_names or []) if str(n).strip()]
         self._last_hashes: list[str] = []
         self.is_recursion_detected: bool = False
         self.last_detection_reason: str = ""
@@ -54,10 +57,13 @@ class SelfCaptureDetector:
             logger.error(msg)
             return False, msg
 
-        # PRIMARY 3: target_process == WinRR.exe
-        if target_process:
-            if "winrr" not in target_process.lower():
-                msg = f"HARD REJECT: Target process '{target_process}' is not WinRR.exe."
+        # PRIMARY 3: target process passes the configured game allowlist
+        if target_process and self.target_process_names:
+            if not any(token in target_process.lower() for token in self.target_process_names):
+                msg = (
+                    f"HARD REJECT: Target process '{target_process}' is not in the game allowlist "
+                    f"{self.target_process_names}."
+                )
                 logger.error(msg)
                 return False, msg
 

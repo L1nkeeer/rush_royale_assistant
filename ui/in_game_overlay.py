@@ -1,0 +1,720 @@
+"""
+In-game transparent HUD overlay directly over the game window (WinRR.exe).
+Renders tactical AI recommendations (neon directional arrows, cell glow, keystone protection aura)
+with 100% click-through (WS_EX_TRANSPARENT) so mouse input passes seamlessly into the game.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+from typing import Any, Dict, Optional, Tuple
+
+import numpy as np
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
+from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
+from PyQt6.QtWidgets import QWidget
+
+logger = logging.getLogger("InGameOverlay")
+
+IS_WINDOWS = os.name == "nt"
+
+if IS_WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+    import win32con
+    import win32gui
+
+    _user32 = ctypes.windll.user32
+
+ROW_LETTERS = ["A", "B", "C", "D", "E"]
+_ROW_INDEX = {ch: i for i, ch in enumerate(ROW_LETTERS)}
+
+_KEYSTONE_UNITS = frozenset(
+    (
+        "cultist",
+        "inquisitor",
+        "monk",
+        "bladedancer",
+        "blade_dancer",
+        "demonhunter",
+        "demon_hunter",
+        "bruiser",
+        "boreas",
+        "tesla",
+        "zealot",
+        "riding_hood",
+    )
+)
+
+_MERGE_PALETTE: Dict[str, Tuple[QColor, QColor]] = {
+    "dryad_upgrade": (QColor("#10B981"), QColor(16, 185, 129, 70)),
+    "harlequin_copy": (QColor("#A855F7"), QColor(168, 85, 247, 70)),
+    "scrapper_consume": (QColor("#EC4899"), QColor(236, 72, 153, 70)),
+    "shaman_boost": (QColor("#F59E0B"), QColor(245, 158, 11, 75)),
+}
+_MERGE_DEFAULT = (QColor("#00E5FF"), QColor(0, 229, 255, 70))
+
+
+def calc_available_summons(mana: Optional[int], start_cost: Optional[int] = None) -> int:
+    """Calculates how many summons can be bought with current mana."""
+    if mana is None or mana <= 0:
+        return 0
+    cost = max(10, int(start_cost or 100))
+    m = int(mana)
+    count = 0
+    while m >= cost:
+        m -= cost
+        cost += 10
+        count += 1
+        if count >= 15:
+            break
+    return count
+
+
+class InGameTacticalOverlay(QWidget):
+    """Transparent click-through overlay that projects AI move recommendations over WinRR.exe."""
+
+    def __init__(self, config: Any, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.config = config
+        self._target_hwnd: int = 0
+        self._recommendation: Any = None
+        self._state: Any = None
+        self._calib: Any = None
+        self._viewport_offset: Optional[Tuple[int, int, int, int]] = None
+        self._last_target_geom: Optional[Tuple[int, int, int, int]] = None
+        self._click_through_applied: bool = False
+        self._anim_phase: float = 0.0
+
+        # Configure window flags: frameless, top-level on top, transparent, tool (hidden from taskbar)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+
+        # Periodic geometry synchronizer to follow WinRR.exe position/size
+        self._geom_timer = QTimer(self)
+        self._geom_timer.setInterval(90)
+        self._geom_timer.timeout.connect(self._sync_geometry)
+        self._geom_timer.start()
+
+        # Smooth pulse animation timer (30 FPS)
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(33)
+        self._anim_timer.timeout.connect(self._on_anim_tick)
+        self._anim_timer.start()
+
+    def _on_anim_tick(self) -> None:
+        """Drives the smooth flowing energy particle along the merge arrow."""
+        if not self.isVisible() or not bool(getattr(self.config, "in_game_overlay_animated_pulse", True)):
+            return
+        if self._recommendation is None:
+            return
+        self._anim_phase = (self._anim_phase + 0.05) % 1.0
+        self.update()
+
+    def set_target_hwnd(self, hwnd: int) -> None:
+        """Sets the WinRR.exe target window handle."""
+        if self._target_hwnd != hwnd:
+            self._target_hwnd = hwnd
+            self._last_target_geom = None
+            self._sync_geometry()
+
+    def update_tactical(
+        self,
+        recommendation: Any,
+        state: Any,
+        calib: Any = None,
+        target_hwnd: int = 0,
+        viewport_offset: Optional[Tuple[int, int, int, int]] = None,
+    ) -> None:
+        """Pushes latest tactical recommendation and board state to overlay."""
+        if target_hwnd > 0:
+            self._target_hwnd = target_hwnd
+        self._recommendation = recommendation
+        self._state = state
+        if calib is not None:
+            self._calib = calib
+        if viewport_offset is not None:
+            self._viewport_offset = viewport_offset
+        if self.isVisible():
+            self.update()
+
+    def _setup_click_through(self) -> None:
+        """Applies Windows extended styles to guarantee transparent click-through."""
+        if not IS_WINDOWS:
+            return
+        try:
+            hwnd = int(self.winId())
+            ex_style = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+            needed = (
+                win32con.WS_EX_LAYERED
+                | win32con.WS_EX_TRANSPARENT
+                | win32con.WS_EX_NOACTIVATE
+            )
+            if (ex_style & needed) != needed:
+                win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, ex_style | needed)
+                self._click_through_applied = True
+        except Exception as exc:
+            logger.debug(f"Could not apply click-through flags: {exc}")
+
+    def _sync_geometry(self) -> None:
+        """Tracks the position, size, and visibility of the target game window."""
+        if not IS_WINDOWS:
+            return
+
+        if not bool(getattr(self.config, "in_game_overlay_enabled", True)):
+            if self.isVisible():
+                self.hide()
+            return
+
+        if not self._target_hwnd:
+            if self.isVisible():
+                self.hide()
+            return
+
+        try:
+            if not _user32.IsWindow(self._target_hwnd):
+                if self.isVisible():
+                    self.hide()
+                return
+
+            if _user32.IsIconic(self._target_hwnd) or not _user32.IsWindowVisible(self._target_hwnd):
+                if self.isVisible():
+                    self.hide()
+                return
+
+            crect = wintypes.RECT()
+            _user32.GetClientRect(self._target_hwnd, ctypes.byref(crect))
+            w = crect.right - crect.left
+            h = crect.bottom - crect.top
+            if w < 100 or h < 100:
+                if self.isVisible():
+                    self.hide()
+                return
+
+            pt = wintypes.POINT(0, 0)
+            _user32.ClientToScreen(self._target_hwnd, ctypes.byref(pt))
+            x, y = pt.x, pt.y
+
+            # Only show when game window is active or near foreground
+            fg = win32gui.GetForegroundWindow()
+            is_relevant = False
+            if fg:
+                if fg == self._target_hwnd or fg == int(self.winId()):
+                    is_relevant = True
+                else:
+                    root_fg = win32gui.GetAncestor(fg, win32con.GA_ROOT)
+                    root_tgt = win32gui.GetAncestor(self._target_hwnd, win32con.GA_ROOT)
+                    if root_fg == root_tgt:
+                        is_relevant = True
+
+            if not is_relevant:
+                if self.isVisible():
+                    self.hide()
+                return
+
+            target_geom = (x, y, w, h)
+            if self._last_target_geom != target_geom:
+                self._last_target_geom = target_geom
+                self.setGeometry(x, y, w, h)
+
+            if not self.isVisible():
+                self.show()
+                self._setup_click_through()
+        except Exception:
+            pass
+
+    def _board_geometry(self, w: int, h: int) -> Tuple[float, float, float, float, int, int]:
+        """Calculates board pixel position (bx, by, bw, bh) and grid size."""
+        calib = self._calib or getattr(self.config, "calibration", None)
+        if hasattr(calib, "profile") and hasattr(calib.profile, "board"):
+            b_obj = calib.profile.board
+            bt_x = getattr(b_obj, "x", 0.178)
+            bt_y = getattr(b_obj, "y", 0.588)
+            bw_ratio = getattr(b_obj, "w", 0.651)
+            bh_ratio = getattr(b_obj, "h", 0.230)
+        elif hasattr(calib, "board_roi") and hasattr(calib.board_roi, "x"):
+            b_obj = calib.board_roi
+            bt_x = getattr(b_obj, "x", 0.178)
+            bt_y = getattr(b_obj, "y", 0.588)
+            bw_ratio = getattr(b_obj, "w", 0.651)
+            bh_ratio = getattr(b_obj, "h", 0.230)
+        elif hasattr(calib, "board") and hasattr(calib.board, "x"):
+            b_obj = calib.board
+            bt_x = getattr(b_obj, "x", 0.178)
+            bt_y = getattr(b_obj, "y", 0.588)
+            bw_ratio = getattr(b_obj, "w", 0.651)
+            bh_ratio = getattr(b_obj, "h", 0.230)
+        else:
+            bt_x = getattr(calib, "board_top_left_x", 0.178)
+            bt_y = getattr(calib, "board_top_left_y", 0.588)
+            bw_ratio = getattr(calib, "board_width", 0.651)
+            bh_ratio = getattr(calib, "board_height", 0.230)
+
+        rows = getattr(calib, "rows", 3) or 3
+        cols = getattr(calib, "cols", 5) or 5
+
+        # Viewport inside client
+        if self._viewport_offset and len(self._viewport_offset) == 4:
+            vx, vy, vw, vh = self._viewport_offset
+        else:
+            vx, vy, vw, vh = 0, 0, w, h
+
+        bx = vx + bt_x * vw
+        by = vy + bt_y * vh
+        bw = bw_ratio * vw
+        bh = bh_ratio * vh
+        return bx, by, bw, bh, rows, cols
+
+    def paintEvent(self, event) -> None:
+        w = self.width()
+        h = self.height()
+        if w < 100 or h < 100:
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+        opacity = max(0.2, min(1.0, float(getattr(self.config, "in_game_overlay_opacity", 0.85) or 0.85)))
+        line_w = max(1.5, min(8.0, float(getattr(self.config, "in_game_overlay_line_width", 3) or 3)))
+        painter.setOpacity(opacity)
+
+        try:
+            bx, by, bw, bh, rows, cols = self._board_geometry(w, h)
+            cell_w = bw / max(1, cols)
+            cell_h = bh / max(1, rows)
+
+            def get_cell_rect(lbl: str) -> Optional[Tuple[float, float, QRectF]]:
+                lbl = (lbl or "").strip().upper()
+                if len(lbl) < 2:
+                    return None
+                r = _ROW_INDEX.get(lbl[0])
+                if r is None:
+                    return None
+                try:
+                    c = int(lbl[1:]) - 1
+                except ValueError:
+                    return None
+                if not (0 <= r < rows and 0 <= c < cols):
+                    return None
+                x0 = bx + c * cell_w
+                y0 = by + r * cell_h
+                return x0 + cell_w / 2.0, y0 + cell_h / 2.0, QRectF(x0, y0, cell_w, cell_h)
+
+            # 1. Golden Keystone Protection Aura
+            if bool(getattr(self.config, "in_game_overlay_keystone_aura", True)):
+                if self._state and hasattr(self._state, "board") and self._state.board:
+                    painter.setPen(QPen(QColor(245, 158, 11, 200), line_w))
+                    painter.setBrush(QColor(245, 158, 11, 30))
+                    for cell in getattr(self._state.board, "cells", []):
+                        try:
+                            rank = int(getattr(cell, "rank", 0) or 0)
+                            if getattr(cell, "is_empty", False) or rank < 3:
+                                continue
+                            unit_type = str(getattr(cell, "unit_type", "") or "").strip().lower()
+                            unit_clean = unit_type.replace("_", "")
+                            if unit_type in _KEYSTONE_UNITS or unit_clean in _KEYSTONE_UNITS:
+                                coords = get_cell_rect(getattr(cell, "label", ""))
+                                if coords:
+                                    r_cell = coords[2].adjusted(4, 4, -4, -4)
+                                    painter.drawRoundedRect(r_cell, 8, 8)
+                                    # Little protective shield badge
+                                    painter.setPen(QPen(QColor(245, 158, 11, 240), 1))
+                                    painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+                                    painter.drawText(r_cell.adjusted(4, 2, -4, -2), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight, "🛡️")
+                        except Exception:
+                            continue
+
+            # 1.5. Dodge Helper: Boss Threat & Targeted Cell Emergency Evacuation
+            if bool(getattr(self.config, "in_game_overlay_dodge_helper", True)):
+                targeted_map = getattr(self._state, "targeted_cells", {}) or {}
+                if self._state and hasattr(self._state, "board") and self._state.board:
+                    for cell in getattr(self._state.board, "cells", []):
+                        lbl = getattr(cell, "label", "")
+                        is_threat = getattr(cell, "is_targeted", False) or (lbl in targeted_map)
+                        if is_threat and not getattr(cell, "is_empty", False):
+                            coords = get_cell_rect(lbl)
+                            if coords:
+                                r_cell = coords[2].adjusted(3, 3, -3, -3)
+                                # Urgent Crimson-Amber warning pulse
+                                threat_alpha = int(160 + 80 * math.sin(self._anim_phase * 2 * math.pi))
+                                painter.setPen(QPen(QColor(239, 68, 68, threat_alpha), line_w + 1.2, Qt.PenStyle.DashLine))
+                                painter.setBrush(QColor(239, 68, 68, 30))
+                                painter.drawRoundedRect(r_cell, 8, 8)
+
+                                # Tiny warning badge in corner
+                                b_w, b_h = 32.0, 15.0
+                                b_rect = QRectF(r_cell.left() + 3.0, r_cell.top() + 3.0, b_w, b_h)
+                                painter.setBrush(QColor(20, 10, 10, 220))
+                                painter.setPen(QPen(QColor(239, 68, 68, 220), 1.0))
+                                painter.drawRoundedRect(b_rect, 3, 3)
+                                painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+                                painter.setPen(QColor(254, 202, 202, 240))
+                                painter.drawText(b_rect, Qt.AlignmentFlag.AlignCenter, "⚠️ УДАР")
+
+                                # Search for an emergency dodge merge partner
+                                for partner in getattr(self._state.board, "cells", []):
+                                    if partner.label != cell.label and not partner.is_empty:
+                                        u1 = str(getattr(cell, "unit_type", "") or "").lower()
+                                        u2 = str(getattr(partner, "unit_type", "") or "").lower()
+                                        r1 = int(getattr(cell, "rank", 0) or 0)
+                                        r2 = int(getattr(partner, "rank", 0) or 0)
+                                        is_match = (r1 == r2) and (u1 == u2 or u1 == "mime" or u2 == "mime")
+                                        if is_match:
+                                            p_coords = get_cell_rect(partner.label)
+                                            if p_coords:
+                                                sx, sy, _ = coords
+                                                tx, ty, _ = p_coords
+
+                                                # Glowing Crimson-Orange Emergency Dodge Arrow
+                                                painter.setPen(QPen(QColor(245, 158, 11, 140), line_w * 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                                                painter.drawLine(int(sx), int(sy), int(tx), int(ty))
+                                                painter.setPen(QPen(QColor(239, 68, 68, 255), line_w + 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                                                painter.drawLine(int(sx), int(sy), int(tx), int(ty))
+
+                                                # Arrowhead
+                                                d_angle = math.atan2(ty - sy, tx - sx)
+                                                d_size = min(cell_w, cell_h) * 0.28
+                                                d_tip_x = tx - math.cos(d_angle) * (d_size * 0.35)
+                                                d_tip_y = ty - math.sin(d_angle) * (d_size * 0.35)
+                                                dp1 = QPointF(d_tip_x, d_tip_y)
+                                                dp2 = QPointF(d_tip_x - d_size * math.cos(d_angle - math.pi / 6.0), d_tip_y - d_size * math.sin(d_angle - math.pi / 6.0))
+                                                dp3 = QPointF(d_tip_x - d_size * math.cos(d_angle + math.pi / 6.0), d_tip_y - d_size * math.sin(d_angle + math.pi / 6.0))
+                                                painter.setBrush(QColor(239, 68, 68, 255))
+                                                painter.setPen(QPen(QColor(255, 255, 255, 220), 1))
+                                                painter.drawPolygon(QPolygonF([dp1, dp2, dp3]))
+
+                                                # Floating dodge badge in center of arrow
+                                                mid_x = (sx + tx) / 2.0
+                                                mid_y = (sy + ty) / 2.0
+                                                d_badge_w = 90.0
+                                                d_badge_h = 20.0
+                                                d_badge_rect = QRectF(mid_x - d_badge_w / 2.0, mid_y - d_badge_h / 2.0 - 10, d_badge_w, d_badge_h)
+                                                painter.setBrush(QColor(25, 12, 12, 230))
+                                                painter.setPen(QPen(QColor(239, 68, 68, 230), 1.2))
+                                                painter.drawRoundedRect(d_badge_rect, 4, 4)
+                                                painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                                                painter.setPen(QColor(254, 202, 202, 250))
+                                                painter.drawText(d_badge_rect, Qt.AlignmentFlag.AlignCenter, "⚡ УКЛОНЕНИЕ")
+                                                break
+
+            # 1.8. Stack Counter: Scrapper Absorbs (Progress Ring) & Enchanted Sword Orbs
+            if bool(getattr(self.config, "in_game_overlay_stacks_enabled", True)):
+                pawn_stacks = getattr(self._state, "pawn_stacks", {}) or {}
+                if self._state and hasattr(self._state, "board") and self._state.board:
+                    for cell in getattr(self._state.board, "cells", []):
+                        if getattr(cell, "is_empty", False):
+                            continue
+                        lbl = getattr(cell, "label", "")
+                        unit_type = str(getattr(cell, "unit_type", "") or "").strip().lower()
+                        unit_clean = unit_type.replace("_", "")
+                        coords = get_cell_rect(lbl)
+                        if not coords:
+                            continue
+                        r_cell = coords[2]
+                        st = int(getattr(cell, "stacks", 0) or pawn_stacks.get(lbl, 0) or 0)
+
+                        # Scrapper: Progress-Ring (e.g. 3/4) around the Scrapper
+                        if unit_clean in ("scrapper", "dragon", "herodragon", "pawnherodragon"):
+                            eat_count = st % 4
+                            cx = r_cell.center().x()
+                            cy = r_cell.center().y()
+                            ring_rad = min(r_cell.width(), r_cell.height()) * 0.44
+                            ring_box = QRectF(cx - ring_rad, cy - ring_rad, ring_rad * 2.0, ring_rad * 2.0)
+
+                            # 4 segment angles (45, 135, 225, 315)
+                            seg_angles = [45 * 16, 135 * 16, 225 * 16, 315 * 16]
+                            for i in range(4):
+                                if i < eat_count:
+                                    # Filled segment (vibrant emerald neon)
+                                    painter.setPen(QPen(QColor(16, 185, 129, 240), line_w + 0.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                                    painter.drawArc(ring_box, seg_angles[i], 72 * 16)
+                                else:
+                                    # Empty segment
+                                    if eat_count == 3 and i == 3:
+                                        # 4th segment is ready! Amber pulse: 1 more to upgrade!
+                                        p_alpha = int(120 + 90 * math.sin(self._anim_phase * 2 * math.pi))
+                                        painter.setPen(QPen(QColor(245, 158, 11, p_alpha), line_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                                    else:
+                                        painter.setPen(QPen(QColor(71, 85, 105, 130), line_w - 0.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                                    painter.drawArc(ring_box, seg_angles[i], 72 * 16)
+
+                            # Top-right corner badge: "3/4"
+                            badge_w, badge_h = 24.0, 15.0
+                            badge_rect = QRectF(r_cell.right() - badge_w - 3.0, r_cell.top() + 3.0, badge_w, badge_h)
+                            painter.setBrush(QColor(10, 18, 26, 215))
+                            border_col = QColor(245, 158, 11, 230) if eat_count == 3 else QColor(16, 185, 129, 210)
+                            painter.setPen(QPen(border_col, 1.0))
+                            painter.drawRoundedRect(badge_rect, 3, 3)
+                            painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                            painter.setPen(QColor(245, 158, 11, 255) if eat_count == 3 else QColor(52, 211, 153, 245))
+                            painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, f"{eat_count}/4")
+
+                        # Sword / Enchanted Sword: up to 10 blue spheres along right edge
+                        elif st > 0 or unit_clean in ("sword", "mysticalsword"):
+                            dots_count = min(10, max(1, st)) if st > 0 else (1 if unit_clean in ("sword", "mysticalsword") else 0)
+                            if dots_count > 0:
+                                dot_r = 2.5
+                                spacing = min(6.0, (r_cell.height() - 18.0) / 10.0)
+                                start_x = r_cell.right() - 6.0
+                                start_y = r_cell.top() + 8.0
+                                for i in range(dots_count):
+                                    if dots_count >= 10:
+                                        painter.setBrush(QColor(245, 158, 11, 245))
+                                    else:
+                                        painter.setBrush(QColor(56, 189, 248, 235))
+                                    painter.setPen(QPen(QColor(0, 229, 255, 90), 1))
+                                    painter.drawEllipse(QPointF(start_x, start_y + i * spacing), dot_r, dot_r)
+
+                                if dots_count >= 10:
+                                    painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+                                    painter.setPen(QColor(245, 158, 11, 245))
+                                    painter.drawText(QRectF(start_x - 14, start_y - 8, 20, 10), Qt.AlignmentFlag.AlignCenter, "★MAX")
+
+            # 2. Active AI Recommendation (Neon Directional Arrow)
+            rec = self._recommendation
+            if rec is not None:
+                action_type = str(getattr(rec, "action_type", "")).upper()
+                src_lbl = getattr(rec, "source_cell", "")
+                tgt_lbl = getattr(rec, "target_cell", "")
+                is_shaman = "shaman" in str(getattr(rec, "unit_type", "")).lower()
+                palette_key = "shaman_boost" if is_shaman else str(getattr(rec, "merge_kind", "standard"))
+                accent, glow = _MERGE_PALETTE.get(palette_key, _MERGE_DEFAULT)
+
+                # Check if it's a merge recommendation
+                if src_lbl and "SUMMON" not in action_type:
+                    src_info = get_cell_rect(src_lbl)
+                    tgt_info = get_cell_rect(tgt_lbl) if tgt_lbl else None
+
+                    # Highlight Source cell (solid neon outline)
+                    if src_info:
+                        painter.setPen(QPen(accent, line_w, Qt.PenStyle.SolidLine))
+                        painter.setBrush(glow)
+                        painter.drawRoundedRect(src_info[2].adjusted(3, 3, -3, -3), 8, 8)
+
+                    # Highlight Target cell (dashed neon outline)
+                    if tgt_info and tgt_lbl != src_lbl:
+                        painter.setPen(QPen(accent, max(1.5, line_w - 0.5), Qt.PenStyle.DashLine))
+                        painter.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 35))
+                        painter.drawRoundedRect(tgt_info[2].adjusted(3, 3, -3, -3), 8, 8)
+
+                        # Rank Preview (Tiny star indicator in corner of target cell, non-intrusive)
+                        if bool(getattr(self.config, "in_game_overlay_rank_preview", True)):
+                            cur_rank = 1
+                            if self._state and hasattr(self._state, "board") and self._state.board:
+                                c_tgt = self._state.board.get_cell_by_label(tgt_lbl)
+                                c_src = self._state.board.get_cell_by_label(src_lbl)
+                                c_found = c_tgt if (c_tgt and getattr(c_tgt, "rank", 0)) else c_src
+                                if c_found and getattr(c_found, "rank", 0):
+                                    cur_rank = int(c_found.rank)
+                            next_rank = min(7, cur_rank + 1)
+                            r_tgt = tgt_info[2]
+                            b_w, b_h = 24.0, 16.0
+                            badge_rect = QRectF(r_tgt.right() - b_w - 4, r_tgt.top() + 4, b_w, b_h)
+                            painter.setBrush(QColor(15, 20, 30, 210))
+                            painter.setPen(QPen(accent, 1.2))
+                            painter.drawRoundedRect(badge_rect, 3, 3)
+                            painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                            painter.setPen(QColor(255, 255, 255, 240))
+                            painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, f"★{next_rank}")
+
+                    # Directional arrow between Source and Target
+                    if src_info and tgt_info and src_lbl != tgt_lbl:
+                        sx, sy, _ = src_info
+                        tx, ty, _ = tgt_info
+
+                        # Outer glow line
+                        painter.setPen(QPen(glow, line_w * 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                        painter.drawLine(int(sx), int(sy), int(tx), int(ty))
+
+                        # Sharp neon core line
+                        painter.setPen(QPen(accent, line_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                        painter.drawLine(int(sx), int(sy), int(tx), int(ty))
+
+                        # Flowing animated particle pulse along the arrow
+                        if bool(getattr(self.config, "in_game_overlay_animated_pulse", True)):
+                            px = sx + (tx - sx) * self._anim_phase
+                            py = sy + (ty - sy) * self._anim_phase
+                            painter.setPen(QPen(QColor(255, 255, 255, 230), 1.5))
+                            painter.setBrush(QColor(255, 255, 255, 255))
+                            painter.drawEllipse(QPointF(px, py), line_w + 1.5, line_w + 1.5)
+
+                        # Arrowhead
+                        angle = math.atan2(ty - sy, tx - sx)
+                        arrow_size = min(cell_w, cell_h) * 0.28
+                        tip_x = tx - math.cos(angle) * (arrow_size * 0.35)
+                        tip_y = ty - math.sin(angle) * (arrow_size * 0.35)
+                        a1 = angle - math.pi / 6.0
+                        a2 = angle + math.pi / 6.0
+
+                        p1 = QPointF(tip_x, tip_y)
+                        p2 = QPointF(tip_x - arrow_size * math.cos(a1), tip_y - arrow_size * math.sin(a1))
+                        p3 = QPointF(tip_x - arrow_size * math.cos(a2), tip_y - arrow_size * math.sin(a2))
+
+                        painter.setBrush(accent)
+                        painter.setPen(QPen(QColor(255, 255, 255, 200), 1))
+                        painter.drawPolygon(QPolygonF([p1, p2, p3]))
+
+            # 3. Minimalist Per-Pawn DPS Indicator on cells
+            if bool(getattr(self.config, "in_game_overlay_dps_enabled", True)):
+                pawn_damage = getattr(self._state, "pawn_damage", None) or {}
+                if pawn_damage and self._state and hasattr(self._state, "board") and self._state.board:
+                    for cell in getattr(self._state.board, "cells", []):
+                        lbl = getattr(cell, "label", "")
+                        dmg = pawn_damage.get(lbl, 0.0)
+                        if dmg and dmg > 0:
+                            coords = get_cell_rect(lbl)
+                            if coords:
+                                if dmg >= 1_000_000:
+                                    dmg_str = f"{dmg / 1_000_000:.1f}M"
+                                elif dmg >= 1_000:
+                                    dmg_str = f"{dmg / 1_000:.0f}K"
+                                else:
+                                    dmg_str = f"{int(dmg)}"
+
+                                r_cell = coords[2]
+                                d_w = 40.0
+                                d_h = 13.0
+                                d_x = r_cell.center().x() - d_w / 2.0
+                                d_y = r_cell.bottom() - d_h - 2.0
+                                d_rect = QRectF(d_x, d_y, d_w, d_h)
+
+                                painter.setBrush(QColor(12, 16, 24, 185))
+                                painter.setPen(QPen(QColor(0, 229, 255, 120), 1))
+                                painter.drawRoundedRect(d_rect, 3, 3)
+
+                                painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+                                painter.setPen(QColor(220, 240, 255, 230))
+                                painter.drawText(d_rect, Qt.AlignmentFlag.AlignCenter, dmg_str)
+
+            # 4. Minimalist Summon Counter above summon button (+N)
+            if bool(getattr(self.config, "in_game_overlay_summon_counter", True)):
+                mana = getattr(self._state, "mana", None)
+                cost = getattr(self._state, "summon_cost", None) or 100
+                if mana is not None:
+                    avail = calc_available_summons(mana, cost)
+                    if avail > 0:
+                        btn_cx = bx + (bw * 0.5)
+                        btn_cy = by + (bh * 1.55)
+                        chip_w = 34.0
+                        chip_h = 18.0
+                        chip_rect = QRectF(btn_cx - chip_w / 2.0, btn_cy - 44.0, chip_w, chip_h)
+
+                        painter.setBrush(QColor(10, 16, 26, 210))
+                        painter.setPen(QPen(QColor(16, 185, 129, 210), 1.2))
+                        painter.drawRoundedRect(chip_rect, 9, 9)
+
+                        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                        painter.setPen(QColor(52, 211, 153, 245))
+                        painter.drawText(chip_rect, Qt.AlignmentFlag.AlignCenter, f"+{avail}")
+
+            # 5. Compact In-Game Status Chip (top right corner of game window)
+            chip_w = 175
+            chip_h = 24
+            chip_rect = QRectF(w - chip_w - 12, 12, chip_w, chip_h)
+            painter.setBrush(QColor(12, 15, 22, 190))
+            painter.setPen(QPen(QColor(50, 60, 80, 180), 1))
+            painter.drawRoundedRect(chip_rect, 4, 4)
+
+            auto_k = getattr(self.config, "hotkey_auto_merge", "F9") or "F9"
+            emg_k = getattr(self.config, "hotkey_emergency_stop", "F10") or "F10"
+            is_auto = getattr(self.config, "merge_mode", None)
+            is_auto_active = str(getattr(is_auto, "value", str(is_auto))).upper() == "AUTO"
+
+            painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+            dot_color = QColor("#4ADE80") if is_auto_active else QColor("#A0AEC0")
+            painter.setBrush(dot_color)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(QPointF(chip_rect.left() + 10, chip_rect.center().y()), 3.5, 3.5)
+
+            status_str = f"АВТО [{auto_k}]" if is_auto_active else f"РУЧНОЙ [{auto_k}]"
+            painter.setPen(QColor(220, 230, 245, 230))
+            painter.drawText(
+                QRectF(chip_rect.left() + 20, chip_rect.top(), chip_w - 24, chip_h),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                f"{status_str} | ESC: Стоп",
+            )
+
+            # 6. Opponent / Teammate Spy HUD Chip (top left corner of game window)
+            opp_mana = getattr(self._state, "opponent_mana", None)
+            opp_ready = getattr(self._state, "opponent_hero_ready", None)
+            opp_cd = getattr(self._state, "opponent_hero_cooldown_sec", None)
+            opp_ch = getattr(self._state, "opponent_hero_charge", None)
+
+            if opp_mana is not None or opp_cd is not None or opp_ready is not None:
+                spy_w = 215
+                spy_h = 24
+                spy_rect = QRectF(12, 12, spy_w, spy_h)
+                painter.setBrush(QColor(12, 16, 26, 210))
+                painter.setPen(QPen(QColor(244, 63, 94, 180), 1))
+                painter.drawRoundedRect(spy_rect, 4, 4)
+
+                mana_text = f"💧 {opp_mana}" if opp_mana is not None else "💧 —"
+
+                if opp_ready is True:
+                    ability_text = "🔥 ГОТОВО!"
+                    ability_color = QColor("#EF4444")
+                elif opp_cd is not None:
+                    pct = f" ({int(opp_ch * 100)}%)" if opp_ch is not None else ""
+                    ability_text = f"⏳ {int(opp_cd)}с{pct}"
+                    ability_color = QColor("#FBBF24")
+                else:
+                    ability_text = "⏳ —"
+                    ability_color = QColor("#94A3B8")
+
+                painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                painter.setPen(QColor(220, 235, 255, 240))
+                painter.drawText(
+                    QRectF(spy_rect.left() + 8, spy_rect.top(), 75, spy_h),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    mana_text,
+                )
+                painter.setPen(ability_color)
+                painter.drawText(
+                    QRectF(spy_rect.left() + 80, spy_rect.top(), spy_w - 88, spy_h),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                    f"ВРАГ: {ability_text}",
+                )
+
+            # 7. Local Hero Cooldown Chip (above bottom hero widget)
+            my_ready = getattr(self._state, "hero_ability_ready", None)
+            my_cd = getattr(self._state, "my_hero_cooldown_sec", None)
+            if my_ready is not None or my_cd is not None:
+                h_chip_w = 110
+                h_chip_h = 20
+                h_x = bx + 8
+                h_y = by + (bh * 1.55) - 44.0
+                h_rect = QRectF(h_x, h_y, h_chip_w, h_chip_h)
+                painter.setBrush(QColor(10, 16, 26, 205))
+                painter.setPen(QPen(QColor(16, 185, 129, 180) if my_ready else QColor(56, 189, 248, 140), 1))
+                painter.drawRoundedRect(h_rect, 4, 4)
+
+                if my_ready:
+                    h_text = "🔥 ГОТОВО"
+                    h_color = QColor("#34D399")
+                elif my_cd is not None:
+                    h_text = f"⏳ {int(my_cd)}с"
+                    h_color = QColor("#38BDF8")
+                else:
+                    h_text = "⏳ —"
+                    h_color = QColor("#94A3B8")
+
+                painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                painter.setPen(h_color)
+                painter.drawText(h_rect, Qt.AlignmentFlag.AlignCenter, h_text)
+
+        except Exception as e:
+            logger.debug(f"Error in overlay paintEvent: {e}")
+        finally:
+            painter.end()

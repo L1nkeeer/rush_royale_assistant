@@ -34,7 +34,7 @@ from PyQt6.QtWidgets import (
 )
 
 from data.database import Database
-from ui.theme import DARK_STYLESHEET
+from ui.theme import install_dark_titlebar
 
 logger = logging.getLogger("ReplayView")
 
@@ -59,6 +59,7 @@ class ReplayWindowManager:
                 return cls._instance
 
             dialog = ReplayDialog(database, parent=parent)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             cls._instance = dialog
             dialog.finished.connect(cls._on_dialog_finished)
             dialog.show()
@@ -86,13 +87,14 @@ class ReplayWindowManager:
 class ReplayDialog(QDialog):
     def __init__(self, database: Optional[Database], parent: Optional[QWidget] = None):
         super().__init__(parent)
+        install_dark_titlebar(self)
         self.db = database
         self.setWindowTitle("Match Replay & Action Timeline")
         self.resize(880, 560)
         self.setMinimumSize(700, 440)
 
-        # Reuse the application design system instead of maintaining a dialog-only palette.
-        self.setStyleSheet(DARK_STYLESHEET)
+        # The application stylesheet (rebuildable from Settings) styles this
+        # dialog; a local stock sheet here would ignore the user's theme.
 
         self._init_ui()
         self._load_matches()
@@ -239,7 +241,12 @@ class ReplayDialog(QDialog):
             ts_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else "N/A"
             act_type = data.get("action_type", "UNKNOWN")
             result = data.get("result", "")
-            score = data.get("score", 0.0)
+            # score is nullable in the schema; an old row with NULL used to
+            # kill the whole detail pane with "unsupported format string".
+            try:
+                score_text = f"{float(data.get('score')):.2f}"
+            except (TypeError, ValueError):
+                score_text = "N/A"
             src = data.get("source_cell", "N/A")
             tgt = data.get("target_cell", "N/A")
             unit = data.get("unit_type", "N/A")
@@ -260,7 +267,7 @@ ACTION REPLAY: {act_type}
 ==================================================
 Time:            {ts_str}
 Outcome:         {result}
-Tactical Score:  {score:.2f}
+Tactical Score:  {score_text}
 
 ----------------- Board Positions ----------------
 Source Cell:     {src}

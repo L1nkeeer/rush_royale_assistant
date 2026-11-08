@@ -1,7 +1,7 @@
 {
   "unit": "corsair",
   "library_version": "v1.0.0-RR",
-  "source_asset": "Assets/Sprites/Ui/common/PawnsIcon/PawnCorsair_icon.png",
+  "source_asset": "Assets/Sprites/Ui/lobby/Currency/AdditionalPalantir/Icon_PalantirCorsair.png",
   "representations": [
     "reference.png",
     "reference_nobg.png",
@@ -9,5 +9,5 @@
     "reference_gray.png",
     "reference_edges.png"
   ],
-  "timestamp": 1792283958.044069
+  "timestamp": 1792419558.725295
 }

@@ -160,12 +160,17 @@ class DatasetManager:
         self,
         full_frame: np.ndarray,
         state: GameState,
+        match_id: str = "",
     ) -> Dict[str, Any]:
         """Stage live board crops for manual review without training on them.
 
         Each crop retains the detector's proposed unit and rank in its sidecar
         JSON.  It is intentionally saved outside ``dataset/units`` so an
         incorrect live prediction can never contaminate the template library.
+
+        ``match_id`` is what makes a confirmed crop certifiable: without it the
+        crop can train the matcher but can never appear in the recognition
+        certification, which requires independent capture provenance.
         """
         if full_frame is None or full_frame.size == 0:
             return {"cells_saved": 0, "manifest": None}
@@ -216,6 +221,7 @@ class DatasetManager:
                 "image_file": image_file,
                 "source_bbox": [bx, by, bw, bh],
                 "crop_bbox": [x0, y0, x1 - x0, y1 - y0],
+                "match_id": str(match_id or ""),
                 "reviewed": False,
             })
 
@@ -225,6 +231,8 @@ class DatasetManager:
                 {
                     "timestamp": timestamp,
                     "frame_file": frame_path.name,
+                    "frame_id": int(getattr(state, "frame_id", 0) or 0),
+                    "match_id": str(match_id or ""),
                     "status": "PENDING_MANUAL_REVIEW",
                     "cells": records,
                 },
@@ -236,6 +244,11 @@ class DatasetManager:
         logger.info("Staged %s live board crops for review in %s", len(records), review_dir)
         return {"cells_saved": len(records), "manifest": str(manifest_path)}
 
+    def reload_unit_templates(self) -> Dict[str, List[np.ndarray]]:
+        """Re-reads ``template_*`` crops after an offline labeling batch."""
+        self.labeled_templates = self._load_unit_templates()
+        return self.labeled_templates
+
     def label_unit_crop(self, crop_image: np.ndarray, unit_name: str, provenance: Optional[dict] = None) -> Path:
         """Saves a labeled template crop to enhance unit detection."""
         target_folder = self.dirs["units"] / unit_slug(unit_name)
@@ -244,8 +257,19 @@ class DatasetManager:
         path = target_folder / f"template_{ts}.png"
         if not write_image_safe(path, crop_image):
             raise IOError(f"Could not save template: {path}")
-        path.with_suffix(".json").write_text(json.dumps({**(provenance or {}), "label": unit_slug(unit_name),
-            "label_source": "manual", "verified": True, "timestamp": time.time()}, ensure_ascii=False), encoding="utf-8")
+        sidecar = path.with_suffix(".json")
+        try:
+            sidecar.write_text(json.dumps({**(provenance or {}), "label": unit_slug(unit_name),
+                "label_source": "manual", "verified": True, "timestamp": time.time()}, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            # A template without its provenance sidecar would still be picked up
+            # by training, so remove the image instead of leaving unprovenanced art.
+            for leftover in (sidecar, path):
+                try:
+                    leftover.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not roll back unprovenanced template %s", leftover)
+            raise
 
         # Update in-memory templates
         if unit_name not in self.labeled_templates:

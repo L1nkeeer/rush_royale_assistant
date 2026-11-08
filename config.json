@@ -1,38 +1,76 @@
 {
-  "current_mode": "SHADOW",
+  "current_mode": "OBSERVE",
   "capture_source": "REAL_GAME",
-  "deck_units": [
-    "shaman",
-    "witch",
-    "clock",
-    "coldmage",
-    "priestess"
-  ],
+  "deck_units": [],
   "classifier_model": "mobilenet",
   "auto_mode_enabled": false,
   "auto_summon_enabled": true,
+  "auto_hero_ability_enabled": true,
+  "auto_battle_spell_enabled": true,
+  "auto_farm_enabled": true,
+  "auto_farm_mode": "COOP_ENDLESS",
+  "auto_farm_delay_sec": 4.0,
+  "auto_farm_max_matches": 10,
   "merge_mode": "MANUAL",
   "target_window_title": "Rush Royale",
-  "capture_interval_ms": 250,
+  "target_process_names": [
+    "winrr"
+  ],
   "capture_backend": "AUTO",
+  "board_source": "MEMORY",
   "display_debug_overlay": false,
-  "save_rolling_buffer": true,
+  "save_rolling_buffer": false,
+  "save_action_screenshots": false,
   "rolling_buffer_seconds": 5.0,
+  "replay_full_resolution": false,
+  "replay_frame_fps": 5.0,
+  "replay_save_stride": 2,
+  "replay_jpeg_quality": 85,
   "confidence_threshold": 0.7,
   "min_cell_contour_area": 400,
-  "window_width": 1141,
-  "window_height": 986,
-  "window_x": 777,
-  "window_y": 20,
+  "window_width": 1220,
+  "window_height": 985,
+  "window_x": 21,
+  "window_y": 22,
   "window_maximized": false,
   "ui_mode": "FULL_DASHBOARD",
-  "background_video": true,
+  "background_video": false,
   "background_video_path": "assets/video/background_loop.mp4",
   "background_video_dim": 0.55,
-  "capture_fps": 60,
+  "ui_hue": 228,
+  "ui_saturation": 0.92,
+  "ui_brightness": 1.0,
+  "ui_font_scale": 0.88,
+  "ui_density": "compact",
+  "hidden_buttons": [
+    "dataset",
+    "calibration",
+    "frame",
+    "replay",
+    "scan"
+  ],
+  "hotkey_auto_merge": "\u0421",
+  "hotkey_single_merge": "F8",
+  "hotkey_single_summon": "F7",
+  "hotkey_emergency_stop": "Esc",
+  "hotkey_toggle_overlay": "F6",
+  "video_capture_disabled": true,
+  "in_game_overlay_enabled": true,
+  "in_game_overlay_animated_pulse": true,
+  "in_game_overlay_keystone_aura": true,
+  "in_game_overlay_rank_preview": true,
+  "in_game_overlay_dps_enabled": true,
+  "in_game_overlay_summon_counter": true,
+  "in_game_overlay_dodge_helper": true,
+  "in_game_overlay_stacks_enabled": true,
+  "in_game_overlay_armor_shred": true,
+  "in_game_overlay_line_width": 2,
+  "in_game_overlay_opacity": 0.85,
+  "capture_fps": 30,
   "preview_fps": 30,
-  "vision_fps": 15,
-  "ai_fps": 5,
+  "vision_fps": 10,
+  "ai_fps": 8,
+  "memory_poll_hz": 10.0,
   "base_dir": ".",
   "data_dir": "data",
   "dataset_dir": "dataset",
@@ -70,6 +108,12 @@
       0.163,
       0.083
     ],
+    "battle_spell_roi": [
+      0.712,
+      0.828,
+      0.13,
+      0.075
+    ],
     "deck_cards_roi": [
       0.037,
       0.897,
@@ -81,6 +125,48 @@
       0.584,
       0.166,
       0.242
+    ],
+    "battle_button_roi": [
+      0.32,
+      0.78,
+      0.4,
+      0.09
+    ],
+    "results_continue_roi": [
+      0.3,
+      0.86,
+      0.4,
+      0.08
+    ],
+    "coop_tab_roi": [
+      0.75,
+      0.75,
+      0.2,
+      0.11
+    ],
+    "coop_chapter6_roi": [
+      0.2,
+      0.39,
+      0.6,
+      0.08
+    ],
+    "coop_endless_roi": [
+      0.2,
+      0.5,
+      0.6,
+      0.08
+    ],
+    "coop_battle_roi": [
+      0.36,
+      0.66,
+      0.3,
+      0.06
+    ],
+    "coop_random_partner_roi": [
+      0.52,
+      0.37,
+      0.36,
+      0.06
     ]
   }
 }

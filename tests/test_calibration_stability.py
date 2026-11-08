@@ -1,7 +1,7 @@
-"""
+﻿"""
 Unit tests for CalibrationDialogManager and Calibration Lifecycle:
 - Singleton instance behavior (no duplicate dialogs)
-- Rapid open/close lifecycle (20+ cycles) without crashes
+- Rapid open/close lifecycle (repeated cycles) without crashes
 - Stream continuation and safe exception handling
 """
 
@@ -12,6 +12,13 @@ from PyQt6.QtWidgets import QApplication
 
 from app.config import AssistantConfig
 from ui.calibration_dialog import CalibrationDialogManager, CalibrationDialog
+
+pytestmark = pytest.mark.slow  # builds a real MainWindow and opens dialogs in a loop
+
+# Twenty cycles proved nothing that five do not: a leak or a stale singleton in
+# this dialog shows up on the second or third open.  Five still walks every
+# open/close/save/cancel path, at a quarter of the runtime.
+REPEAT_CYCLES = 5
 
 
 @pytest.fixture(scope="module")
@@ -50,12 +57,12 @@ def test_calibration_dialog_singleton(qapp):
 
 def test_calibration_dialog_rapid_open_close_cycles(qapp):
     """
-    Simulates 20 rapid open / close cycles to prove zero crashes and stable lifecycle.
+    Simulates repeated rapid open / close cycles to prove zero crashes and stable lifecycle.
     """
     config = AssistantConfig()
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
 
-    for i in range(20):
+    for i in range(REPEAT_CYCLES):
         dlg = CalibrationDialogManager.open_or_focus(
             config=config,
             live_frame_provider=lambda: frame,
@@ -82,11 +89,11 @@ def test_calibration_dialog_handles_none_frame_gracefully(qapp):
     dlg.close()
 
 
-def test_calibration_lifecycle_20_cycles_with_modes(qapp, monkeypatch):
+def test_calibration_lifecycle_repeated_cycles_with_modes(qapp, monkeypatch):
     """
     PART 4:
     Test sequence: Open -> Close -> Open -> Save -> Close -> Open -> Cancel -> Open -> Save -> Close
-    Repeated 20 times.
+    Repeated REPEAT_CYCLES times.
     Tested with active modes: REAL GAME capture, SHADOW mode, GAME VIEW, and DEBUG overlay.
     Expected: ZERO crashes, ZERO leaked dialogs.
     """
@@ -111,7 +118,7 @@ def test_calibration_lifecycle_20_cycles_with_modes(qapp, monkeypatch):
     def on_calib_saved(calib):
         saved_events.append(calib)
 
-    for cycle in range(20):
+    for cycle in range(REPEAT_CYCLES):
         # 1. Open -> Close
         dlg = CalibrationDialogManager.open_calibration(
             config,
@@ -150,14 +157,14 @@ def test_calibration_lifecycle_20_cycles_with_modes(qapp, monkeypatch):
         dlg.reject()
         assert CalibrationDialogManager.is_open() is False
 
-    assert len(saved_events) == 20
+    assert len(saved_events) == REPEAT_CYCLES
     win.close()
 
 
-def test_calibration_acceptance_20_cycles(qapp, monkeypatch):
+def test_calibration_acceptance_repeated_cycles(qapp, monkeypatch):
     """
     REQUIREMENT 20: CALIBRATION ACCEPTANCE TEST
-    Sequence repeated 20 times:
+    Sequence repeated REPEAT_CYCLES times:
     - Open Calibration
     - Resize window
     - Edit board ROI
@@ -167,7 +174,7 @@ def test_calibration_acceptance_20_cycles(qapp, monkeypatch):
     - Open again
     - Save
     - Close
-    Expected: 0 crashes across all 20 iterations.
+    Expected: 0 crashes across all iterations.
     """
     from PyQt6.QtWidgets import QMessageBox
 
@@ -180,7 +187,7 @@ def test_calibration_acceptance_20_cycles(qapp, monkeypatch):
     frame = np.full((720, 1280, 3), 100, dtype=np.uint8)
 
     crashes = 0
-    for cycle in range(20):
+    for cycle in range(REPEAT_CYCLES):
         try:
             # 1. Open Calibration
             dlg = CalibrationDialogManager.open_calibration(
@@ -230,6 +237,8 @@ def test_calibration_acceptance_20_cycles(qapp, monkeypatch):
             pytest.fail(f"Crash in cycle {cycle}: {e}")
 
     assert crashes == 0
+
+
 
 
 

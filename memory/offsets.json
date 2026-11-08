@@ -1,0 +1,102 @@
+{
+  "_note": "Class/field NAMES only. Runtime offsets are resolved through il2cpp reflection, so a game patch that moves a field does not invalidate this file. Verified on build 2026-10 (WinRR.exe, GameAssembly.dll 143 MB).",
+  "process_names": ["WinRR.exe", "winrr"],
+
+  "board_class": "BoardSlotController",
+  "board_namespace": "Random.Game.Controllers",
+  "board_index_field": "HLMZ",
+  "board_group_field": "HLMX",
+  "board_slot_field": "_slotController",
+  "board_link_field": "<HLMC>k__BackingField",
+
+  "unit_class": "PawnController",
+  "unit_namespace": "Random.Game.Controllers.Pawns",
+  "unit_slot_field": "<HZHM>k__BackingField",
+  "unit_id_field": "HZHB",
+  "unit_pawn_field": "<HZSJ>k__BackingField",
+
+  "rank_text_field": "_mergeText",
+  "rank_text_member": "m_text",
+
+  "_signals_note": "Match numbers that do not belong to the board: mana, wave, timer, boss. Verified live on build 2026-10: mana changed 6339 -> 6089 -> 6131 while the board was static; the overlay _waveView is an INACTIVE WavePrologue prefab (frozen 'Wave 1'), while GameScreen._pveDungeonWavesView._wavesCountText showed 'Волна 13/25' and _pveDungeonEndlessWaveView._timeText showed the endless timer. Text fields are TMP objects parsed out of m_text, so only the digits matter.",
+  "signals": {
+    "screen_class": "GameScreen",
+    "screen_namespace": "Random.Game.View",
+    "screen_players": "_playerViews",
+    "screen_overlay": "_gameOverlayView",
+    "player_nickname": "_nicknameText",
+    "player_mana": "_mpText",
+    "overlay_wave_view": "_waveView",
+    "wave_text": "_waveText",
+    "wave_counter": "_waveCounterText",
+    "time_left": "_timeLeftText",
+    "boss_name": "_bossName",
+    "screen_pve_waves": "_pveDungeonWavesView",
+    "pve_waves_count": "_wavesCountText",
+    "pve_waves_progress": "_wavesProgressText",
+    "screen_endless_wave": "_pveDungeonEndlessWaveView",
+    "endless_time": "_timeText",
+    "endless_boss_time": "_bossTimeText",
+
+    "player_hero_ability": "_heroAbilityButton",
+    "hero_charge_progress": "_chargeProgress",
+    "hero_fill_member": "m_FillAmount",
+    "player_battle_skills": "_battleSkillsView",
+    "battle_spell_view": "_battleSpellView",
+    "battle_spell_filler": "_filler",
+    "battle_spell_button": "_button",
+    "spell_fill_member": "m_FillAmount",
+    "button_interactable_member": "m_Interactable"
+  },
+
+  "_unity_note": "Native side of a MonoBehaviour, not il2cpp metadata: managed+0x10 is the native object (0 after Unity destroyed it), native+0x20 is the GameObject, GameObject+0x50 is its name and GameObject+0x47 is m_IsActive. Used to tell a running match from destroyed wrappers and prefabs: in one live match 1444 GameScreen wrappers in the heap were 578 destroyed + 851 inactive + 1 active clone.",
+  "unity": {
+    "native_ptr_offset": "0x10",
+    "gameobject_offset": "0x20",
+    "name_offset": "0x50",
+    "active_offset": "0x47"
+  },
+
+  "_prefab_note": "Native Unity layout, not il2cpp metadata: pawn+0x10 -> native object, native+0x20 -> GameObject, GameObject+0x50 -> char* name. Reading the prefab name ('PawnMageCold') is what gives a stable unit type; HZHB is only a per-match instance id.",
+  "prefab_name": {
+    "gameobject_offset": "0x20",
+    "name_offset": "0x50",
+    "prefix": "Pawn"
+  },
+
+  "_stats_note": "Per-pawn contribution. PlayerStatisticsData._pawnStatistics is a Dictionary keyed by the pawn's per-match id (HZHB on PawnController), so a row maps onto a board cell. _damageModel/_criticalModel/_healModel are model objects whose fields are read generically — their names are not pinned here on purpose.",
+  "stats": {
+    "class": "PlayerStatisticsData",
+    "namespace": "Random.Game.Model.Statistics.Data",
+    "damage_total_field": "_damageTotal",
+    "pawn_stats_field": "_pawnStatistics",
+    "pawn_class": "PawnStatistics",
+    "pawn_namespace": "Random.Game.Model.Statistics"
+  },
+
+  "_hand_note": "Hand and spawn cost hang off PlayerView (the same object that gives mana): _playerHand -> PlayerHandView, _spawnButton -> SpawnButtonView whose _costText is the price of the next spawn. Hand slots are PlayerHandPawn (Level/AscensionRank/Fraction).",
+  "hand": {
+    "player_view_class": "PlayerView",
+    "player_view_namespace": "Random.Game.View",
+    "player_hand_field": "_playerHand",
+    "hand_view_class": "PlayerHandView",
+    "hand_pawn_class": "PlayerHandPawn",
+    "spawn_button_field": "_spawnButton",
+    "spawn_cost_field": "_costText"
+  },
+
+  "_enemy_note": "Enemy HP is not a scalar field: EnemyController._health points at a LettersText whose Text is the formatted HP label ('895K', '1.8M', '0'). Enemies are pooled, so a drop counts only on a continuous active->active sighting with the same label pointer; a rise in HP is address reuse, never negative damage. See memory/enemy_health.py.",
+  "enemies": {
+    "class": "EnemyController",
+    "namespace": "Random.Game.Controllers.Enemies",
+    "health_field": "_health",
+    "text_class": "LettersText",
+    "text_field": "Text",
+    "tick_field": "HCCD"
+  },
+
+  "grid_rows": 3,
+  "grid_cols": 5,
+  "player_name": "Мясник из Кении",
+  "type_ids": {}
+}

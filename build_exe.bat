@@ -9,6 +9,7 @@ python -m PyInstaller ^
   --windowed ^
   --onedir ^
   --name RushRoyaleAI ^
+  --icon "assets\ui\app_icon.ico" ^
   --runtime-hook packaging\qt_runtime_hook.py ^
   --hidden-import win32ui ^
   --hidden-import win32gui ^
@@ -17,7 +18,10 @@ python -m PyInstaller ^
   --hidden-import win32timezone ^
   --collect-all bettercam ^
   --add-data "config.json;." ^
+  --add-data "assets;assets" ^
+  --add-data "memory\offsets.json;memory" ^
   --add-data "ui\styles;ui\styles" ^
+  --add-data "vision\rank_model.npz;vision" ^
   --add-data "dataset\game_assets;dataset\game_assets" ^
   --add-data "dataset\units;dataset\units" ^
   --add-data "dataset\real_samples;dataset\real_samples" ^

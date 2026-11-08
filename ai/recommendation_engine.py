@@ -105,9 +105,15 @@ class RecommendationEngine:
             elif confidence_state == AIConfidenceState.LEARNING:
                 conf = min(65, max(40, int(45 + score * 1.5)))
             else:  # READY
-                base_conf = min(96, max(70, int(75 + score * 2.0)))
-                mult = state.overall_confidence if state.overall_confidence > 0.0 else 1.0
-                conf = min(96, max(70, int(base_conf * mult)))
+                # Score first, then scale by how much the board itself can be
+                # trusted.  The old order clamped to >=70 *before* multiplying,
+                # so a state detected at 40 % confidence still reported 70 %:
+                # the floor swallowed the multiplier.
+                base_conf = min(96.0, max(0.0, 75.0 + score * 2.0))
+                overall = max(0.0, min(1.0, float(state.overall_confidence or 0.0)))
+                # No "assume full trust" fallback: a state whose board
+                # confidence is 0 must not produce a 96 % recommendation.
+                conf = int(min(96, max(5, round(base_conf * overall))))
 
             rec = ActionRecommendation(
                 rank_order=i + 1,

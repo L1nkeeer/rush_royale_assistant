@@ -20,6 +20,8 @@ from game.board import Board, Cell
 from game.game_state import GameState
 from game.match_session import MatchSessionService, MatchSessionState
 
+pytestmark = pytest.mark.slow  # drives a whole session through the coordinator
+
 
 @pytest.fixture
 def session_env(tmp_path: Path):

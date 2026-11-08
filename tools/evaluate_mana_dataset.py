@@ -46,17 +46,24 @@ class ManaDatasetEvaluator:
         self.ground_truth_labels: Dict[str, Dict[str, Any]] = self._load_ground_truth()
 
     def _load_ground_truth(self) -> Dict[str, Dict[str, Any]]:
-        """Loads ground truth mana labels from mana_manifest.json or SQLite actions table."""
+        """Loads *human-verified* mana labels, then falls back to SQLite actions."""
+        self.label_source = "none"
         labels = {}
-        # Priority 1: Verified real mana manifest
+        # Priority 1: manifest entries that a human actually verified.  The
+        # extractor used to write the detector's own reading into
+        # ground_truth_value, so evaluation compared the detector with itself
+        # and always reported ~100%.
         if self.manifest_path.exists():
             try:
                 with open(self.manifest_path, "r", encoding="utf-8") as f:
                     manifest = json.load(f)
+                skipped = 0
                 for entry in manifest.get("samples", []):
                     fname = entry.get("filename")
                     gt = entry.get("ground_truth_value")
-                    if fname and gt is not None:
+                    source = str(entry.get("label_source", "")).strip().lower()
+                    verified = entry.get("verified") is True or source in ("manual", "human")
+                    if fname and gt is not None and verified:
                         labels[fname] = {
                             "mana": int(gt),
                             "match_id": entry.get("match_id", "unknown"),
@@ -64,8 +71,16 @@ class ManaDatasetEvaluator:
                             "is_animation": entry.get("is_animation", False),
                             "is_transition": entry.get("is_transition", False),
                         }
+                    elif fname and gt is not None:
+                        skipped += 1
+                if skipped:
+                    print(
+                        f"Ignored {skipped} unverified detector labels in "
+                        f"{self.manifest_path.name}; verify them manually first"
+                    )
                 if labels:
-                    print(f"Loaded {len(labels)} ground truth labels from {self.manifest_path.name}")
+                    self.label_source = "manifest_verified"
+                    print(f"Loaded {len(labels)} verified ground truth labels from {self.manifest_path.name}")
                     return labels
             except Exception as e:
                 print(f"Warning: Could not read {self.manifest_path}: {e}")
@@ -78,6 +93,8 @@ class ManaDatasetEvaluator:
                 "SELECT match_id, mana_before, mana_after, screenshot_before, screenshot_after FROM actions WHERE mana_before IS NOT NULL"
             ).fetchall()
             conn.close()
+            if rows:
+                self.label_source = "sqlite_actions"
 
             for m_id, m_bef, m_aft, s_bef, s_aft in rows:
                 if s_bef:
@@ -102,9 +119,22 @@ class ManaDatasetEvaluator:
         """Evaluates ManaDetector on all matched real mana crops."""
         if not self.mana_dir.exists():
             return {"status": "FAIL", "reason": "MANA_DIR_NOT_FOUND"}
+        if not self.ground_truth_labels:
+            return {
+                "status": "FAIL",
+                "reason": "NO_VERIFIED_LABELS",
+                "hint": "ground_truth_value must be filled by a human (label_source=manual, verified=true)",
+            }
 
         files = sorted([f for f in os.listdir(self.mana_dir) if f.endswith(".png")])
         matched_files = [f for f in files if f in self.ground_truth_labels]
+        if not matched_files:
+            return {
+                "status": "FAIL",
+                "reason": "NO_MATCHING_CROPS",
+                "labelled_samples": len(self.ground_truth_labels),
+                "available_crops": len(files),
+            }
         if limit:
             matched_files = matched_files[:limit]
 
@@ -234,7 +264,12 @@ class ManaDatasetEvaluator:
             }
 
         report = {
-            "evaluation_protocol": {"independent_crops": True, "label_provenance": "Existing labels; manual verification not established for every crop"},
+            "status": "OK",
+            "evaluation_protocol": {
+                "independent_crops": True,
+                "label_source": self.label_source,
+                "label_provenance": "Only human-verified labels are evaluated; detector output is not ground truth",
+            },
             "dataset_provenance": {
                 "total_available_crops": len(files),
                 "evaluated_samples": total,
@@ -277,7 +312,7 @@ def main():
     print("=" * 75)
     res = evaluator.evaluate()
     print(json.dumps(res, indent=2))
-    return 0
+    return 1 if str(res.get("status", "")).upper() == "FAIL" else 0
 
 
 if __name__ == "__main__":

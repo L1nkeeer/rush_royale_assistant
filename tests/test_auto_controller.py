@@ -3,6 +3,7 @@ Unit tests for HumanMouseController and AutoMergeController.
 Verifies Bezier path generation, coordinate math, and safety gating.
 """
 
+import threading
 import time
 import pytest
 from unittest.mock import MagicMock
@@ -63,6 +64,10 @@ def test_can_merge_safety_gates():
     state = GameState()
     state.game_screen_state = "IN_MATCH"
     state.is_stable = True
+    # A merge recommendation is only legal when both cells still hold the same
+    # unit at the same rank; the old gate checked the label syntax alone.
+    state.board.set_cell(0, "shaman", rank=2)   # A1
+    state.board.set_cell(5, "shaman", rank=2)   # B1
 
     rec_merge = ActionRecommendation(
         rank_order=1,
@@ -112,7 +117,7 @@ def test_can_merge_safety_gates():
 
     # 6. Cooldown active -> False
     rec_merge.confidence_pct = 85
-    controller.last_merge_time = time.time()  # just merged
+    controller.last_merge_time = time.monotonic()  # just merged
     ok, reason = controller.can_merge(state, rec_merge, target_hwnd=12345)
     assert ok is False
     assert "cooldown" in reason.lower()
@@ -268,6 +273,21 @@ def test_can_summon_safety_gates(monkeypatch):
     assert ok is False
     assert "summon cost unknown" in reason.lower()
 
+    # 8. The hand reader says the button is disabled -> False even with mana.
+    #    `None` (nobody looked) must not change the CV behaviour above.
+    state.summon_cost = 220
+    state.mana = 500
+    state.can_spawn = None
+    ok, _reason = controller.can_summon(state, target_hwnd=12345)
+    assert ok is True
+    state.can_spawn = False
+    ok, reason = controller.can_summon(state, target_hwnd=12345)
+    assert ok is False
+    assert "disabled" in reason.lower()
+    state.can_spawn = True
+    ok, _reason = controller.can_summon(state, target_hwnd=12345)
+    assert ok is True
+
 
 def test_summon_to_screen_coords(monkeypatch):
     controller = AutoMergeController()
@@ -353,3 +373,634 @@ def test_is_point_visible_on_window(monkeypatch):
 
 
 
+
+def test_can_merge_rechecks_the_live_board_and_blocks_a_repeat():
+    """A recommendation is only a hint: the board it is clicked on must still
+    allow the move, and the same pair cannot be dragged twice without a board
+    change (the stale click that merged "for no reason")."""
+    controller = AutoMergeController(cooldown_seconds=0.0, min_confidence_pct=60)
+    controller.is_window_valid = lambda hwnd: True
+    controller.enable()
+    state = GameState()
+    state.board.set_cell(0, "shaman", rank=3)   # A1
+    state.board.set_cell(5, "shaman", rank=3)   # B1
+    rec = ActionRecommendation(
+        rank_order=1,
+        action_type=PlayerActionType.MERGE,
+        source_cell="A1",
+        target_cell="B1",
+        confidence_pct=90,
+    )
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is True, reason
+    controller._last_merge_signature = ("A1", "B1", controller.pair_signature(state, "A1", "B1"), time.monotonic())
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is False
+    assert "confirm" in reason.lower()
+
+    # A change on an UNRELATED cell is not a reason to re-drag the same pair;
+    # only the two cells the merge touches can release it.
+    state.board.set_cell(5, "shaman", rank=3)  # same cell rewritten refreshes nothing
+    state.board.set_cell(1, "witch", rank=1)
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is False, "an unrelated cell must not re-arm the pair"
+    assert "confirm" in reason.lower()
+
+    # When this pair really does move on (target rank up, source cleared), the
+    # repeat guard releases: the rejection is no longer "confirm" but the
+    # legality check, because the source cell is legitimately empty now.
+    state.board.set_cell(0, "EMPTY", rank=0)
+    state.board.set_cell(5, "shaman", rank=4)
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is False
+    assert "empty" in reason.lower(), reason
+
+    # A recommendation scored on an older board must not drag an empty cell.
+    state.board.set_cell(5, "shaman", rank=3)
+    state.board.set_cell(0, "EMPTY", rank=0)
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is False
+    assert "empty" in reason.lower()
+
+    # Different ranks / units are not mergeable any more.
+    state.board.set_cell(0, "shaman", rank=3)
+    state.board.set_cell(5, "shaman", rank=4)
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is False
+    assert "rank" in reason.lower()
+
+    state.board.set_cell(5, "witch", rank=3)
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is False
+    assert "different units" in reason.lower()
+
+    # Special merges (Dryad/Harlequin/Scrapper) work across types, but Dryad
+    # must be the source of its own upgrade AND match the target's rank (the
+    # game rejects a mismatch with gameplay_error_merge_pawn_level).
+    state.board.set_cell(0, "dryad", rank=1)   # A1 dryad (source)
+    state.board.set_cell(5, "witch", rank=3)   # B1 target to promote
+    special = ActionRecommendation(
+        rank_order=1,
+        action_type=PlayerActionType.MERGE,
+        source_cell="A1",
+        target_cell="B1",
+        confidence_pct=90,
+        merge_kind="dryad_upgrade",
+    )
+    ok, reason = controller.can_merge(state, special, target_hwnd=12345)
+    assert ok is False, "cross-rank dryad upgrade must be blocked"
+    assert "rank" in reason.lower()
+
+    state.board.set_cell(5, "witch", rank=1)   # same rank -> legal
+    ok, reason = controller.can_merge(state, special, target_hwnd=12345)
+    assert ok is True, reason
+
+    # ... but a merge_kind="dryad_upgrade" whose live source is not a Dryad
+    # must be re-blocked on the fresh board.
+    state.board.set_cell(0, "shaman", rank=3)
+    ok, reason = controller.can_merge(state, special, target_hwnd=12345)
+    assert ok is False, reason
+
+
+def test_repeat_guard_ignores_unrelated_board_changes():
+    """The exact 2026-10-30 loop: merge A1->B1, a summon fills some other
+    cell, and the *same* A1->B1 drag fires again because the guard hashed the
+    whole board instead of the two cells it touches.
+
+    69 same-pair repeats inside 3 s were logged in one match, and half of them
+    had nothing but a summon between the two identical drags.
+    """
+    controller = AutoMergeController(cooldown_seconds=0.0, min_confidence_pct=60)
+    controller.is_window_valid = lambda hwnd: True
+    controller.enable()
+    state = GameState()
+    state.board.set_cell(0, "shaman", rank=3)   # A1
+    state.board.set_cell(5, "shaman", rank=3)   # B1
+    rec = ActionRecommendation(
+        rank_order=1,
+        action_type=PlayerActionType.MERGE,
+        source_cell="A1",
+        target_cell="B1",
+        confidence_pct=90,
+    )
+
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is True, reason
+    controller._last_merge_signature = (
+        "A1", "B1", controller.pair_signature(state, "A1", "B1"), time.monotonic()
+    )
+
+    # A summon lands on an unrelated cell while the merge is still in flight.
+    state.board.set_cell(12, "witch", rank=1)   # C3
+
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is False, "an unrelated summon must not re-arm the same merge"
+    assert "confirm" in reason.lower()
+
+    # The merge itself completing is what releases the pair.
+    state.board.set_cell(0, "EMPTY", rank=0)
+    state.board.set_cell(5, "shaman", rank=4)
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is False, "source is empty now; the board moved on"
+    assert "empty" in reason.lower()
+
+
+def test_repeat_guard_treats_both_directions_as_the_same_merge():
+    """Dragging B onto A right after A onto B is the same merge, not a new one.
+
+    The guard stored the ordered pair, so the reverse drag was a different key
+    and fired on the next tick while the board still showed the pre-merge
+    position.  The live log shows the resulting ping-pong
+    (`A2 -> A4`, `A4 -> A2`, `B3 -> B4`, `B4 -> B3`, ...).
+    """
+    controller = AutoMergeController(cooldown_seconds=0.0, min_confidence_pct=60)
+    controller.is_window_valid = lambda hwnd: True
+    controller.enable()
+    state = GameState()
+    state.board.set_cell(0, "shaman", rank=3)   # A1
+    state.board.set_cell(5, "shaman", rank=3)   # B1
+
+    forward = ActionRecommendation(
+        rank_order=1,
+        action_type=PlayerActionType.MERGE,
+        source_cell="A1",
+        target_cell="B1",
+        confidence_pct=90,
+    )
+    backward = ActionRecommendation(
+        rank_order=1,
+        action_type=PlayerActionType.MERGE,
+        source_cell="B1",
+        target_cell="A1",
+        confidence_pct=90,
+    )
+
+    ok, reason = controller.can_merge(state, forward, target_hwnd=12345)
+    assert ok is True, reason
+    controller._last_merge_signature = (
+        "A1", "B1", controller.pair_signature(state, "A1", "B1"), time.monotonic()
+    )
+
+    # Same pair, opposite direction, board still shows the old position.
+    ok, reason = controller.can_merge(state, backward, target_hwnd=12345)
+    assert ok is False, "the reverse drag must not fire on the same snapshot"
+    assert "confirm" in reason.lower(), reason
+
+    # Reverse ordering of the stored key must not matter either.
+    controller._last_merge_signature = (
+        "B1", "A1", controller.pair_signature(state, "B1", "A1"), time.monotonic()
+    )
+    ok, reason = controller.can_merge(state, forward, target_hwnd=12345)
+    assert ok is False, "a stored pair in reverse order must still match"
+    assert "confirm" in reason.lower(), reason
+
+    # Signatures are identical in both directions as well.
+    assert controller.pair_signature(state, "A1", "B1") == controller.pair_signature(
+        state, "B1", "A1"
+    )
+
+
+def test_repeat_guard_window_starts_when_the_drag_finishes(monkeypatch):
+    """The guard must cover the board update, not just the approval.
+
+    `can_merge` stamped the signature before the mouse gesture, so with a 3.0 s
+    window the board had ~2 s to show the merge.  Live log: `A3 -> B1` was
+    approved at 22:59:37, the drag ended at 22:59:38, and the very same pair was
+    approved again at 22:59:40 -- exactly on the shortened boundary.
+    """
+    controller = AutoMergeController(cooldown_seconds=0.0, min_confidence_pct=60)
+    controller.is_window_valid = lambda hwnd: True
+    controller.enable()
+    state = GameState()
+    state.board.set_cell(0, "shaman", rank=3)   # A1
+    state.board.set_cell(5, "shaman", rank=3)   # B1
+    rec = ActionRecommendation(
+        rank_order=1,
+        action_type=PlayerActionType.MERGE,
+        source_cell="A1",
+        target_cell="B1",
+        confidence_pct=90,
+    )
+
+    assert controller.can_merge(state, rec, target_hwnd=12345)[0] is True
+
+    approved_at = time.monotonic()
+    monkeypatch.setattr(controller, "cell_to_screen_coords", lambda *a, **k: (100, 200))
+    monkeypatch.setattr(controller, "is_point_visible_on_window", lambda *a, **k: True)
+
+    def slow_drag(cls, *a, **k):
+        time.sleep(0.05)          # stand-in for the ~1 s human gesture
+        return True
+
+    monkeypatch.setattr(
+        HumanMouseController, "drag_and_drop", classmethod(slow_drag)
+    )
+
+    assert controller.execute_merge_async(
+        "A1", "B1", target_hwnd=12345, calib=BoardCalibration()
+    ) is True
+
+    deadline = time.monotonic() + 5.0
+    while controller.is_executing and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    with controller._lock:
+        stamped = controller._last_merge_signature
+
+    assert stamped is not None, "the guard must remember the pair it just merged"
+    assert stamped[3] > approved_at, (
+        "the guard window must start when the drag ends, not when it was approved"
+    )
+
+
+def test_repeat_guard_expires_so_a_dropped_read_does_not_freeze_the_pair():
+    controller = AutoMergeController(cooldown_seconds=0.0, min_confidence_pct=60)
+    controller.is_window_valid = lambda hwnd: True
+    controller.enable()
+    state = GameState()
+    state.board.set_cell(0, "shaman", rank=3)
+    state.board.set_cell(5, "shaman", rank=3)
+    rec = ActionRecommendation(
+        rank_order=1,
+        action_type=PlayerActionType.MERGE,
+        source_cell="A1",
+        target_cell="B1",
+        confidence_pct=90,
+    )
+    controller._last_merge_signature = (
+        "A1", "B1", controller.pair_signature(state, "A1", "B1"),
+        time.monotonic() - controller.repeat_guard_seconds - 0.1,
+    )
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is True, reason
+
+
+def test_emergency_stop_latches_until_enable():
+    controller = AutoMergeController(cooldown_seconds=0.0)
+    controller.is_window_valid = lambda hwnd: True
+    controller.enable()
+    state = GameState()
+    state.board.set_cell(0, "shaman", rank=2)
+    state.board.set_cell(5, "shaman", rank=2)
+    rec = ActionRecommendation(
+        rank_order=1,
+        action_type=PlayerActionType.MERGE,
+        source_cell="A1",
+        target_cell="B1",
+        confidence_pct=90,
+    )
+    controller.emergency_stop()
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345, ignore_enabled=True)
+    assert ok is False
+    assert "latched" in reason.lower()
+    controller.enable()
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is True, reason
+
+def _summon_ready(monkeypatch, mana=11791):
+    """A controller and state that pass every gate up to the summon itself."""
+    controller = AutoMergeController(cooldown_seconds=0.0)
+    controller.summon_cooldown_seconds = 0.0
+    controller.enable()
+    monkeypatch.setattr(controller, "is_window_valid", lambda hwnd, **kw: True)
+    monkeypatch.setattr(controller, "is_panic_key_pressed", lambda hwnd: False)
+    state = GameState()
+    state.game_screen_state = "IN_MATCH"
+    state.is_stable = True
+    state.mana = mana
+    state.summon_cost = 220
+    return controller, state
+
+
+def test_frozen_mana_blocks_the_next_summon_after_the_threshold(monkeypatch):
+    """2026-10-28: `summon click (repeated 64x)` came from a mana value that
+    never moved (memory field frozen at 11791 while OCR saw 37-49k).  A summon
+    costs mana, so a run of identical readings means the source is dead.
+
+    The threshold must also be reachable: the block (`can_summon`) and the
+    status (`MANA_STALE`) used to disagree by one, so the UI never saw why the
+    clicks stopped."""
+    controller, state = _summon_ready(monkeypatch)
+    threshold = controller.max_summons_without_mana_change
+
+    # The first `threshold - 1` successful clicks are allowed and counted.
+    for attempt in range(1, threshold):
+        ok, reason = controller.can_summon(state, target_hwnd=12345)
+        assert ok is True, reason
+        assert controller._register_summon_mana(state.mana) is True
+        assert controller._summon_mana_attempts == attempt
+
+    # The click that reaches the threshold is the last one that lands, and it
+    # raises MANA_STALE so the UI can show why the next one is refused.
+    assert controller._register_summon_mana(state.mana) is False
+    assert controller.last_status == "MANA_STALE"
+    assert controller._summon_mana_attempts == threshold
+
+    # Next click would be the same value again: blocked before any input.
+    ok, reason = controller.can_summon(state, target_hwnd=12345)
+    assert ok is False
+    assert "mana is not updating" in reason.lower()
+
+
+def test_mana_change_unblocks_summoning(monkeypatch):
+    controller, state = _summon_ready(monkeypatch)
+
+    for _ in range(controller.max_summons_without_mana_change):
+        controller._register_summon_mana(state.mana)
+    ok, _reason = controller.can_summon(state, target_hwnd=12345)
+    assert ok is False
+
+    # Real mana moved: the guard resets and the next click is allowed.
+    state.mana = 41200
+    ok, reason = controller.can_summon(state, target_hwnd=12345)
+    assert ok is True, reason
+    assert controller._register_summon_mana(state.mana) is True
+    assert controller._summon_mana_attempts == 1
+
+
+def test_summon_guard_allows_one_probe_after_a_long_pause(monkeypatch):
+    """A transient OCR freeze must not end summoning for the whole match."""
+    controller, state = _summon_ready(monkeypatch)
+    controller._summon_mana_probe = (time.monotonic() - 120.0, state.mana)
+    controller._summon_mana_attempts = 9
+
+    ok, reason = controller.can_summon(state, target_hwnd=12345)
+    assert ok is True, reason
+    assert controller._register_summon_mana(state.mana) is True
+    assert controller._summon_mana_attempts == 1
+
+
+def test_execute_summon_async_aborts_stale_mana_without_clicking(monkeypatch):
+    controller, state = _summon_ready(monkeypatch)
+    for _ in range(controller.max_summons_without_mana_change):
+        controller._register_summon_mana(state.mana)
+    assert controller.last_status == "MANA_STALE"
+
+    monkeypatch.setattr(controller, "summon_to_screen_coords", lambda *a, **k: (100, 200))
+    monkeypatch.setattr(controller, "is_point_visible_on_window", lambda *a, **k: True)
+    clicks = []
+    monkeypatch.setattr(
+        HumanMouseController,
+        "click_at",
+        classmethod(lambda cls, *a, **k: clicks.append(a) or True),
+    )
+
+    assert controller.execute_summon_async(
+        target_hwnd=12345,
+        calib=BoardCalibration(),
+        mana=state.mana,
+    ) is False
+    assert clicks == []
+    assert controller.is_executing is False
+    assert controller.last_status == "MANA_STALE"
+
+
+def test_execute_summon_async_without_mana_keeps_working(monkeypatch):
+    """Callers that do not pass mana (old signature) must not be blocked."""
+    controller, _state = _summon_ready(monkeypatch)
+
+    assert controller._register_summon_mana(None) is True
+    assert controller._summon_mana_probe is None
+    assert controller._summon_mana_attempts == 0
+
+
+# --------------------------------------------------------------------------- #
+# Regression tests for the 2026-11-04 review
+# --------------------------------------------------------------------------- #
+
+
+def _wait_idle(controller, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while controller.is_executing and time.monotonic() < deadline:
+        time.sleep(0.005)
+
+
+def _merge_ready(monkeypatch, controller):
+    """Controller + state + recommendation that pass every merge gate."""
+    controller.is_window_valid = lambda hwnd, **kw: True
+    monkeypatch.setattr(controller, "is_panic_key_pressed", lambda hwnd: False)
+    state = GameState()
+    state.board.set_cell(0, "shaman", rank=2)   # A1
+    state.board.set_cell(5, "shaman", rank=2)   # B1
+    rec = ActionRecommendation(
+        rank_order=1,
+        action_type=PlayerActionType.MERGE,
+        source_cell="A1",
+        target_cell="B1",
+        confidence_pct=90,
+    )
+    return state, rec
+
+
+def _fast_drag_env(monkeypatch, controller, result: bool = True) -> None:
+    monkeypatch.setattr(controller, "cell_to_screen_coords", lambda *a, **k: (100, 200))
+    monkeypatch.setattr(controller, "is_point_visible_on_window", lambda *a, **k: True)
+    monkeypatch.setattr(
+        HumanMouseController, "drag_and_drop", classmethod(lambda cls, *a, **k: result)
+    )
+
+
+def test_manual_action_runs_after_disable(monkeypatch):
+    """Switching to SEMI-AUTO/MANUAL must not kill the next F8/Space action.
+
+    `disable()` used to leave the one-shot abort raised, so `can_merge(
+    ignore_enabled=True)` answered READY and `execute_merge_async` then
+    silently returned ABORTED until the next `enable()`.
+    """
+    controller = AutoMergeController(cooldown_seconds=0.0)
+    controller.enable()
+    controller.disable()
+    assert controller.enabled is False
+    assert controller._abort_event.is_set() is True  # legacy mirror still set
+
+    state, rec = _merge_ready(monkeypatch, controller)
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345, ignore_enabled=True)
+    assert ok is True, reason
+
+    _fast_drag_env(monkeypatch, controller)
+    assert controller.execute_merge_async(
+        "A1", "B1", target_hwnd=12345, calib=BoardCalibration()
+    ) is True
+
+    _wait_idle(controller)
+    assert controller.last_status == "MERGED A1->B1"
+    assert controller.total_merges_executed == 1
+
+
+def test_disable_stops_the_action_that_is_already_running(monkeypatch):
+    """The same fix must not lose the original guarantee: disable() aborts the
+    drag in flight (the generation captured at start no longer matches)."""
+    controller = AutoMergeController(cooldown_seconds=0.0)
+    controller.enable()
+    monkeypatch.setattr(controller, "cell_to_screen_coords", lambda *a, **k: (100, 200))
+    monkeypatch.setattr(controller, "is_point_visible_on_window", lambda *a, **k: True)
+
+    started = threading.Event()
+
+    def slow_drag(cls, *a, **k):
+        started.set()
+        stop_check = k.get("stop_check")
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if stop_check and stop_check():
+                return False
+            time.sleep(0.01)
+        return True
+
+    monkeypatch.setattr(HumanMouseController, "drag_and_drop", classmethod(slow_drag))
+
+    assert controller.execute_merge_async(
+        "A1", "B1", target_hwnd=12345, calib=BoardCalibration()
+    ) is True
+    assert started.wait(2.0), "the worker never started the drag"
+
+    controller.disable()
+    _wait_idle(controller)
+
+    assert controller.last_status == "ABORTED"
+    assert controller.total_merges_executed == 0
+
+
+def test_aborted_drag_releases_over_the_source_cell(monkeypatch):
+    """An interrupted drag must not release the button over a random cell.
+
+    The cursor is somewhere along the Bezier path when the stop check fires;
+    dropping the pawn there can complete an unintended merge if that cell holds
+    the same unit.
+    """
+    moves = []
+    releases = []
+
+    monkeypatch.setattr(HumanMouseController, "get_cursor_pos", staticmethod(lambda: (10, 10)))
+    monkeypatch.setattr(HumanMouseController, "set_cursor_pos", staticmethod(lambda x, y: moves.append((x, y))))
+    monkeypatch.setattr(HumanMouseController, "mouse_down", classmethod(lambda cls: None))
+    monkeypatch.setattr(HumanMouseController, "mouse_up", classmethod(lambda cls: releases.append(True)))
+    monkeypatch.setattr(HumanMouseController, "_is_left_down", True)
+
+    calls = {"n": 0}
+
+    def fake_move(cls, *a, **k):
+        calls["n"] += 1
+        return calls["n"] == 1  # approach succeeds, the drag itself is aborted
+
+    monkeypatch.setattr(HumanMouseController, "move_smooth", classmethod(fake_move))
+
+    ok = HumanMouseController.drag_and_drop(100, 200, 400, 500)
+
+    assert ok is False
+    assert moves == [(100, 200)], "the cursor must return to the drag source"
+    assert releases == [True]
+
+
+def test_pending_signature_for_another_pair_is_ignored(monkeypatch):
+    """A stale approval for A1/B1 must not arm the guard while C1/D1 is dragged."""
+    controller = AutoMergeController(cooldown_seconds=0.0)
+    controller.enable()
+    state, rec = _merge_ready(monkeypatch, controller)
+
+    assert controller.can_merge(state, rec, target_hwnd=12345)[0] is True
+    assert controller._pending_merge_signature is not None
+
+    _fast_drag_env(monkeypatch, controller)
+    assert controller.execute_merge_async(
+        "C1", "D1", target_hwnd=12345, calib=BoardCalibration()
+    ) is True
+    _wait_idle(controller)
+
+    assert controller._last_merge_signature is None
+
+
+def test_coordinate_error_does_not_arm_the_repeat_guard(monkeypatch):
+    """No drag happened, so the pair must not be blocked for 3 s."""
+    controller = AutoMergeController(cooldown_seconds=0.0)
+    controller.enable()
+    state, rec = _merge_ready(monkeypatch, controller)
+
+    assert controller.can_merge(state, rec, target_hwnd=12345)[0] is True
+
+    monkeypatch.setattr(controller, "cell_to_screen_coords", lambda *a, **k: None)
+    assert controller.execute_merge_async(
+        "A1", "B1", target_hwnd=12345, calib=BoardCalibration()
+    ) is False
+    assert controller.last_status == "COORDINATE_ERROR"
+    assert controller._last_merge_signature is None
+
+
+def test_cell_labels_are_normalised_before_the_guard(monkeypatch):
+    controller = AutoMergeController(cooldown_seconds=0.0)
+    controller.enable()
+    state, rec = _merge_ready(monkeypatch, controller)
+
+    rec.source_cell = " a1 "
+    rec.target_cell = "b1 "
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is True, reason
+
+    # The same cell spelled differently is still the same cell.
+    rec.source_cell = "a1"
+    rec.target_cell = "A1 "
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok is False
+    assert "invalid source or target" in reason.lower()
+
+
+def test_unparseable_summon_cost_falls_back_instead_of_raising(monkeypatch):
+    controller, state = _summon_ready(monkeypatch)
+    state.summon_cost = "1 7 9"  # OCR garbage used to raise ValueError
+
+    ok, reason = controller.can_summon(state, target_hwnd=12345)
+    assert ok is True, reason
+
+
+def test_stuck_flag_reset_does_not_clear_a_newer_action(monkeypatch):
+    """The 5 s stuck-action reset must re-check that the flag it clears still
+    belongs to the action it read; otherwise a fresh action loses its flag and
+    a second drag runs in parallel."""
+    controller = AutoMergeController(cooldown_seconds=0.0)
+    controller.enable()
+    state, rec = _merge_ready(monkeypatch, controller)
+
+    controller.is_executing = True
+    controller.is_executing_since = time.monotonic() - 30.0
+
+    class _RacingLock:
+        """Simulates a new action starting between the read and the reset."""
+
+        def __init__(self):
+            self.entries = 0
+
+        def __enter__(self):
+            self.entries += 1
+            if self.entries == 2:
+                controller.is_executing = True
+                controller.is_executing_since = time.monotonic()
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    controller._lock = _RacingLock()
+
+    ok, reason = controller.can_merge(state, rec, target_hwnd=12345)
+
+    assert ok is False
+    assert "in progress" in reason.lower()
+    assert controller.is_executing is True, "the newer action must keep its flag"
+
+
+def test_aborted_summon_click_does_not_touch_the_mana_guard(monkeypatch):
+    """Only a click that actually landed is evidence about the mana source."""
+    controller, state = _summon_ready(monkeypatch)
+    monkeypatch.setattr(controller, "summon_to_screen_coords", lambda *a, **k: (100, 200))
+    monkeypatch.setattr(controller, "is_point_visible_on_window", lambda *a, **k: True)
+    monkeypatch.setattr(
+        HumanMouseController, "click_at", classmethod(lambda cls, *a, **k: False)
+    )
+
+    assert controller.execute_summon_async(
+        target_hwnd=12345, calib=BoardCalibration(), mana=state.mana
+    ) is True
+    _wait_idle(controller)
+
+    assert controller._summon_mana_probe is None
+    assert controller._summon_mana_attempts == 0

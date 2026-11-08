@@ -73,6 +73,7 @@ class ManaDetector:
         # State tracking
         self.last_confirmed_mana: Optional[int] = None
         self.last_confirmed_time: float = 0.0
+        self._low_drop_candidate: Optional[Tuple[int, float]] = None
         self.last_diagnostic: ManaDiagnostic = ManaDiagnostic()
         self.last_result: ManaDetectionResult = ManaDetectionResult()
         self.ocr_failures_count: int = 0
@@ -419,26 +420,41 @@ class ManaDetector:
             time_delta = max(0.1, now - self.last_confirmed_time)
 
             # If last was > 200 and now drops to <= 5 without a valid match reset:
+            # A stray glyph ("1" from another HUD element) can look like a huge
+            # drop, but a real "spent everything" stays low on the next capture.
+            # Reject only the first low frame; accept the second consecutive
+            # agreeing one, otherwise mana reads UNKNOWN for the whole window.
             if self.last_confirmed_mana > 200 and raw_val <= 5:
-                diag = ManaDiagnostic(
-                    status="OCR_INVALID",
-                    detected_mana=raw_val,
-                    expected_mana=self.last_confirmed_mana,
-                    raw_ocr_str=raw_ocr_str,
-                    segmented_digits=recognized_digits,
-                    confidence=avg_score,
+                previous_low = self._low_drop_candidate
+                agreed = (
+                    previous_low is not None
+                    and abs(previous_low[0] - raw_val) <= 1
+                    and (now - previous_low[1]) <= 2.0
+                    and avg_score >= 0.50
                 )
-                self.last_diagnostic = diag
-                self.ocr_failures_count += 1
-                self.last_result = ManaDetectionResult(
-                    value=None,
-                    confidence=diag.confidence,
-                    timestamp=time.monotonic(),
-                    status=diag.status,
-                )
-                self._save_failure_artifact("UNEXPLAINED_MANA_DROP", raw_val, avg_score, raw_ocr_str)
-                logger.warning(f"Mana drop {self.last_confirmed_mana} -> {raw_val} rejected as OCR_INVALID")
-                return None, 0.0
+                self._low_drop_candidate = (raw_val, now)
+                if not agreed:
+                    diag = ManaDiagnostic(
+                        status="OCR_INVALID",
+                        detected_mana=raw_val,
+                        expected_mana=self.last_confirmed_mana,
+                        raw_ocr_str=raw_ocr_str,
+                        segmented_digits=recognized_digits,
+                        confidence=avg_score,
+                    )
+                    self.last_diagnostic = diag
+                    self.ocr_failures_count += 1
+                    self.last_result = ManaDetectionResult(
+                        value=None,
+                        confidence=diag.confidence,
+                        timestamp=time.monotonic(),
+                        status=diag.status,
+                    )
+                    self._save_failure_artifact("UNEXPLAINED_MANA_DROP", raw_val, avg_score, raw_ocr_str)
+                    logger.warning(f"Mana drop {self.last_confirmed_mana} -> {raw_val} rejected as OCR_INVALID")
+                    return None, 0.0
+            else:
+                self._low_drop_candidate = None
 
             # A single bad glyph can turn a two/three digit value into a much
             # larger number (for example 68 -> 2070).  Mana can rise quickly,
@@ -503,8 +519,14 @@ class ManaDetector:
             )
             return consensus_val, consensus_conf
         else:
-            # First reading or building consensus
-            if avg_score >= 0.50:
+            # First reading or building consensus.  With require_consensus a
+            # disagreeing reading must stay pending: accepting it here (and
+            # overwriting last_confirmed_mana) defeated the consensus guard and
+            # made the next correct value look like an impossible jump.  The
+            # very first reading has nothing to disagree with, so it is used as
+            # the anchor instead of leaving the HUD empty until a second frame.
+            first_reading = len(self.recent_readings) == 1
+            if avg_score >= 0.50 and (not self.require_consensus or first_reading):
                 self.last_confirmed_mana = raw_val
                 self.last_confirmed_time = now
                 diag = ManaDiagnostic(
@@ -556,6 +578,7 @@ class ManaDetector:
         self.recent_readings.clear()
         self.last_confirmed_mana = None
         self.last_confirmed_time = 0.0
+        self._low_drop_candidate = None
         self._last_crop_signature = None
         self.last_diagnostic = ManaDiagnostic()
         self.last_result = ManaDetectionResult()

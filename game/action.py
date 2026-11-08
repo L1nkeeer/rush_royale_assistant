@@ -33,6 +33,8 @@ class PlayerActionType(str, Enum):
     ABILITY = "ABILITY"
     HERO_ABILITY = "HERO_ABILITY"
     WAIT = "WAIT"
+    SWAP = "SWAP"
+    CONSUME = "CONSUME"
     OTHER = "OTHER"
 
 

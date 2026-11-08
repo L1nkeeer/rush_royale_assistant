@@ -44,9 +44,32 @@ class Database:
             logger.warning(f"Could not create database directory {self.db_path.parent}: {e}")
         try:
             self._init_db()
-        except (sqlite3.DatabaseError, sqlite3.OperationalError) as e:
+        except sqlite3.DatabaseError as e:
+            if not self._looks_corrupt(e):
+                # "database is locked" / "disk I/O error" / "unable to open"
+                # are availability problems, not corruption.  Renaming the file
+                # here used to move a perfectly good history out from under a
+                # second running instance (or OneDrive) and start an empty DB.
+                logger.error(
+                    "Database unavailable at %s: %s. Leaving the file untouched.",
+                    self.db_path,
+                    e,
+                )
+                raise
             logger.error(f"Database error initializing {self.db_path}: {e}. Attempting recovery...")
             self._recover_corrupted_db()
+
+    @staticmethod
+    def _looks_corrupt(exc: Exception) -> bool:
+        """True only for messages that actually indicate a damaged file."""
+        message = str(exc).lower()
+        markers = (
+            "malformed",
+            "not a database",
+            "file is encrypted",
+            "corrupt",
+        )
+        return any(marker in message for marker in markers)
 
     def _recover_corrupted_db(self) -> None:
         """Backs up a corrupted database file and reinitializes a fresh database."""
@@ -113,6 +136,8 @@ class Database:
                     danger_level REAL,
                     free_cells_count INTEGER,
                     overall_confidence REAL,
+                    damage_rate REAL,
+                    damage_rate_hits INTEGER,
                     hero TEXT,
                     hero_ability TEXT,
                     upgrade_levels_json TEXT,
@@ -129,6 +154,8 @@ class Database:
                 ("danger_level", "REAL"),
                 ("free_cells_count", "INTEGER"),
                 ("overall_confidence", "REAL"),
+                ("damage_rate", "REAL"),
+                ("damage_rate_hits", "INTEGER"),
             ]:
                 if col_name not in existing_gs_cols:
                     try:
@@ -337,8 +364,9 @@ class Database:
                 INSERT INTO game_states (
                     match_id, frame_idx, timestamp, board_json, mana, wave,
                     danger_level, free_cells_count, overall_confidence,
-                    hero, hero_ability, upgrade_levels_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    hero, hero_ability, upgrade_levels_json,
+                    damage_rate, damage_rate_hits
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     row["match_id"],
@@ -353,6 +381,8 @@ class Database:
                     row.get("hero", "UNKNOWN"),
                     row.get("hero_ability", "UNKNOWN"),
                     row.get("upgrade_levels_json", "{}"),
+                    row.get("damage_rate"),
+                    row.get("damage_rate_hits", 0),
                 ),
             )
             return cur.lastrowid or 0
@@ -629,6 +659,53 @@ class Database:
             except Exception:
                 agreement_rate = 0.0
 
+            # damage_rate (step 4): only rows where the popup feed actually
+            # measured something count. NULL means "not measured", never
+            # zero damage, so it must not drag the average or correlations.
+            try:
+                dr_rows = conn.execute(
+                    "SELECT damage_rate, wave, danger_level FROM game_states "
+                    "WHERE damage_rate IS NOT NULL;"
+                ).fetchall()
+            except Exception:
+                dr_rows = []
+            damage_samples = len(dr_rows)
+            avg_damage_rate = (
+                round(sum(float(r["damage_rate"]) for r in dr_rows) / damage_samples, 1)
+                if damage_samples else 0.0
+            )
+            max_damage_rate = (
+                max(float(r["damage_rate"]) for r in dr_rows) if damage_samples else 0.0
+            )
+
+            def _pearson(xs, ys):
+                n = len(xs)
+                if n < 2:
+                    return None
+                mx = sum(xs) / n
+                my = sum(ys) / n
+                sxx = sum((x - mx) ** 2 for x in xs)
+                syy = sum((y - my) ** 2 for y in ys)
+                if sxx <= 0 or syy <= 0:
+                    return None
+                sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+                return round(sxy / (sxx * syy) ** 0.5, 3)
+
+            wave_pairs = [
+                (float(r["wave"]), float(r["damage_rate"]))
+                for r in dr_rows if r["wave"] is not None
+            ]
+            danger_pairs = [
+                (float(r["danger_level"]), float(r["damage_rate"]))
+                for r in dr_rows if r["danger_level"] is not None
+            ]
+            damage_wave_corr = _pearson(
+                [p[0] for p in wave_pairs], [p[1] for p in wave_pairs]
+            )
+            damage_danger_corr = _pearson(
+                [p[0] for p in danger_pairs], [p[1] for p in danger_pairs]
+            )
+
             return {
                 "matches_recorded": matches_count,
                 "states_recorded": states_count,
@@ -640,6 +717,11 @@ class Database:
                 "unknown_states": unknown_states,
                 "detection_accuracy": avg_conf,
                 "ai_player_agreement": agreement_rate,
+                "damage_rate_samples": damage_samples,
+                "avg_damage_rate": avg_damage_rate,
+                "max_damage_rate": max_damage_rate,
+                "damage_rate_wave_correlation": damage_wave_corr,
+                "damage_rate_danger_correlation": damage_danger_corr,
             }
 
     def close(self) -> None:

@@ -4,7 +4,7 @@ Implements:
 1. Balanced 58% Left Preview / 42% Right Controls layout with zero wasted space.
 2. Aspect-ratio preserved, smoothly scaled, centered preview that automatically resizes.
 3. Thin white/gray/silver ROI outlines with 3x5 board grid and small A1–C5 labels.
-4. Grouped ROI control sections (Board, Mana, Wave, Hero, Deck) with live VALID/INVALID status pills.
+4. Grouped ROI control sections (Board, Mana, Wave, Hero, Deck) with live geometry status pills.
 5. CALIBRATION STATUS summary section with save disabled on any invalid ROI.
 6. Non-destructive Auto-Detect proposing values via [APPLY SUGGESTION] and [KEEP CURRENT].
 7. Comprehensive exception safety wrapping every action: failure displays CALIBRATION ERROR [RETRY]/[CLOSE] without terminating main app.
@@ -13,13 +13,14 @@ Implements:
 from __future__ import annotations
 
 import logging
+import threading
 import traceback
 from typing import Any, Dict, Optional, Tuple
 
 import cv2
 import numpy as np
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QImage, QPixmap, QResizeEvent
+from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QColor, QFont, QPixmap, QResizeEvent
 from PyQt6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
@@ -38,7 +39,8 @@ from PyQt6.QtWidgets import (
 )
 
 from app.config import AssistantConfig, BoardCalibration
-from ui.theme import DARK_STYLESHEET
+from ui.qt_image import bgr_to_qimage
+from ui.theme import install_dark_titlebar
 from vision.calibration import CalibrationSystem, ViewportROI
 
 logger = logging.getLogger("CalibrationDialog")
@@ -79,6 +81,7 @@ class CalibrationDialogManager:
 
             # 2. INITIALIZE
             dialog = CalibrationDialog(config, current_frame=current_frame, parent=parent)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             if on_saved is not None:
                 dialog.calib_saved.connect(on_saved)
             cls._instance = dialog
@@ -130,6 +133,7 @@ class CalibrationDialogManager:
 
 class CalibrationDialog(QDialog):
     calib_saved = pyqtSignal(object)
+    frame_captured = pyqtSignal(object, str)
 
     def __init__(
         self,
@@ -138,14 +142,16 @@ class CalibrationDialog(QDialog):
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
+        install_dark_titlebar(self)
         self.calib_saved_flag: bool = False
         self.lifecycle_state: str = "INITIALIZED"
         self.config = config
         self.calib_system = CalibrationSystem(config.calibration)
         self.current_frame: Optional[np.ndarray] = current_frame.copy() if current_frame is not None else None
+        self._refresh_thread: Optional[threading.Thread] = None
+        self.frame_captured.connect(self._on_frame_captured)
 
         self.setWindowTitle("Rush Royale - Visual Calibration Tool")
-        self.setStyleSheet(DARK_STYLESHEET)
         self.setMinimumSize(980, 640)
         self.resize(1160, 740)
 
@@ -226,6 +232,7 @@ class CalibrationDialog(QDialog):
             "background-color: #0E1B26; border: 1px solid #2E5A78; color: #F1F3F5; font-weight: 700; padding: 6px 12px;"
         )
         btn_refresh.clicked.connect(self._on_refresh_clicked)
+        self.btn_refresh = btn_refresh
         tb_layout.addWidget(btn_refresh)
 
         btn_auto_detect = QPushButton("AUTO-DETECT VIEWPORT")
@@ -283,12 +290,28 @@ class CalibrationDialog(QDialog):
         )
         right_layout.addWidget(self.grp_hero)
 
+        # 4b. BATTLE SPELL Group.  The hero button has no Button component and
+        # the spell is a separate hexagon, so both need their own clickable ROI.
+        bsx, bsy, bsw, bsh = calib.battle_spell_roi
+        self.grp_spell, self.lbl_spell_status, (self.spin_bsx, self.spin_bsy, self.spin_bsw, self.spin_bsh) = (
+            self._create_roi_group("BATTLE SPELL", bsx, bsy, bsw, bsh)
+        )
+        right_layout.addWidget(self.grp_spell)
+
         # 5. DECK CARDS Group
         dx, dy, dw, dh = calib.deck_cards_roi
         self.grp_deck, self.lbl_deck_status, (self.spin_dx, self.spin_dy, self.spin_dw, self.spin_dh) = (
             self._create_roi_group("DECK", dx, dy, dw, dh)
         )
         right_layout.addWidget(self.grp_deck)
+
+        # 6. DANGER / enemy track.  This ROI feeds the DANGER tile, but it was
+        # not editable anywhere, so a wrong track could never be corrected.
+        ex, ey, ew, eh = calib.enemy_track_roi
+        self.grp_danger, self.lbl_danger_status, (self.spin_ex, self.spin_ey, self.spin_ew, self.spin_eh) = (
+            self._create_roi_group("DANGER (ENEMY TRACK)", ex, ey, ew, eh)
+        )
+        right_layout.addWidget(self.grp_danger)
 
         # 6. CALIBRATION STATUS Summary Block
         self.grp_summary = QFrame()
@@ -310,6 +333,8 @@ class CalibrationDialog(QDialog):
         self.lbl_sum_wave = self._add_status_indicator(status_grid, 1, 1, "Wave:")
         self.lbl_sum_hero = self._add_status_indicator(status_grid, 2, 0, "Hero:")
         self.lbl_sum_deck = self._add_status_indicator(status_grid, 2, 1, "Deck:")
+        self.lbl_sum_danger = self._add_status_indicator(status_grid, 3, 0, "Danger:")
+        self.lbl_sum_spell = self._add_status_indicator(status_grid, 3, 1, "Spell:")
 
         sum_layout.addLayout(status_grid)
         right_layout.addWidget(self.grp_summary)
@@ -366,10 +391,11 @@ class CalibrationDialog(QDialog):
         )
         header.addWidget(lbl_live)
 
-        lbl_val = QLabel("VALID")
+        lbl_val = QLabel("РАЗМЕР ОК")
         lbl_val.setStyleSheet(
             "font-size: 10px; font-weight: 800; color: #79B887; background-color: rgba(121, 184, 135, 30); border: 1px solid #79B887; border-radius: 8px; padding: 1px 4px;"
         )
+        lbl_val.setToolTip("Проверяются только размеры ROI и границы кадра, не содержимое.")
         header.addWidget(lbl_val)
         layout.addLayout(header)
 
@@ -408,8 +434,9 @@ class CalibrationDialog(QDialog):
         lbl_name.setStyleSheet("font-size: 10px; color: #8EA3B6;")
         box.addWidget(lbl_name)
 
-        lbl_state = QLabel("VALID")
+        lbl_state = QLabel("РАЗМЕР ОК")
         lbl_state.setStyleSheet("font-size: 10px; font-weight: 800; color: #79B887;")
+        lbl_state.setToolTip("Проверяются только размеры ROI и границы кадра, не содержимое.")
         box.addWidget(lbl_state)
         box.addStretch()
 
@@ -440,7 +467,7 @@ class CalibrationDialog(QDialog):
             self._handle_safe_exception("ROI editing", e)
 
     def _on_refresh_clicked(self) -> None:
-        """Pulls the latest frame from parent window's recorder buffer safely."""
+        """Pulls a frame without freezing the dialog on a blocking capture call."""
         try:
             parent = self.parent()
             if parent and hasattr(parent, "recorder") and hasattr(parent.recorder, "frame_buffer"):
@@ -449,15 +476,43 @@ class CalibrationDialog(QDialog):
                     self.set_frame(frame)
                     return
 
-            if parent and hasattr(parent, "recorder") and hasattr(parent.recorder, "capture"):
-                frame, _ = parent.recorder.capture.capture_frame()
-                if frame is not None:
-                    self.set_frame(frame)
-                    return
-
-            QMessageBox.warning(self, "No Frame Available", "Could not obtain live game frame. Ensure Rush Royale is running.")
+            if self._refresh_thread is not None and self._refresh_thread.is_alive():
+                return
+            self.btn_refresh.setEnabled(False)
+            self.btn_refresh.setText("ЗАХВАТ КАДРА…")
+            self._refresh_thread = threading.Thread(
+                target=self._run_refresh_capture, name="CalibrationRefresh", daemon=True
+            )
+            self._refresh_thread.start()
         except Exception as e:
             self._handle_safe_exception("refresh frame", e)
+
+    def _run_refresh_capture(self) -> None:
+        frame = None
+        error = ""
+        try:
+            parent = self.parent()
+            if parent and hasattr(parent, "recorder") and hasattr(parent.recorder, "capture"):
+                frame, _ = parent.recorder.capture.capture_frame()
+        except Exception as exc:
+            error = str(exc)
+            logger.error("Calibration frame capture failed: %s", exc, exc_info=True)
+        self.frame_captured.emit(frame, error)
+
+    @pyqtSlot(object, str)
+    def _on_frame_captured(self, frame, error: str) -> None:
+        self._refresh_thread = None
+        self.btn_refresh.setEnabled(True)
+        self.btn_refresh.setText("REFRESH FRAME FROM STREAM")
+        if frame is not None and getattr(frame, "size", 0) > 0:
+            self.set_frame(frame)
+            return
+        detail = f"\n\n{error}" if error else ""
+        QMessageBox.warning(
+            self,
+            "No Frame Available",
+            "Could not obtain live game frame. Ensure Rush Royale is running." + detail,
+        )
 
     def _auto_detect_viewport(self) -> None:
         """
@@ -470,29 +525,25 @@ class CalibrationDialog(QDialog):
 
         try:
             vx, vy, vw, vh = self.calib_system.detect_game_viewport(self.current_frame)
+            # This used to offer APPLY / KEEP CURRENT, but detection is
+            # recomputed from every frame by _update_preview(): "apply" only
+            # rewrote the label with the same numbers and changed nothing.
+            # Say what actually happens instead of showing a fake choice.
             msg_box = QMessageBox(self)
             msg_box.setIcon(QMessageBox.Icon.Information)
             msg_box.setWindowTitle("Viewport Auto-Detection")
-            msg_box.setText("Suggested values found.")
+            msg_box.setText("Viewport is detected from each frame automatically.")
             msg_box.setInformativeText(
-                f"Game viewport detected at:\n"
+                f"Frame: {self.current_frame.shape[1]}x{self.current_frame.shape[0]}\n"
+                f"Detected viewport:\n"
                 f"  X: {vx}\n  Y: {vy}\n  Width: {vw}\n  Height: {vh}\n\n"
-                f"Would you like to apply these suggestions or keep current coordinates?"
+                "The preview and the ROI validation already use these values, "
+                "so there is nothing to apply or save."
             )
-            btn_apply = msg_box.addButton("APPLY SUGGESTION", QMessageBox.ButtonRole.AcceptRole)
-            btn_keep = msg_box.addButton("KEEP CURRENT", QMessageBox.ButtonRole.RejectRole)
-            btn_apply.setStyleSheet("background-color: #101A26; color: #C9D6E4; border: 1px solid #2E5A78; font-weight: 700; padding: 5px 10px;")
-            btn_keep.setStyleSheet("background-color: #1E3448; color: #F1F3F5; font-weight: 700; padding: 4px 10px;")
-
+            msg_box.addButton(QMessageBox.StandardButton.Ok)
             msg_box.exec()
-
-            if msg_box.clickedButton() == btn_apply:
-                self.lbl_viewport_info.setText(f"Viewport: {vw}x{vh} @ ({vx}, {vy})")
-                self._update_preview()
-                self._run_full_validation()
-                logger.info(f"Viewport suggestions applied: ({vx}, {vy}, {vw}, {vh})")
-            else:
-                logger.info("Kept current viewport settings.")
+            self.lbl_viewport_info.setText(f"Viewport: {vw}x{vh} @ ({vx}, {vy})")
+            logger.info(f"Viewport auto-detected: ({vx}, {vy}, {vw}, {vh})")
 
         except Exception as e:
             self._handle_safe_exception("auto-detect", e)
@@ -572,6 +623,14 @@ class CalibrationDialog(QDialog):
             cv2.rectangle(canvas, (hx, hy), (hx + hw, hy + hh), (210, 210, 215), 1)
             cv2.putText(canvas, "HERO", (hx + 4, hy - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (210, 210, 215), 1)
 
+            # 5b. Battle spell hexagon (Thin White/Gray)
+            bx2 = vx + int(self.spin_bsx.value() * vw)
+            by2 = vy + int(self.spin_bsy.value() * vh)
+            bw2 = int(self.spin_bsw.value() * vw)
+            bh2 = int(self.spin_bsh.value() * vh)
+            cv2.rectangle(canvas, (bx2, by2), (bx2 + bw2, by2 + bh2), (210, 210, 215), 1)
+            cv2.putText(canvas, "SPELL", (bx2 + 4, by2 - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (210, 210, 215), 1)
+
             # 6. Deck Cards ROI (Thin White/Gray)
             dx = vx + int(self.spin_dx.value() * vw)
             dy = vy + int(self.spin_dy.value() * vh)
@@ -581,10 +640,7 @@ class CalibrationDialog(QDialog):
             cv2.putText(canvas, "DECK", (dx + 4, dy - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (180, 180, 185), 1)
 
             # Render smoothly preserving aspect ratio
-            rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)
-            rh, rw, rc = rgb.shape
-            qimg = QImage(rgb.data, rw, rh, rc * rw, QImage.Format.Format_RGB888)
-            pix = QPixmap.fromImage(qimg)
+            pix = QPixmap.fromImage(bgr_to_qimage(canvas))
 
             target_size = self.lbl_preview.size()
             if target_size.width() > 10 and target_size.height() > 10:
@@ -649,6 +705,14 @@ class CalibrationDialog(QDialog):
         h_valid = hw >= 0.04 and hh >= 0.02 and (hx + hw <= 1.05) and (hy + hh <= 1.05)
         results["hero"] = (h_valid, "OK" if h_valid else "Hero ROI invalid")
 
+        # 4b. Battle spell
+        bsw = self.spin_bsw.value()
+        bsh = self.spin_bsh.value()
+        bsx = self.spin_bsx.value()
+        bsy = self.spin_bsy.value()
+        bs_valid = bsw >= 0.02 and bsh >= 0.02 and (bsx + bsw <= 1.05) and (bsy + bsh <= 1.05)
+        results["battle_spell"] = (bs_valid, "OK" if bs_valid else "Battle spell ROI invalid")
+
         # 5. Deck
         dw = self.spin_dw.value()
         dh = self.spin_dh.value()
@@ -656,6 +720,14 @@ class CalibrationDialog(QDialog):
         dy = self.spin_dy.value()
         d_valid = dw >= 0.10 and dh >= 0.03 and (dx + dw <= 1.05) and (dy + dh <= 1.05)
         results["deck"] = (d_valid, "OK" if d_valid else "Deck ROI invalid")
+
+        # 6. Enemy track (DANGER)
+        ew = self.spin_ew.value()
+        eh = self.spin_eh.value()
+        ex = self.spin_ex.value()
+        ey = self.spin_ey.value()
+        e_valid = ew >= 0.04 and eh >= 0.02 and (ex + ew <= 1.05) and (ey + eh <= 1.05)
+        results["danger"] = (e_valid, "OK" if e_valid else "Enemy track ROI invalid")
 
         return results
 
@@ -688,6 +760,11 @@ class CalibrationDialog(QDialog):
             self._update_badge(self.lbl_hero_status, h_valid)
             self._update_badge(self.lbl_sum_hero, h_valid)
 
+            # Update Battle spell
+            bs_valid, _ = val_results["battle_spell"]
+            self._update_badge(self.lbl_spell_status, bs_valid)
+            self._update_badge(self.lbl_sum_spell, bs_valid)
+
             # Update Deck
             d_valid, _ = val_results["deck"]
             self._update_badge(self.lbl_deck_status, d_valid)
@@ -695,7 +772,10 @@ class CalibrationDialog(QDialog):
 
             s_valid, _ = val_results["summon"]
             self._update_badge(self.lbl_summon_status, s_valid)
-            all_valid = b_valid and m_valid and w_valid and h_valid and d_valid and s_valid
+            e_valid, _ = val_results["danger"]
+            self._update_badge(self.lbl_danger_status, e_valid)
+            self._update_badge(self.lbl_sum_danger, e_valid)
+            all_valid = b_valid and m_valid and w_valid and h_valid and d_valid and s_valid and e_valid and bs_valid
 
             # SAVE must be disabled if any required ROI is invalid
             self.btn_save.setEnabled(all_valid)
@@ -707,12 +787,19 @@ class CalibrationDialog(QDialog):
             return False
 
     def _update_badge(self, label: QLabel, valid: bool) -> None:
+        # This checks geometry only (size and viewport bounds).  Calling it
+        # "VALID" made a ROI that pointed at the wrong part of the screen look
+        # confirmed, so the badge now says what was actually verified.
         if valid:
-            label.setText("VALID")
+            label.setText("РАЗМЕР ОК")
             label.setStyleSheet("font-size: 10px; font-weight: 800; color: #79B887;")
         else:
-            label.setText("INVALID")
+            label.setText("ПРОВЕРЬТЕ")
             label.setStyleSheet("font-size: 10px; font-weight: 800; color: #C9566B;")
+        label.setToolTip(
+            "Проверены только размеры ROI и выход за границы кадра. "
+            "Содержимое (мана, волна, герой) здесь не распознаётся."
+        )
 
     def _on_save_clicked(self) -> None:
         """Validates all ROIs safely, auto-saves to config, and notifies application."""
@@ -740,9 +827,17 @@ class CalibrationDialog(QDialog):
                 self.spin_hx.value(), self.spin_hy.value(),
                 self.spin_hw.value(), self.spin_hh.value()
             )
+            calib.battle_spell_roi = (
+                self.spin_bsx.value(), self.spin_bsy.value(),
+                self.spin_bsw.value(), self.spin_bsh.value()
+            )
             calib.deck_cards_roi = (
                 self.spin_dx.value(), self.spin_dy.value(),
                 self.spin_dw.value(), self.spin_dh.value()
+            )
+            calib.enemy_track_roi = (
+                self.spin_ex.value(), self.spin_ey.value(),
+                self.spin_ew.value(), self.spin_eh.value()
             )
 
             # Update calibration system
@@ -754,6 +849,8 @@ class CalibrationDialog(QDialog):
             self.calib_system.profile.summon = ViewportROI(*calib.summon_roi)
             self.calib_system.wave_roi = ViewportROI(*calib.wave_roi)
             self.calib_system.hero_roi = ViewportROI(*calib.hero_roi)
+            self.calib_system.battle_spell_roi = ViewportROI(*calib.battle_spell_roi)
+            self.calib_system.profile.track = ViewportROI(*calib.enemy_track_roi)
 
             # Auto-save to config.json
             self.config.save()
@@ -769,12 +866,16 @@ class CalibrationDialog(QDialog):
                 f"CALIBRATION SAVED\n\n"
                 f"Profile: WinRR.exe\n"
                 f"Resolution: {res_str}\n"
-                f"Game View: VALID\n"
-                f"Board (3x5): VALID\n"
-                f"Mana ROI: VALID\n"
-                f"Wave ROI: VALID\n"
-                f"Hero ROI: VALID\n"
-                f"Deck ROI: VALID\n\n"
+                f"Geometry of all ROIs: OK\n"
+                f"(only size and viewport bounds are checked,\n"
+                f" the content inside each ROI is not verified here)\n\n"
+                f"Game View: frame present\n"
+                f"Board (3x5): geometry OK\n"
+                f"Mana ROI: geometry OK\n"
+                f"Wave ROI: geometry OK\n"
+                f"Hero ROI: geometry OK\n"
+                f"Deck ROI: geometry OK\n"
+                f"Danger ROI: geometry OK\n\n"
                 f"Calibration applied immediately to live vision pipeline."
             )
             self.accept()

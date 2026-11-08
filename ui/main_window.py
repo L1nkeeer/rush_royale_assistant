@@ -16,30 +16,37 @@ Implements:
 4. Hard Self-Capture Prevention:
    - Target HWND/PID validation, overlap avoidance, and [SAVE RAW FRAME] diagnostic export.
 5. Zero False Data: strict UNKNOWN for unverified metrics.
-6. Zero Automation: passive observation only.
+6. Opt-in automation: MANUAL is tips-only, SEMI_AUTO merges on demand (F8 /
+   Space), AUTO drives merges and summons until ESC / F10 latches a stop.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from pathlib import Path
-from typing import Optional
-import cv2
+from typing import Any, List, Optional
 import numpy as np
-from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal, pyqtSlot
+
+IS_WINDOWS = os.name == "nt"
+from PyQt6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import (
     QCloseEvent,
     QColor,
     QGuiApplication,
-    QImage,
+    QIcon,
+    QKeyEvent,
     QKeySequence,
     QPixmap,
     QResizeEvent,
     QShortcut,
 )
 from PyQt6.QtWidgets import (
+    QAbstractButton,
+    QAbstractItemView,
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -49,6 +56,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -57,7 +65,9 @@ from PyQt6.QtWidgets import (
     QScrollArea,
     QSizeGrip,
     QSizePolicy,
+    QSpinBox,
     QSplitter,
+    QSplitterHandle,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -66,7 +76,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ai.recommendation_engine import AIConfidenceState
 from ai.shadow_ai import ShadowComparison, ShadowExplanation
 from app.config import AssistantConfig, AssistantMode, CaptureSource, MergeMode, UIMode
 from data.database import Database
@@ -74,15 +83,25 @@ from data.recorder import MatchRecorder
 from data.storage import ScreenshotStorage
 from game.action import ActionRecord, PlayerActionType
 from game.auto_controller import AutoMergeController
+from game.auto_farm import AutoFarmController, FarmMode, FarmState
 from game.game_state import GameState
 from game.match_session import MatchSessionService
 from game.units import RUSSIAN_NAMES, unit_slug
 from ui.asset_scanner_dialog import AssetScannerDialog
+from ui.backdrop import StaticBackdrop
 from ui.calibration_dialog import CalibrationDialogManager
 from ui.game_preview_widget import DebugLevel, GamePreviewWidget
+from ui.in_game_overlay import InGameTacticalOverlay
 from ui.icons import apply_icon
-from ui.replay_view import ReplayDialog, ReplayWindowManager
-from ui.theme import DARK_STYLESHEET
+from ui.replay_view import ReplayWindowManager
+from ui.settings_dialog import TAB_APPEARANCE, TAB_SOURCE, SettingsDialog
+from ui.theme import (
+    DARK_STYLESHEET,
+    DEFAULT_HUE,
+    Theme,
+    apply_theme,
+    build_stylesheet,
+)
 from ui.toggle_switch import ToggleSwitch
 from ui.video_background import VideoBackground
 from ui.window_controls import WindowControlButton
@@ -92,20 +111,77 @@ from vision.dataset_manager import DatasetManager
 
 logger = logging.getLogger("MainWindow")
 
+# The poster is dimmed harder when it sits behind an animated video (the video
+# widget dims itself by ``background_video_dim``); with the video off the same
+# artwork is the whole wallpaper, so it can stay brighter.
+POSTER_ONLY_DIM = 0.30
+
+# The preview tick exists to pull fresh capture frames, so it only has to run at
+# display rate while capture is live (30 FPS is smooth and cuts CPU/RAM load by 50%).
+PREVIEW_INTERVAL_ACTIVE_MS = 33
+PREVIEW_INTERVAL_IDLE_MS = 150
+
+
+def preview_interval(recording: bool) -> int:
+    """Timer period for the preview tick, given whether capture is running."""
+    return PREVIEW_INTERVAL_ACTIVE_MS if recording else PREVIEW_INTERVAL_IDLE_MS
+
+
+class _SeamlessSplitterHandle(QSplitterHandle):
+    """Transparent handle that never paints a visible stripe over the background."""
+
+    def paintEvent(self, event) -> None:
+        pass
+
+
+class _SeamlessSplitter(QSplitter):
+    def createHandle(self) -> QSplitterHandle:
+        handle = _SeamlessSplitterHandle(self.orientation(), self)
+        handle.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        return handle
+
+
+# Win32 non-client hit testing constants for frameless 8-direction resize
+_WM_NCHITTEST = 0x0084
+_HTCLIENT = 1
+_HTLEFT = 10
+_HTRIGHT = 11
+_HTTOP = 12
+_HTTOPLEFT = 13
+_HTTOPRIGHT = 14
+_HTBOTTOM = 15
+_HTBOTTOMLEFT = 16
+_HTBOTTOMRIGHT = 17
+_RESIZE_BORDER_WIDTH = 8
+
 
 class MainWindow(QMainWindow):
     # Thread-safe Qt Signals
-    frame_received = pyqtSignal(object, object, float)  # (GameState, np.ndarray, float)
+    frame_ready = pyqtSignal()
     action_received = pyqtSignal(object)  # (ActionRecord,)
     shadow_received = pyqtSignal(object)  # (ShadowComparison,)
-    shadow_state_received = pyqtSignal(object, str)  # (ShadowExplanation | None, status)
+    # (ShadowExplanation | None, status, recommendations) from ONE snapshot.
+    shadow_state_received = pyqtSignal(object, str, object)
     auto_merge_status_changed = pyqtSignal(str, bool)  # (status_text, is_active)
     auto_merge_event_received = pyqtSignal(str)  # (event_description,)
+    # The controller latches a panic stop from a worker thread; the mode change
+    # itself has to happen on the GUI thread (see `_apply_merge_mode`).
+    panic_stopped = pyqtSignal()
+    # (ok, summary, error) from the bounded stop worker: the recorder can need
+    # ~25 s to drain, and doing that on the GUI thread froze the window.
+    stop_finished = pyqtSignal(bool, object, object)
+    # Emitted after the shutdown worker has drained the recorder on close.
+    shutdown_finished = pyqtSignal()
+    # (frame, error) from the START pre-flight capture thread.
+    start_preflight_done = pyqtSignal(object, str)
+    # (farm_state, message) from the auto-farm controller
+    farm_status_changed = pyqtSignal(str, str)
 
     def __init__(self, config: AssistantConfig):
         super().__init__()
         self.config = config
         self.setWindowTitle("Rush Royale AI Game Assistant")
+        self._init_window_icon()
         # Custom chrome: the native title bar is replaced by the top glass bar.
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window
@@ -113,15 +189,36 @@ class MainWindow(QMainWindow):
         self._dwm_rounded = False
         self._header_compact: Optional[bool] = None
         self._last_preview_frame_id: int = -1
+        # Used to surface a stalled/failed capture in the preview instead of
+        # leaving the last good frame on screen as if the feed were alive.
+        self._last_preview_frame_time: float = 0.0
         self._last_inspect_frame_id: int = -1
+        self._last_inspect_count: int = 0
         self._last_explanation: Optional[ShadowExplanation] = None
+        # Newest Shadow AI rows, delivered with the snapshot (never read from
+        # the AI worker's own list from the GUI thread).
+        self._last_recommendations: List[Any] = []
         self._last_shadow_status: str = "WAITING FOR VALID STATE"
         self._shadow_compared_count: int = 0
         self._shadow_agreement_count: int = 0
         self._calibration_open: bool = False
+        self._settings_dialog: Optional[SettingsDialog] = None
         self.video_bg: Optional[VideoBackground] = None
-        self._drag_pending = False
-        self._drag_start_global = None
+        # Background shutdown/stop bookkeeping (see _stop_recording/closeEvent).
+        self._stop_thread: Optional[threading.Thread] = None
+        self._shutdown_thread: Optional[threading.Thread] = None
+        self._preflight_thread: Optional[threading.Thread] = None
+        self._drain_done = False
+        self._shutdown_splash = None
+        self._drag_pos = None
+        # Newest frame waiting for the GUI thread and whether a delivery is
+        # already queued (see `_on_recorder_frame`).
+        self._frame_lock = threading.Lock()
+        self._pending_frame: Optional[tuple] = None
+        self._frame_delivery_scheduled = False
+        # showMaximized() inside __init__ pops an empty window before the UI is
+        # built; the flag is applied from the first showEvent instead.
+        self._pending_maximize = bool(getattr(config, "window_maximized", False))
 
         # Responsive window geometry limits
         self.setMinimumSize(1000, 650)
@@ -131,8 +228,14 @@ class MainWindow(QMainWindow):
         try:
             self.db = Database(self.config.db_path)
         except Exception as e:
-            logger.exception(f"Fatal error initializing database at {self.config.db_path}: {e}")
+            logger.critical(f"Fatal error initializing database at {self.config.db_path}: {e}")
+            logger.warning("Falling back to in-memory SQLite database! Data will not persist across sessions.")
             self.db = Database(":memory:")
+            QMessageBox.warning(
+                self,
+                "Database Warning",
+                f"Failed to open database at {self.config.db_path}.\nUsing temporary in-memory database. Data will not be saved!",
+            )
         self.storage = ScreenshotStorage(self.config.screenshots_dir)
         self.dataset_manager = DatasetManager(
             self.config.dataset_dir,
@@ -144,25 +247,25 @@ class MainWindow(QMainWindow):
         # Set assistant HWND to prevent self-capture
         self.recorder.capture.set_assistant_hwnd(int(self.winId()))
 
-        # Connect custom templates to detector
-        self.recorder.detector.unit_detector.set_custom_templates(
-            self.dataset_manager.labeled_templates
-        )
+        # Image pawn recognition is removed: labeled templates are no longer
+        # connected to the live detector; pawn identity comes from memory.
 
         # Connect worker callbacks
         self.recorder.on_frame_processed = self._on_recorder_frame
         self.recorder.on_action_recorded = self._on_recorder_action
         self.recorder.on_shadow_comparison = self._on_recorder_shadow
         self.recorder.on_shadow_state = self._on_recorder_shadow_state
-        self.frame_received.connect(self._handle_frame)
+        self.frame_ready.connect(self._handle_frame_ready)
         self.action_received.connect(self._handle_action)
         self.shadow_received.connect(self._handle_shadow)
         self.shadow_state_received.connect(self._handle_shadow_state)
+        self.stop_finished.connect(self._on_stop_finished)
+        self.shutdown_finished.connect(self._on_shutdown_finished)
+        self.start_preflight_done.connect(self._on_start_preflight_done)
 
         # State tracking
         self.latest_raw_frame: Optional[np.ndarray] = None
         self.latest_game_state: Optional[GameState] = None
-        self.feed_paused: bool = False
         self.match_start_time: Optional[float] = None
         self.snapshots_captured_count: int = 0
         self.last_event_text: str = "Awaiting match events"
@@ -174,6 +277,8 @@ class MainWindow(QMainWindow):
 
         # Build UI
         self._init_ui()
+        # Appearance and the sidebar button set come from the user's config.
+        self._apply_customization()
         self.size_grip = QSizeGrip(self)
         self.size_grip.setFixedSize(14, 14)
         self.size_grip.setStyleSheet("background: transparent;")
@@ -184,12 +289,34 @@ class MainWindow(QMainWindow):
         self._refresh_observation_statistics()
 
         # Auto-Merge Automation Controller
+        # 0.6 s instead of 1.2 s: the memory board refreshes at 20 Hz and every
+        # recommendation is re-validated against the live board, so the long
+        # pause only made each merge feel sluggish.
         self.auto_controller = AutoMergeController(
-            cooldown_seconds=1.2,
-            min_confidence_pct=65,
+            cooldown_seconds=0.6,
+            min_confidence_pct=60,
+        )
+
+        # Transparent In-Game Tactical Overlay directly over WinRR.exe
+        self.in_game_overlay = InGameTacticalOverlay(config=self.config)
+        # The checkbox persisted this flag in config but the controller kept its
+        # own default, so unchecking "Авто-призыв" never stopped a summon.
+        self.auto_controller.auto_summon_enabled = bool(
+            getattr(self.config, "auto_summon_enabled", True)
+        )
+        self.auto_controller.auto_hero_ability_enabled = bool(
+            getattr(self.config, "auto_hero_ability_enabled", True)
+        )
+        self.auto_controller.auto_battle_spell_enabled = bool(
+            getattr(self.config, "auto_battle_spell_enabled", True)
         )
         self.auto_merge_status_changed.connect(self._update_auto_merge_ui)
         self.auto_merge_event_received.connect(self._on_auto_merge_event)
+        # A panic stop must move the mode, the combo and the controller together
+        # (`_apply_merge_mode` is the only owner).  Emitting the status signal
+        # alone left config/combo on AUTO, so the next F9 flipped AUTO->MANUAL
+        # while the button text was the only thing telling the truth.
+        self.panic_stopped.connect(lambda: self._apply_merge_mode(MergeMode.MANUAL))
 
         self.auto_controller.on_merge_started = lambda src, tgt: self.auto_merge_event_received.emit(f"Merging {src}->{tgt}")
         self.auto_controller.on_merge_completed = lambda src, tgt, ok: self.auto_merge_event_received.emit(
@@ -199,34 +326,94 @@ class MainWindow(QMainWindow):
         self.auto_controller.on_summon_completed = lambda ok: self.auto_merge_event_received.emit(
             "Summoned unit" if ok else "Summon aborted"
         )
-        self.auto_controller.on_panic_stopped = lambda: self.auto_merge_status_changed.emit("AUTO-MERGE: OFF [F9]", False)
+        self.auto_controller.on_ability_started = lambda ab: self.auto_merge_event_received.emit(f"Using ability {ab}...")
+        self.auto_controller.on_ability_completed = lambda ab, ok: self.auto_merge_event_received.emit(
+            f"Ability {ab} used" if ok else f"Ability {ab} aborted"
+        )
+        self.auto_controller.on_panic_stopped = self.panic_stopped.emit
+
+        # Continuous Auto-Farm Controller
+        self.auto_farm = AutoFarmController(
+            self.auto_controller,
+            config=self.config,
+            on_state_changed=lambda st, msg: self.farm_status_changed.emit(st.value, msg),
+            on_match_started=self._on_farm_match_started,
+            on_match_finished=self._on_farm_match_finished,
+        )
+        self.farm_status_changed.connect(self._on_farm_status_updated)
+        self.panic_stopped.connect(self._on_panic_stop_farm)
 
         # Hotkeys
-        self.shortcut_auto_merge = QShortcut(QKeySequence(Qt.Key.Key_F9), self)
+        auto_k = getattr(self.config, "hotkey_auto_merge", "F9") or "F9"
+        merge_k = getattr(self.config, "hotkey_single_merge", "F8") or "F8"
+        summon_k = getattr(self.config, "hotkey_single_summon", "F7") or "F7"
+        emg_k = getattr(self.config, "hotkey_emergency_stop", "F10") or "F10"
+        overlay_k = getattr(self.config, "hotkey_toggle_overlay", "F6") or "F6"
+
+        self.shortcut_auto_merge = QShortcut(QKeySequence(auto_k), self)
+        self.shortcut_auto_merge.setAutoRepeat(False)
         self.shortcut_auto_merge.activated.connect(self._toggle_auto_merge)
 
-        self.shortcut_single_merge_f8 = QShortcut(QKeySequence(Qt.Key.Key_F8), self)
+        self.shortcut_single_merge_f8 = QShortcut(QKeySequence(merge_k), self)
+        self.shortcut_single_merge_f8.setAutoRepeat(False)
         self.shortcut_single_merge_f8.activated.connect(self._execute_single_merge_now)
 
         self.shortcut_single_merge_space = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
-        self.shortcut_single_merge_space.activated.connect(self._execute_single_merge_now)
+        self.shortcut_single_merge_space.setAutoRepeat(False)
+        self.shortcut_single_merge_space.activated.connect(self._on_space_shortcut)
 
-        self.shortcut_single_summon_f7 = QShortcut(QKeySequence(Qt.Key.Key_F7), self)
+        self.shortcut_single_summon_f7 = QShortcut(QKeySequence(summon_k), self)
+        self.shortcut_single_summon_f7.setAutoRepeat(False)
         self.shortcut_single_summon_f7.activated.connect(self._execute_single_summon_now)
 
         self.shortcut_emergency_stop = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        self.shortcut_emergency_stop.setAutoRepeat(False)
         self.shortcut_emergency_stop.activated.connect(self._emergency_stop_auto_merge)
 
-        self.shortcut_emergency_f10 = QShortcut(QKeySequence(Qt.Key.Key_F10), self)
+        self.shortcut_emergency_f10 = QShortcut(QKeySequence(emg_k), self)
+        self.shortcut_emergency_f10.setAutoRepeat(False)
         self.shortcut_emergency_f10.activated.connect(self._emergency_stop_auto_merge)
+
+        self.shortcut_toggle_overlay = QShortcut(QKeySequence(overlay_k), self)
+        self.shortcut_toggle_overlay.setAutoRepeat(False)
+        self.shortcut_toggle_overlay.activated.connect(self._toggle_in_game_overlay)
+
+        self.shortcut_settings = QShortcut(QKeySequence("Ctrl+,"), self)
+        self.shortcut_settings.activated.connect(self._open_settings)
+
+        # Application-wide so the emergency stop still works while Settings,
+        # Calibration or Replay (separate windows) has focus.
+        for _shortcut in (
+            self.shortcut_auto_merge,
+            self.shortcut_single_merge_f8,
+            self.shortcut_single_summon_f7,
+            self.shortcut_emergency_f10,
+            self.shortcut_toggle_overlay,
+            self.shortcut_settings,
+        ):
+            _shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+
+        # Global hotkey poller in Windows (triggers even when game is foreground)
+        self._prev_hotkey_auto_down = False
+        self._prev_hotkey_merge_down = False
+        self._prev_hotkey_summon_down = False
+        self._prev_hotkey_emg_down = False
+        self._prev_hotkey_overlay_down = False
+
+        self.hotkey_poller_timer = QTimer(self)
+        self.hotkey_poller_timer.setInterval(60)
+        self.hotkey_poller_timer.timeout.connect(self._poll_global_hotkeys)
+        self.hotkey_poller_timer.start()
 
         # Apply initial merge mode: Always start in MANUAL mode for safety (session-only auto mode)
         self._apply_merge_mode(MergeMode.MANUAL)
 
-        # 60 FPS Decoupled Preview Timer (smooth repeat from FastFrameBuffer)
+        # Decoupled preview timer.  `_sync_preview_timer` owns both the period
+        # and the timer type; starting at a hard-coded 16 ms and immediately
+        # re-syncing to 100 ms only restarted the timer once for nothing.
         self.preview_timer = QTimer(self)
-        self.preview_timer.setInterval(16)
         self.preview_timer.timeout.connect(self._on_preview_tick)
+        self._sync_preview_timer()
         self.preview_timer.start()
 
         # Periodic Diagnostics & Statistics Timer (1.0s)
@@ -235,8 +422,21 @@ class MainWindow(QMainWindow):
         self.stats_timer.timeout.connect(self._on_stats_tick)
         self.stats_timer.start()
 
+        # Auto-farm loop poller (200 ms)
+        self.farm_timer = QTimer(self)
+        self.farm_timer.setInterval(200)
+        self.farm_timer.timeout.connect(self._on_farm_tick)
+        self.farm_timer.start()
+
+        self.update_hotkeys()
+
     def _restore_window_geometry(self) -> None:
-        """Restores window size, position, and maximized state from config."""
+        """Restores the normal (un-maximized) size and position from config.
+
+        `showMaximized()` is NOT called here: this runs inside `__init__` before
+        any widget exists, so it popped an empty window.  The maximized state is
+        applied from the first `showEvent` instead (`_pending_maximize`).
+        """
         w = max(1000, self.config.window_width)
         h = max(650, self.config.window_height)
         self.resize(w, h)
@@ -248,8 +448,6 @@ class MainWindow(QMainWindow):
             )
             if visible:
                 self.move(*saved)
-        if self.config.window_maximized:
-            self.showMaximized()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -257,9 +455,7 @@ class MainWindow(QMainWindow):
         if grip is not None:
             grip.move(self.width() - 16, self.height() - 16)
             grip.raise_()
-        if getattr(self, "video_bg", None) is not None and self.centralWidget() is not None:
-            self.video_bg.setGeometry(self.centralWidget().rect())
-            self.video_bg.lower()
+        self._sync_background_layout()
         if not hasattr(self, "pill_connected"):
             return
         w = event.size().width()
@@ -290,7 +486,19 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        if getattr(self, "_dwm_rounded", True):
+        self._apply_win32_window_icon()
+        if self._pending_maximize:
+            # Applied once, after the UI is built: restoring the maximized flag
+            # in __init__ flashed an empty frameless window.
+            self._pending_maximize = False
+            self.showMaximized()
+            return
+        # The layout is only final once the window is on screen, so the video
+        # mask has to be recomputed now (and once more after the event loop has
+        # processed the pending resizes).
+        self._sync_background_layout()
+        QTimer.singleShot(0, self._sync_background_layout)
+        if getattr(self, "_dwm_rounded", False):
             return
         self._dwm_rounded = True
         # Windows 11: round the frameless window like the glass panels.
@@ -312,42 +520,292 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj, event) -> bool:
         """Drag the frameless window by the top bar / status strip."""
+        if obj is getattr(self, "preview_widget", None) and event.type() == QEvent.Type.Resize:
+            # The video mask is cut to the preview, so it has to follow the
+            # splitter and the UI mode changes.
+            self._sync_background_layout()
         if obj is getattr(self, "top_bar", None) or obj is getattr(self, "pill_bar", None):
             if (
                 event.type() == QEvent.Type.MouseButtonPress
                 and event.button() == Qt.MouseButton.LeftButton
             ):
-                handle = self.windowHandle()
-                if handle is not None:
-                    handle.startSystemMove()
+                if not self.isMaximized():
+                    self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                    handle = self.windowHandle()
+                    if handle is not None and hasattr(handle, "startSystemMove"):
+                        handle.startSystemMove()
                     return True
-            if event.type() == QEvent.Type.MouseButtonDblClick and obj is getattr(self, "top_bar", None):
+            elif event.type() == QEvent.Type.MouseMove and (event.buttons() & Qt.MouseButton.LeftButton):
+                if getattr(self, "_drag_pos", None) is not None and not self.isMaximized():
+                    self.move(event.globalPosition().toPoint() - self._drag_pos)
+                    return True
+            elif event.type() == QEvent.Type.MouseButtonRelease:
+                self._drag_pos = None
+            elif event.type() == QEvent.Type.MouseButtonDblClick and obj is getattr(self, "top_bar", None):
                 self._toggle_maximize()
                 return True
         return super().eventFilter(obj, event)
 
+    def nativeEvent(self, event_type, message):
+        if IS_WINDOWS and event_type == b"windows_generic_MSG" and not self.isMaximized():
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                msg = wintypes.MSG.from_address(int(message))
+                if msg.message == _WM_NCHITTEST:
+                    screen_x = ctypes.c_short(msg.lParam & 0xFFFF).value
+                    screen_y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
+
+                    pt = wintypes.POINT(screen_x, screen_y)
+                    ctypes.windll.user32.ScreenToClient(int(self.winId()), ctypes.byref(pt))
+                    dpr = self.devicePixelRatio()
+                    lx = pt.x / dpr
+                    ly = pt.y / dpr
+
+                    # Protect interactive buttons, inputs, combos from being grabbed as resize borders
+                    child = self.childAt(QPoint(int(lx), int(ly)))
+                    if isinstance(child, (QAbstractButton, QComboBox, QLineEdit)):
+                        return True, _HTCLIENT
+
+                    w = self.width()
+                    h = self.height()
+                    bw = _RESIZE_BORDER_WIDTH
+
+                    left = lx < bw
+                    right = lx >= w - bw
+                    top = ly < bw
+                    bottom = ly >= h - bw
+
+                    if top and left:
+                        return True, _HTTOPLEFT
+                    if top and right:
+                        return True, _HTTOPRIGHT
+                    if bottom and left:
+                        return True, _HTBOTTOMLEFT
+                    if bottom and right:
+                        return True, _HTBOTTOMRIGHT
+                    if left:
+                        return True, _HTLEFT
+                    if right:
+                        return True, _HTRIGHT
+                    if top:
+                        return True, _HTTOP
+                    if bottom:
+                        return True, _HTBOTTOM
+            except Exception:
+                pass
+        ret, _ = super().nativeEvent(event_type, message)
+        return ret, 0
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and not self.isMaximized():
+            pos = event.position()
+            lx, ly = pos.x(), pos.y()
+            w, h = self.width(), self.height()
+            bw = _RESIZE_BORDER_WIDTH
+
+            child = self.childAt(QPoint(int(lx), int(ly)))
+            if not isinstance(child, (QAbstractButton, QComboBox, QLineEdit)):
+                edge = None
+                if lx < bw and ly < bw:
+                    edge = Qt.Edge.TopEdge | Qt.Edge.LeftEdge
+                elif lx >= w - bw and ly < bw:
+                    edge = Qt.Edge.TopEdge | Qt.Edge.RightEdge
+                elif lx < bw and ly >= h - bw:
+                    edge = Qt.Edge.BottomEdge | Qt.Edge.LeftEdge
+                elif lx >= w - bw and ly >= h - bw:
+                    edge = Qt.Edge.BottomEdge | Qt.Edge.RightEdge
+                elif lx < bw:
+                    edge = Qt.Edge.LeftEdge
+                elif lx >= w - bw:
+                    edge = Qt.Edge.RightEdge
+                elif ly < bw:
+                    edge = Qt.Edge.TopEdge
+                elif ly >= h - bw:
+                    edge = Qt.Edge.BottomEdge
+
+                if edge is not None:
+                    handle = self.windowHandle()
+                    if handle is not None and hasattr(handle, "startSystemResize"):
+                        handle.startSystemResize(edge)
+                        event.accept()
+                        return
+
+            top_h = self.top_bar.height() if hasattr(self, "top_bar") and self.top_bar else 44
+            if ly <= top_h + 10:
+                self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                handle = self.windowHandle()
+                if handle is not None and hasattr(handle, "startSystemMove"):
+                    handle.startSystemMove()
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if (event.buttons() & Qt.MouseButton.LeftButton) and getattr(self, "_drag_pos", None) is not None:
+            if not self.isMaximized():
+                self.move(event.globalPosition().toPoint() - self._drag_pos)
+                event.accept()
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag_pos = None
+        super().mouseReleaseEvent(event)
+
     def closeEvent(self, event: QCloseEvent) -> None:
         """Saves window geometry and stops recorder safely on application exit."""
-        # 1. Emergency stop automation first
+        # 0. Stop all timers so no background GUI pollers fire during shutdown
+        for timer_name in ("preview_timer", "stats_timer", "farm_timer", "hotkey_poller_timer"):
+            timer = getattr(self, timer_name, None)
+            if timer is not None:
+                try:
+                    timer.stop()
+                except Exception:
+                    pass
+
+        if hasattr(self, "in_game_overlay"):
+            try:
+                self.in_game_overlay.close()
+            except Exception:
+                pass
+
+        # 1. Stop auto-farm and auto-controller
+        self._on_panic_stop_farm()
         try:
             if hasattr(self, "auto_controller"):
                 self.auto_controller.emergency_stop()
         except Exception as e:
             logger.exception(f"Error stopping auto_controller on close: {e}")
 
-        # 2. Stop recording before saving config to guarantee data flush
+        # 2. A real flush can take ~25 s (worker joins + DB drain).  Doing it
+        # in closeEvent froze the window while the user waited with no sign of
+        # life, so a live match is drained on a worker thread instead.
+        if not self._drain_done and self._needs_recorder_drain():
+            event.ignore()
+            self._begin_shutdown()
+            return
+
+        self._finalize_close(event)
+
+    def _needs_recorder_drain(self) -> bool:
         try:
-            if hasattr(self, "recorder"):
-                self.recorder.stop_recording()
+            state = getattr(self.recorder, "recording_state", None)
+            value = getattr(state, "value", state)
+            return value not in ("NOT RECORDING", "COMPLETED")
+        except Exception:
+            return False
+
+    def _begin_shutdown(self) -> None:
+        """Hides the UI, shows a small splash and drains the recorder off-thread."""
+        if self._shutdown_thread is not None and self._shutdown_thread.is_alive():
+            return
+        self.setEnabled(False)
+        self.hide()
+        splash = self._shutdown_splash
+        if splash is None:
+            splash = QLabel("Сохранение матча…\nне закрывайте приложение")
+            splash.setWindowFlags(
+                Qt.WindowType.SplashScreen | Qt.WindowType.FramelessWindowHint
+            )
+            splash.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            splash.setStyleSheet(
+                "background-color: #0C1621; color: #C9D6E4;"
+                "border: 1px solid #2E5A78; padding: 24px; font-size: 13px;"
+            )
+            splash.adjustSize()
+            self._shutdown_splash = splash
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            center = screen.availableGeometry().center()
+            splash.move(center - splash.rect().center())
+        splash.show()
+        thread = threading.Thread(target=self._shutdown_worker, name="Shutdown", daemon=True)
+        self._shutdown_thread = thread
+        thread.start()
+
+    def _shutdown_worker(self) -> None:
+        """Worker half of close: no Qt widget is touched from here."""
+        # A STOP started from the button may still be draining.  Calling
+        # stop_recording() twice in parallel would split the finalization, so
+        # wait for that one first (bounded: it is already bounded itself).
+        stop_thread = self._stop_thread
+        if stop_thread is not None and stop_thread.is_alive():
+            stop_thread.join(timeout=30.0)
+        try:
+            self.recorder.stop_recording()
         except Exception as e:
             logger.exception(f"Error stopping recorder on close: {e}")
+        try:
+            self.recorder.shutdown_board_source()
+        except Exception as e:
+            logger.exception(f"Error stopping memory board source on close: {e}")
+        self.shutdown_finished.emit()
+
+    @pyqtSlot()
+    def _on_shutdown_finished(self) -> None:
+        self._shutdown_thread = None
+        # The drain already ran (successfully or not): retrying it in
+        # _finalize_close would block the close for another 20 s.
+        self._drain_done = True
+        splash = self._shutdown_splash
+        self._shutdown_splash = None
+        if splash is not None:
+            splash.close()
+            splash.deleteLater()
+        self.close()
+
+    def _finalize_close(self, event: QCloseEvent) -> None:
+        # A STOP clicked just before closing may still be finalizing in
+        # MatchStop.  If shutdown worker already ran (_drain_done), do not
+        # wait again on the GUI thread.
+        stop_thread = self._stop_thread
+        stop_thread_alive = stop_thread is not None and stop_thread.is_alive()
+        if not self._drain_done and stop_thread_alive:
+            stop_thread.join(timeout=30.0)
+            stop_thread_alive = stop_thread.is_alive()
+            if stop_thread_alive:
+                logger.warning("STOP worker still running after 30 s; closing anyway")
+
+        # 2. Stop recording before saving config to guarantee data flush
+        if not self._drain_done and not stop_thread_alive:
+            try:
+                if hasattr(self, "recorder"):
+                    self.recorder.stop_recording()
+            except Exception as e:
+                logger.exception(f"Error stopping recorder on close: {e}")
+
+        # 2b. Stop the optional memory reader thread (read-only, daemon)
+        if not self._drain_done:
+            try:
+                if hasattr(self, "recorder") and hasattr(self.recorder, "shutdown_board_source"):
+                    self.recorder.shutdown_board_source()
+            except Exception as e:
+                logger.exception(f"Error stopping memory board source on close: {e}")
+
+        # 2c. Flush the settings window (it persists pending appearance edits)
+        try:
+            if getattr(self, "_settings_dialog", None) is not None:
+                self._settings_dialog.close()
+                self._settings_dialog = None
+        except Exception as e:
+            logger.exception(f"Error closing settings window: {e}")
 
         # 3. Save config with safe geometry and ensure merge_mode is MANUAL
         try:
-            self.config.window_width = self.width()
-            self.config.window_height = self.height()
-            self.config.window_x = self.x()
-            self.config.window_y = self.y()
+            # width()/height()/x()/y() report the MAXIMIZED geometry, so saving
+            # them and then restoring + maximizing gave the user a window that
+            # could never come back at the size they actually left it at.
+            geometry = self.geometry()
+            if self.isMaximized():
+                normal = self.normalGeometry()
+                if normal.isValid() and normal.width() > 0 and normal.height() > 0:
+                    geometry = normal
+            self.config.window_width = geometry.width()
+            self.config.window_height = geometry.height()
+            self.config.window_x = geometry.x()
+            self.config.window_y = geometry.y()
             self.config.window_maximized = self.isMaximized()
             self.config.merge_mode = MergeMode.MANUAL
             if getattr(self.config, "save_on_close", True):
@@ -355,10 +813,32 @@ class MainWindow(QMainWindow):
         except Exception as e:
             logger.exception(f"Error saving config on close: {e}")
 
-        # 4. Explicitly close capture resources
+        # 2d. Join preflight thread if active
+        preflight = getattr(self, "_preflight_thread", None)
+        if preflight is not None and preflight.is_alive():
+            try:
+                preflight.join(timeout=2.0)
+            except Exception:
+                pass
+
+        # 4. Explicitly close capture resources (skip if threads are still alive)
         try:
-            if hasattr(self, "recorder") and hasattr(self.recorder, "capture"):
-                self.recorder.capture.close()
+            threads_alive = False
+            if hasattr(self, "recorder"):
+                for t in (
+                    getattr(self.recorder, "worker_thread", None),
+                    getattr(self.recorder, "vision_thread", None),
+                    getattr(self, "_stop_thread", None),
+                    getattr(self, "_preflight_thread", None),
+                ):
+                    if t is not None and t.is_alive():
+                        threads_alive = True
+                        break
+            if not threads_alive:
+                if hasattr(self, "recorder") and hasattr(self.recorder, "capture"):
+                    self.recorder.capture.close()
+            else:
+                logger.warning("Capture engine close skipped as worker threads are still alive")
         except Exception as e:
             logger.exception(f"Error closing capture engine on close: {e}")
 
@@ -370,6 +850,89 @@ class MainWindow(QMainWindow):
             logger.exception(f"Error stopping video background on close: {e}")
 
         super().closeEvent(event)
+
+    def _init_window_icon(self) -> None:
+        """Sets the application window icon on the main window."""
+        candidates = (
+            Path(self.config.base_dir) / "assets" / "ui" / "app_icon.ico",
+            Path(__file__).resolve().parent.parent / "assets" / "ui" / "app_icon.ico",
+            Path(self.config.base_dir) / "assets" / "ui" / "app_icon.png",
+            Path(__file__).resolve().parent.parent / "assets" / "ui" / "app_icon.png",
+            Path(self.config.base_dir) / "assets" / "ui" / "logo_mark.svg",
+            Path(__file__).resolve().parent.parent / "assets" / "ui" / "logo_mark.svg",
+        )
+        for cand in candidates:
+            if cand.is_file():
+                icon = QIcon(str(cand))
+                if not icon.isNull():
+                    self.setWindowIcon(icon)
+                    break
+
+    def _apply_win32_window_icon(self) -> None:
+        """Forces the native Win32 window handle and taskbar to display app_icon.ico."""
+        if not IS_WINDOWS:
+            return
+        try:
+            import ctypes
+            from pathlib import Path
+
+            candidates = (
+                Path(self.config.base_dir) / "assets" / "ui" / "app_icon.ico",
+                Path(__file__).resolve().parent.parent / "assets" / "ui" / "app_icon.ico",
+            )
+            ico_file = None
+            for cand in candidates:
+                if cand.is_file():
+                    ico_file = str(cand)
+                    break
+            if not ico_file:
+                return
+
+            hwnd = int(self.winId())
+
+            # Add WS_EX_APPWINDOW so the frameless window is registered
+            # as a primary application window on the taskbar with its icon
+            GWL_EXSTYLE = -20
+            WS_EX_APPWINDOW = 0x00040000
+            SWP_NOMOVE = 0x0002
+            SWP_NOSIZE = 0x0001
+            SWP_NOZORDER = 0x0004
+            SWP_FRAMECHANGED = 0x0020
+            ex = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            if not (ex & WS_EX_APPWINDOW):
+                ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_APPWINDOW)
+                ctypes.windll.user32.SetWindowPos(
+                    hwnd, 0, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED
+                )
+
+            IMAGE_ICON = 1
+            LR_LOADFROMFILE = 0x00000010
+            WM_SETICON = 0x0080
+            ICON_SMALL = 0
+            ICON_BIG = 1
+
+            SM_CXICON = 11
+            SM_CYICON = 12
+            SM_CXSMICON = 49
+            SM_CYSMICON = 50
+            cx_sm = ctypes.windll.user32.GetSystemMetrics(SM_CXSMICON) or 16
+            cy_sm = ctypes.windll.user32.GetSystemMetrics(SM_CYSMICON) or 16
+            cx_bg = ctypes.windll.user32.GetSystemMetrics(SM_CXICON) or 32
+            cy_bg = ctypes.windll.user32.GetSystemMetrics(SM_CYICON) or 32
+
+            h_big = ctypes.windll.user32.LoadImageW(0, ico_file, IMAGE_ICON, cx_bg, cy_bg, LR_LOADFROMFILE)
+            h_small = ctypes.windll.user32.LoadImageW(0, ico_file, IMAGE_ICON, cx_sm, cy_sm, LR_LOADFROMFILE)
+
+            SetClassLongPtr = getattr(ctypes.windll.user32, "SetClassLongPtrW", ctypes.windll.user32.SetClassLongA)
+            if h_big:
+                ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big)
+                SetClassLongPtr(hwnd, -14, h_big)  # GCLP_HICON
+            if h_small:
+                ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small)
+                SetClassLongPtr(hwnd, -34, h_small)  # GCLP_HICONSM
+        except Exception:
+            pass
 
     # ----------------------------------------------------
     # UI CONSTRUCTION
@@ -383,12 +946,25 @@ class MainWindow(QMainWindow):
         self.root_layout.setSpacing(6)
         self.setCentralWidget(main_widget)
 
+        # Static artwork behind every panel (see ui/backdrop.py): the animated
+        # background is clipped to the preview, so the rest of the window must
+        # not depend on it to look right.
+        self.backdrop_widget = StaticBackdrop(
+            main_widget,
+            self._resolve_background_poster_path(),
+            dim=self._backdrop_dim(),
+        )
+        self.backdrop_widget.setGeometry(main_widget.rect())
+        self.backdrop_widget.lower()
+        self.backdrop_widget.show()
+
         # 1. TOP HEADER BAR
         self._build_top_header()
 
         # 2. MAIN 3-ZONE SPLITTER (Sidebar | Game Preview | Collapsible Panels)
-        self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.main_splitter.setHandleWidth(4)
+        self.main_splitter = _SeamlessSplitter(Qt.Orientation.Horizontal)
+        self.main_splitter.setHandleWidth(0)
+        self.main_splitter.setChildrenCollapsible(False)
 
         # ZONE A: Left Sidebar (280-340px)
         self._build_left_sidebar()
@@ -403,6 +979,13 @@ class MainWindow(QMainWindow):
 
         # Optional user-supplied video background, kept behind every panel.
         self._init_video_background(main_widget)
+        self.main_splitter.splitterMoved.connect(self._on_splitter_moved)
+        self.preview_widget.installEventFilter(self)
+        if getattr(self, "backdrop_widget", None) is not None and self.backdrop_widget.has_image:
+            # The poster is the wallpaper behind the panels; with it in place the
+            # preview stays transparent and only draws live game frames (and the
+            # "waiting for game" hint).
+            self.preview_widget.set_external_background(True)
         self._apply_ui_icons()
 
     def _apply_ui_icons(self) -> None:
@@ -425,6 +1008,8 @@ class MainWindow(QMainWindow):
             "btn_save_raw": "record",
             "btn_open_replay_ctrl": "forward",
             "btn_scan_assets": "network",
+            "btn_settings": "settings",
+            "btn_debug_settings": "settings",
         }
         applied = 0
         for attribute, icon_name in mapping.items():
@@ -434,6 +1019,51 @@ class MainWindow(QMainWindow):
         if applied:
             logger.info("Applied %d generated UI icons", applied)
         self._apply_button_glow()
+
+    def _apply_accent_styles(self) -> None:
+        """Paints the three action buttons with the current palette.
+
+        They used to carry hardcoded inline colours, which stayed blue after a
+        theme change.  Semantic states (summon green, auto-merge red) are kept
+        on purpose; only chrome follows the accent.
+        """
+        if not hasattr(self, "btn_single_merge"):
+            return
+        panel = QColor(Theme.PANEL_SECONDARY)
+        hover = panel.lighter(155).name()
+        accent = QColor(Theme.ACCENT).lighter(125).name()
+        border = QColor(Theme.BORDER).lighter(120).name()
+        self.btn_single_merge.setStyleSheet(
+            "QPushButton { background: %s; color: %s; font-weight: 700; font-size: 11px; "
+            "border: 1px solid %s; border-radius: 4px; padding: 5px 2px; } "
+            "QPushButton:hover { background: %s; color: #FFFFFF; }"
+            % (panel.name(), accent, border, hover)
+        )
+        if hasattr(self, "btn_auto_merge"):
+            self.btn_auto_merge.setStyleSheet(
+                self._auto_merge_stylesheet(bool(self.btn_auto_merge.isChecked()))
+            )
+
+    @staticmethod
+    def _auto_merge_stylesheet(active: bool) -> str:
+        if active:
+            return (
+                "QPushButton { background: #B83226; color: #FFFFFF; font-weight: 800; "
+                "border: 1px solid #FF5E4D; border-radius: 4px; padding: 5px; } "
+                "QPushButton:hover { background: #D93B2B; }"
+            )
+        panel = QColor(Theme.PANEL_SECONDARY)
+        return (
+            "QPushButton { background: %s; color: %s; font-weight: 700; font-size: 11px; "
+            "border: 1px solid %s; border-radius: 4px; padding: 5px 2px; } "
+            "QPushButton:hover { background: %s; color: #FFFFFF; }"
+            % (
+                panel.name(),
+                Theme.DARK_GRAY,
+                QColor(Theme.BORDER).lighter(120).name(),
+                panel.lighter(155).name(),
+            )
+        )
 
     def _apply_button_glow(self) -> None:
         """Adds a soft neon halo to every dashboard button."""
@@ -451,12 +1081,13 @@ class MainWindow(QMainWindow):
             "btn_select_window", "btn_gv_pause", "btn_gv_stop",
             "btn_ui_dashboard", "btn_ui_compact", "btn_ui_gameview",
             "btn_dbg_off", "btn_dbg_compact", "btn_dbg_full",
+            "btn_settings", "btn_debug_settings",
         ]
         for attribute in attributes:
             button = getattr(self, attribute, None)
             if button is None:
                 continue
-            color = QColor(accents.get(attribute, "#2E9CC9"))
+            color = QColor(accents.get(attribute, Theme.ACCENT))
             color.setAlpha(110)
             effect = QGraphicsDropShadowEffect(button)
             effect.setBlurRadius(12.0)
@@ -475,7 +1106,18 @@ class MainWindow(QMainWindow):
             return None
         path = Path(raw)
         if not path.is_absolute():
-            path = Path(self.config.base_dir) / path
+            candidates = []
+            base = getattr(self.config, "base_dir", None)
+            if base:
+                candidates.append(Path(base) / path)
+            candidates.append(Path(__file__).resolve().parent.parent / path)
+            candidates.append(Path(raw))
+            for cand in candidates:
+                if cand.is_file():
+                    path = cand
+                    break
+            else:
+                path = candidates[0]
         try:
             path = path.resolve()
         except OSError:
@@ -484,6 +1126,76 @@ class MainWindow(QMainWindow):
             logger.info("Video background file not found: %s", path)
             return None
         return path
+
+    def _resolve_background_poster_path(self) -> Optional[str]:
+        """Returns the still artwork used by the idle canvas and the poster."""
+        candidates = [
+            Path(self.config.base_dir) / "assets" / "ui" / "background_poster.jpg",
+            Path(__file__).resolve().parent.parent / "assets" / "ui" / "background_poster.jpg",
+        ]
+        for poster in candidates:
+            if poster.is_file():
+                return str(poster)
+        return None
+
+    def _backdrop_dim(self, video_enabled: Optional[bool] = None) -> float:
+        """Dim shared by the poster and the video that is composited into it."""
+        enabled = (
+            bool(getattr(self.config, "background_video", True))
+            if video_enabled is None
+            else bool(video_enabled)
+        )
+        if enabled:
+            return float(getattr(self.config, "background_video_dim", 0.55))
+        return POSTER_ONLY_DIM
+
+    def _on_splitter_moved(self, *_args) -> None:
+        self._sync_background_layout()
+
+    def _sync_background_layout(self) -> None:
+        """Aligns the poster and video background with the window layout."""
+        central = self.centralWidget()
+        if central is None:
+            return
+
+        backdrop = getattr(self, "backdrop_widget", None)
+        video = getattr(self, "video_bg", None)
+
+        if backdrop is not None:
+            backdrop.setGeometry(central.rect())
+            backdrop.lower()
+
+        if video is not None:
+            video.setGeometry(central.rect())
+            video.lower()
+            if backdrop is not None:
+                backdrop.lower()
+
+        # Keep UI elements above the background widgets
+        top_bar = getattr(self, "top_bar", None)
+        if top_bar is not None:
+            top_bar.raise_()
+        pill_bar = getattr(self, "pill_bar", None)
+        if pill_bar is not None:
+            pill_bar.raise_()
+        main_splitter = getattr(self, "main_splitter", None)
+        if main_splitter is not None:
+            main_splitter.raise_()
+
+        grip = getattr(self, "size_grip", None)
+        if grip is not None:
+            grip.raise_()
+
+        if video is None or not video.isVisible():
+            if backdrop is not None:
+                backdrop.show()
+            return
+
+        # When video background is active, hide the static poster and render
+        # video seamlessly across the entire window without clipping to the preview.
+        if backdrop is not None:
+            backdrop.hide()
+        video.set_visible_rect(None)
 
     def _init_video_background(self, parent: QWidget) -> None:
         """Creates the background widget when a usable video file exists."""
@@ -495,25 +1207,39 @@ class MainWindow(QMainWindow):
         if path is None:
             return
         try:
-            poster = Path(self.config.base_dir) / "assets" / "ui" / "background_poster.jpg"
+            poster = self._resolve_background_poster_path()
             self.video_bg = VideoBackground(
                 path,
                 parent=parent,
                 dim=float(getattr(self.config, "background_video_dim", 0.55)),
-                poster_path=poster if poster.is_file() else None,
+                poster_path=Path(poster) if poster else None,
             )
+
         except Exception:
             logger.exception("Could not create the video background widget")
             self.video_bg = None
             return
         self.video_bg.setGeometry(parent.rect())
-        self.video_bg.lower()
         self.video_bg.show()
-        if hasattr(self, "preview_widget"):
-            # While no game frame is available the preview becomes transparent,
-            # so the video is visible through the largest area of the window.
-            self.preview_widget.set_external_background(True)
+        self._sync_background_layout()
         logger.info("Video background enabled: %s", path)
+
+    def _reload_video_background(self) -> None:
+        """Rebuilds the background decoder (used after picking a new file)."""
+        if self.video_bg is not None:
+            try:
+                self.video_bg.stop()
+            except Exception:
+                pass
+            try:
+                self.video_bg.setParent(None)
+                self.video_bg.deleteLater()
+            except Exception:
+                pass
+            self.video_bg = None
+        if bool(getattr(self.config, "background_video", True)) and self.centralWidget() is not None:
+            self._init_video_background(self.centralWidget())
+            self._sync_background_layout()
 
     def _toggle_video_background(self, enabled: bool) -> None:
         """Turns the video background on/off and persists the preference."""
@@ -523,15 +1249,21 @@ class MainWindow(QMainWindow):
                 self._init_video_background(self.centralWidget())
             if self.video_bg is not None:
                 self.video_bg.show()
-                self.video_bg.set_active(True)
-                if hasattr(self, "preview_widget"):
-                    self.preview_widget.set_external_background(True)
+                is_recording = hasattr(self, "recorder") and getattr(self.recorder, "is_running", False)
+                self.video_bg.set_active(not is_recording)
+                self._sync_background_layout()
         else:
             if self.video_bg is not None:
                 self.video_bg.set_active(False)
                 self.video_bg.hide()
-            if hasattr(self, "preview_widget"):
-                self.preview_widget.set_external_background(False)
+            self._sync_background_layout()
+        backdrop = getattr(self, "backdrop_widget", None)
+        if backdrop is not None:
+            backdrop.set_dim(self._backdrop_dim(enabled))
+            # The poster stays the wallpaper either way; only its dim changes,
+            # because it has to match the video across the masked boundary.
+            if hasattr(self, "preview_widget") and backdrop.has_image:
+                self.preview_widget.set_external_background(True)
         if getattr(self.config, "save_on_close", True):
             try:
                 self.config.save()
@@ -604,6 +1336,7 @@ class MainWindow(QMainWindow):
         # Status strip lives on its own slim glass row so the header stays clean.
         self.pill_bar = QFrame()
         self.pill_bar.setObjectName("pill_bar")
+        self.pill_bar.setVisible(False)
         pill_layout = QHBoxLayout(self.pill_bar)
         pill_layout.setContentsMargins(8, 2, 8, 2)
         pill_layout.setSpacing(6)
@@ -623,6 +1356,7 @@ class MainWindow(QMainWindow):
 
         # Target Window Chip
         self.lbl_target_chip = QLabel("REAL • OBSERVE")
+        self.lbl_target_chip.setVisible(False)
         # Keep the header status as a small mode badge; duration and event
         # counters live in MATCH/DEBUG where they remain readable.
         self.lbl_target_chip.setMaximumWidth(140)
@@ -682,7 +1416,9 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------
     def _build_left_sidebar(self) -> None:
         self.left_sidebar = QWidget()
-        self.left_sidebar.setMinimumWidth(250)
+        # The controls need ~270 px; anything narrower clipped them, so the
+        # splitter is no longer allowed to starve the column.
+        self.left_sidebar.setMinimumWidth(290)
         self.left_sidebar.setMaximumWidth(300)
 
         sidebar_scroll = QScrollArea(self.left_sidebar)
@@ -710,11 +1446,6 @@ class MainWindow(QMainWindow):
             self.mode_group.addButton(btn)
             btn.clicked.connect(lambda checked, mode=m: self._on_mode_selected(mode))
 
-        deck_names = [RUSSIAN_NAMES.get(unit_slug(unit), str(unit)) for unit in self.config.deck_units]
-        deck_label = QLabel("Колода: " + ", ".join(deck_names))
-        deck_label.setWordWrap(True)
-        side_layout.addWidget(deck_label)
-
         # SECTION 2: GAME STATUS (Compact Grid)
         grp_status = self._create_section_frame("GAME STATUS")
         status_grid = QGridLayout(grp_status)
@@ -727,6 +1458,13 @@ class MainWindow(QMainWindow):
         self.lbl_danger = self._add_metric_tile(status_grid, 1, 1, "DANGER", "0%")
         self.lbl_hero = self._add_metric_tile(status_grid, 2, 0, "HERO", "UNKNOWN")
         self.lbl_conf = self._add_metric_tile(status_grid, 2, 1, "CONFIDENCE", "UNKNOWN")
+        # Endless/PVE runs have no wave counter - the clock is the only number
+        # the client exposes, so it gets its own tile instead of masquerading
+        # as a wave.
+        self.lbl_timer = self._add_metric_tile(status_grid, 3, 0, "TIMER", "UNKNOWN")
+        self.lbl_dps = self._add_metric_tile(status_grid, 3, 1, "DPS", "UNKNOWN")
+        self.lbl_opp_mana = self._add_metric_tile(status_grid, 4, 0, "OPP MANA", "—")
+        self.lbl_opp_hero = self._add_metric_tile(status_grid, 4, 1, "OPP HERO", "—")
 
         side_layout.addWidget(grp_status)
 
@@ -744,6 +1482,8 @@ class MainWindow(QMainWindow):
         self.lbl_obs_snapshots = self._add_info_row(obs_layout, "Snapshots:", "0")
         self.lbl_obs_merges = self._add_info_row(obs_layout, "Merges:", "0")
         self.lbl_obs_upgrades = self._add_info_row(obs_layout, "Upgrades:", "0")
+        self.lbl_obs_dps = self._add_info_row(obs_layout, "Урон/с (доска):", "—")
+        self.lbl_obs_enemy_hp = self._add_info_row(obs_layout, "HP врагов:", "—")
         self.lbl_obs_last_event = self._add_info_row(obs_layout, "Last Event:", "None")
 
         # These static technical rows remain in the Debug tab.  The live
@@ -781,7 +1521,9 @@ class MainWindow(QMainWindow):
         ctrl_layout.addLayout(r1)
 
         # Row 2: CALIBRATION & DATASET
-        r2 = QHBoxLayout()
+        self.row_dataset_calib = QWidget()
+        r2 = QHBoxLayout(self.row_dataset_calib)
+        r2.setContentsMargins(0, 0, 0, 0)
         r2.setSpacing(4)
         self.btn_calibration = QPushButton("CALIBRATION")
         self.btn_calibration.setObjectName("btn_calibration")
@@ -793,10 +1535,14 @@ class MainWindow(QMainWindow):
         self.btn_dataset.setToolTip("Снимок текущего кадра и клеток в датасет")
         self.btn_dataset.clicked.connect(self._capture_dataset_snapshot)
         r2.addWidget(self.btn_dataset)
-        ctrl_layout.addLayout(r2)
+        ctrl_layout.addWidget(self.row_dataset_calib)
 
-        # Row 3: RAW FRAME, REPLAY, SCAN ASSETS
-        r3 = QHBoxLayout()
+        # Row 3: RAW FRAME, REPLAY, SCAN ASSETS.
+        # Hidden by default: these are rare, and their actions live in
+        # Settings -> Кнопки -> Инструменты.
+        self.row_tools = QWidget()
+        r3 = QHBoxLayout(self.row_tools)
+        r3.setContentsMargins(0, 0, 0, 0)
         r3.setSpacing(4)
         self.btn_save_raw = QPushButton("FRAME")
         self.btn_save_raw.setObjectName("btn_raw")
@@ -814,10 +1560,12 @@ class MainWindow(QMainWindow):
         self.btn_scan_assets.setToolTip("Сканировать ассеты установленной игры")
         self.btn_scan_assets.clicked.connect(self._open_asset_scanner)
         r3.addWidget(self.btn_scan_assets)
-        ctrl_layout.addLayout(r3)
+        ctrl_layout.addWidget(self.row_tools)
 
         # Row 4: DEBUG HUD LEVEL (OFF, COMPACT, FULL)
-        r4 = QHBoxLayout()
+        self.row_hud = QWidget()
+        r4 = QHBoxLayout(self.row_hud)
+        r4.setContentsMargins(0, 0, 0, 0)
         r4.setSpacing(4)
         lbl_hud = QLabel("DEBUG:")
         lbl_hud.setStyleSheet("font-size: 10px; font-weight: 700; color: #8F98A6;")
@@ -842,21 +1590,10 @@ class MainWindow(QMainWindow):
             self.dbg_group.addButton(b)
             r4.addWidget(b)
 
-        self.chk_video_bg = ToggleSwitch("VIDEO BG")
-        self.chk_video_bg.setToolTip(
-            "Видео-фон. Положи файл в assets/video/background_loop.mp4 "
-            "или укажи путь в background_video_path."
-        )
-        self.chk_video_bg.blockSignals(True)
-        self.chk_video_bg.setChecked(bool(getattr(self.config, "background_video", True)))
-        self.chk_video_bg.blockSignals(False)
-        self.chk_video_bg.toggled.connect(self._toggle_video_background)
-        ctrl_layout.addWidget(self.chk_video_bg)
-
         self.btn_dbg_off.clicked.connect(lambda: self._set_debug_level(DebugLevel.OFF))
         self.btn_dbg_compact.clicked.connect(lambda: self._set_debug_level(DebugLevel.COMPACT))
         self.btn_dbg_full.clicked.connect(lambda: self._set_debug_level(DebugLevel.FULL))
-        ctrl_layout.addLayout(r4)
+        ctrl_layout.addWidget(self.row_hud)
 
         # Backward-compatibility alias for automated tests
         self.chk_debug_overlay = QCheckBox("DEBUG OVERLAY")
@@ -865,27 +1602,45 @@ class MainWindow(QMainWindow):
         ctrl_layout.addWidget(self.chk_debug_overlay)
 
         # Row 5: MERGE CONTROL MODE SELECTOR
+        self.row_merge_mode = QWidget()
+        self.row_merge_mode.setVisible(False)
+        rm_layout = QVBoxLayout(self.row_merge_mode)
+        rm_layout.setContentsMargins(0, 0, 0, 0)
+        rm_layout.setSpacing(3)
         lbl_merge = QLabel("УПРАВЛЕНИЕ СЛИЯНИЕМ:")
         lbl_merge.setStyleSheet("font-size: 10px; font-weight: 700; color: #8F98A6; margin-top: 4px;")
-        ctrl_layout.addWidget(lbl_merge)
+        rm_layout.addWidget(lbl_merge)
 
         self.combo_merge_mode = QComboBox()
         self.combo_merge_mode.setObjectName("combo_merge_mode")
+        # Without this the combo demands the width of its longest entry
+        # ("Ручной (только подсказки)") and blows the 300 px sidebar open.
+        self.combo_merge_mode.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.combo_merge_mode.setMinimumContentsLength(12)
         self.combo_merge_mode.addItem("Ручной (только подсказки)", MergeMode.MANUAL)
+
         self.combo_merge_mode.addItem("По кнопке [F8 / Space]", MergeMode.SEMI_AUTO)
         self.combo_merge_mode.addItem("Авто-пилот [F9]", MergeMode.AUTO)
         self.combo_merge_mode.currentIndexChanged.connect(self._on_merge_mode_combo_changed)
-        ctrl_layout.addWidget(self.combo_merge_mode)
+        rm_layout.addWidget(self.combo_merge_mode)
+        ctrl_layout.addWidget(self.row_merge_mode)
 
         # Row 6: ACTION BUTTONS (Single Merge + Auto Toggle)
-        r_merge_btns = QHBoxLayout()
+        self.row_merge = QWidget()
+        r_merge_btns = QHBoxLayout(self.row_merge)
+        r_merge_btns.setContentsMargins(0, 0, 0, 0)
         r_merge_btns.setSpacing(4)
 
         self.btn_single_merge = QPushButton("СЛИТЬ [F8]")
         self.btn_single_merge.setObjectName("btn_single_merge")
-        self.btn_single_merge.setToolTip("Выполнить одно рекомендованное слияние пешек прямо сейчас (F8 или Пробел)")
+        self.btn_single_merge.setToolTip(
+            "Одно слияние прямо сейчас (F8 / Пробел). Доступно в режиме "
+            "«По кнопке [F8 / Space]»; в ручном режиме ассистент только подсказывает."
+        )
         self.btn_single_merge.setStyleSheet(
-            "QPushButton { background: #22354A; color: #76B4FF; font-weight: 700; border: 1px solid #355375; border-radius: 4px; padding: 5px; } "
+            "QPushButton { background: #22354A; color: #76B4FF; font-weight: 700; font-size: 11px; border: 1px solid #355375; border-radius: 4px; padding: 5px 2px; } "
             "QPushButton:hover { background: #2B4562; color: #FFFFFF; }"
         )
         self.btn_single_merge.clicked.connect(self._execute_single_merge_now)
@@ -901,21 +1656,26 @@ class MainWindow(QMainWindow):
             "Аварийная остановка: ESC или F10."
         )
         self.btn_auto_merge.setStyleSheet(
-            "QPushButton { background: #1E232E; color: #9EABB8; font-weight: 700; border: 1px solid #333C4D; border-radius: 4px; padding: 5px; } "
+            "QPushButton { background: #1E232E; color: #9EABB8; font-weight: 700; font-size: 11px; border: 1px solid #333C4D; border-radius: 4px; padding: 5px 2px; } "
             "QPushButton:hover { background: #2A3241; color: #FFFFFF; }"
         )
         self.btn_auto_merge.clicked.connect(self._toggle_auto_merge)
-        ctrl_layout.addLayout(r_merge_btns)
+        r_merge_btns.addWidget(self.btn_auto_merge)
+        ctrl_layout.addWidget(self.row_merge)
 
-        # Row 7: SUMMON CONTROLS (Single Summon + Auto Toggle)
-        r_summon_btns = QHBoxLayout()
-        r_summon_btns.setSpacing(4)
+        # Row 7: SUMMON CONTROLS (single summon above, auto-summon below).
+        # Side by side they needed 365 px inside a 300 px sidebar, which clipped
+        # both controls; stacking them keeps the labels readable.
+        self.row_summon = QWidget()
+        r_summon_btns = QVBoxLayout(self.row_summon)
+        r_summon_btns.setContentsMargins(0, 0, 0, 0)
+        r_summon_btns.setSpacing(3)
 
         self.btn_single_summon = QPushButton("ПРИЗВАТЬ [F7]")
         self.btn_single_summon.setObjectName("btn_single_summon")
         self.btn_single_summon.setToolTip("Призвать случайную пешку за ману прямо сейчас (F7)")
         self.btn_single_summon.setStyleSheet(
-            "QPushButton { background: #223526; color: #8BE68B; font-weight: 700; border: 1px solid #35533A; border-radius: 4px; padding: 5px; } "
+            "QPushButton { background: #223526; color: #8BE68B; font-weight: 700; font-size: 11px; border: 1px solid #35533A; border-radius: 4px; padding: 5px 2px; } "
             "QPushButton:hover { background: #2D4733; color: #FFFFFF; }"
         )
         self.btn_single_summon.clicked.connect(self._execute_single_summon_now)
@@ -926,18 +1686,103 @@ class MainWindow(QMainWindow):
         self.chk_auto_summon.setChecked(getattr(self.config, "auto_summon_enabled", True))
         self.chk_auto_summon.setToolTip("Автоматически призывать пешки в режиме Авто-пилот при наличии достаточной маны")
         self.chk_auto_summon.toggled.connect(self._on_auto_summon_toggled)
-        r_summon_btns.addWidget(self.chk_auto_summon)
+        r_summon_btns.addWidget(self.chk_auto_summon, 0, Qt.AlignmentFlag.AlignLeft)
+        ctrl_layout.addWidget(self.row_summon)
 
-        ctrl_layout.addLayout(r_summon_btns)
+        # Row 8: ABILITY CONTROLS.  Both are AUTO-mode only; the toggles let the
+        # user keep merging/summoning while holding an ability for a boss.
+        self.row_abilities = QWidget()
+        r_ability_btns = QVBoxLayout(self.row_abilities)
+        r_ability_btns.setContentsMargins(0, 0, 0, 0)
+        r_ability_btns.setSpacing(3)
+
+        self.chk_auto_hero_ability = ToggleSwitch("Авто-способность героя")
+        self.chk_auto_hero_ability.setObjectName("chk_auto_hero_ability")
+        self.chk_auto_hero_ability.setChecked(
+            getattr(self.config, "auto_hero_ability_enabled", True)
+        )
+        self.chk_auto_hero_ability.setToolTip(
+            "Автоматически нажимать способность героя (круглая кнопка справа внизу), "
+            "когда заряд доходит до 100%"
+        )
+        self.chk_auto_hero_ability.toggled.connect(self._on_auto_hero_ability_toggled)
+        r_ability_btns.addWidget(self.chk_auto_hero_ability, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.chk_auto_battle_spell = ToggleSwitch("Авто-заклинание")
+        self.chk_auto_battle_spell.setObjectName("chk_auto_battle_spell")
+        self.chk_auto_battle_spell.setChecked(
+            getattr(self.config, "auto_battle_spell_enabled", True)
+        )
+        self.chk_auto_battle_spell.setToolTip(
+            "Автоматически нажимать боевое заклинание (шестиугольник слева от "
+            "способности героя), когда оно готово"
+        )
+        self.chk_auto_battle_spell.toggled.connect(self._on_auto_battle_spell_toggled)
+        r_ability_btns.addWidget(self.chk_auto_battle_spell, 0, Qt.AlignmentFlag.AlignLeft)
+        ctrl_layout.addWidget(self.row_abilities)
+
+        # Row 9: CONTINUOUS AUTO-FARM
+        self.row_autofarm = QWidget()
+        r_autofarm_btns = QVBoxLayout(self.row_autofarm)
+        r_autofarm_btns.setContentsMargins(0, 0, 0, 0)
+        r_autofarm_btns.setSpacing(3)
+
+        self.chk_auto_farm = ToggleSwitch("Авто-вход в бой (фарм)")
+        self.chk_auto_farm.setObjectName("chk_auto_farm")
+        self.chk_auto_farm.setChecked(bool(getattr(self.config, "auto_farm_enabled", True)))
+        self.chk_auto_farm.setToolTip(
+            "Автоматический цикл боёв: в лобби нажимает «В бой», проводит матч и выходит из экрана наград"
+        )
+        self.chk_auto_farm.toggled.connect(self._on_auto_farm_toggled)
+        r_autofarm_btns.addWidget(self.chk_auto_farm, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.combo_farm_mode = QComboBox()
+        self.combo_farm_mode.setObjectName("combo_farm_mode")
+        self.combo_farm_mode.addItem("Кооп: Глава 6", FarmMode.COOP_CHAPTER_6.value)
+        self.combo_farm_mode.addItem("Кооп: Бесконечный", FarmMode.COOP_ENDLESS.value)
+        self.combo_farm_mode.addItem("PvP: Обычный бой", FarmMode.PVP.value)
+        current_farm_mode = getattr(self.config, "auto_farm_mode", FarmMode.COOP_CHAPTER_6.value)
+        farm_idx = self.combo_farm_mode.findData(current_farm_mode)
+        if farm_idx >= 0:
+            self.combo_farm_mode.setCurrentIndex(farm_idx)
+        if hasattr(self, "auto_farm"):
+            self.auto_farm.set_mode(self.combo_farm_mode.currentData())
+        self.combo_farm_mode.currentIndexChanged.connect(self._on_farm_mode_changed)
+        r_autofarm_btns.addWidget(self.combo_farm_mode)
+
+        row_limit = QHBoxLayout()
+        row_limit.setContentsMargins(0, 0, 0, 0)
+        lbl_limit = QLabel("Лимит боёв:")
+        lbl_limit.setStyleSheet("color: #9EABB8; font-size: 11px;")
+        self.spin_farm_max_matches = QSpinBox()
+        self.spin_farm_max_matches.setObjectName("spin_farm_max_matches")
+        self.spin_farm_max_matches.setRange(0, 999)
+        self.spin_farm_max_matches.setSpecialValueText("∞ (без лимита)")
+        self.spin_farm_max_matches.setValue(int(getattr(self.config, "auto_farm_max_matches", 0) or 0))
+        self.spin_farm_max_matches.valueChanged.connect(self._on_farm_max_matches_changed)
+        row_limit.addWidget(lbl_limit)
+        row_limit.addWidget(self.spin_farm_max_matches)
+        r_autofarm_btns.addLayout(row_limit)
+
+        self.lbl_farm_status = QLabel("Фарм: выключен")
+        self.lbl_farm_status.setStyleSheet("color: #888888; font-size: 10px; margin-left: 4px;")
+        r_autofarm_btns.addWidget(self.lbl_farm_status, 0, Qt.AlignmentFlag.AlignLeft)
+        ctrl_layout.addWidget(self.row_autofarm)
 
         side_layout.addWidget(grp_ctrl)
         side_layout.addStretch()
 
+        # Settings entry point.  Secondary buttons were moved here to keep the
+        # match controls visible without scrolling.
+        self.btn_settings = QPushButton("НАСТРОЙКИ")
+        self.btn_settings.setObjectName("btn_settings")
+        self.btn_settings.setToolTip("Оформление, набор кнопок, захват и источник доски (Ctrl+,)")
+        self.btn_settings.clicked.connect(lambda: self._open_settings(TAB_APPEARANCE))
+        side_layout.addWidget(self.btn_settings)
+
         # Bottom Security Lock Badge
         self.lbl_locked = QLabel("[LOCKED] Passive observation")
-        self.lbl_locked.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_locked.setProperty("class", "glass-footer")
-        side_layout.addWidget(self.lbl_locked)
+        self.lbl_locked.setVisible(False)
 
         sidebar_scroll.setWidget(sidebar_content)
         sidebar_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -945,6 +1790,25 @@ class MainWindow(QMainWindow):
         outer_layout = QVBoxLayout(self.left_sidebar)
         outer_layout.setContentsMargins(0, 0, 0, 0)
         outer_layout.addWidget(sidebar_scroll)
+
+        # Everything below can be hidden from Settings -> Кнопки.
+        self._toggle_widgets = {
+            "calibration": self.btn_calibration,
+            "dataset": self.btn_dataset,
+            "frame": self.btn_save_raw,
+            "replay": self.btn_open_replay_ctrl,
+            "scan": self.btn_scan_assets,
+            "hud": self.row_hud,
+            "merge": self.row_merge,
+            "summon": self.row_summon,
+            "abilities": self.row_abilities,
+            "autofarm": self.row_autofarm,
+        }
+        # Rows collapse only when all of their members are hidden.
+        self._toggle_rows = {
+            "dataset_row": (self.row_dataset_calib, ("calibration", "dataset")),
+            "tools_row": (self.row_tools, ("frame", "replay", "scan")),
+        }
 
         self.main_splitter.addWidget(self.left_sidebar)
 
@@ -961,7 +1825,12 @@ class MainWindow(QMainWindow):
         self.preview_widget = GamePreviewWidget(self.center_container)
         self.preview_widget.set_external_recommendation_source(True)
         self.preview_widget.set_calibration(self.config.calibration)
+        self.preview_widget.set_tactical_overlay_enabled(True)
+        # One artwork for both the idle canvas and the video poster, so the two
+        # states never disagree.
+        self.preview_widget.set_backdrop(self._resolve_background_poster_path())
         center_layout.addWidget(self.preview_widget, 1)
+
 
         # Minimal Floating Controls Bar for GAME VIEW mode
         self.floating_game_view_bar = QFrame(self.center_container)
@@ -1131,11 +2000,19 @@ class MainWindow(QMainWindow):
 
         self.right_tabs.addTab(tab_match, "MATCH")
 
-        # TAB 3: DEBUG (Including CAPTURE SOURCE Diagnostic Table)
+        # Tab 3: DEBUG (Including CAPTURE SOURCE Diagnostic Table)
         tab_debug = QWidget()
         t3_layout = QVBoxLayout(tab_debug)
         t3_layout.setContentsMargins(6, 6, 6, 6)
         t3_layout.setSpacing(6)
+
+        # All interactive knobs live in Settings now; DEBUG stays diagnostic.
+        self.btn_debug_settings = QPushButton("НАСТРОЙКИ")
+        self.btn_debug_settings.setToolTip(
+            "Оформление, набор кнопок, режим захвата и источник доски (Ctrl+,)"
+        )
+        self.btn_debug_settings.clicked.connect(lambda: self._open_settings(TAB_SOURCE))
+        t3_layout.addWidget(self.btn_debug_settings)
 
         # Performance Metrics
         grp_perf = self._create_section_frame("PERFORMANCE FPS")
@@ -1145,10 +2022,10 @@ class MainWindow(QMainWindow):
         self.lbl_fps_preview = self._add_info_row(gp_layout, "Preview FPS:", "0.0")
         self.lbl_fps_vision = self._add_info_row(gp_layout, "Vision FPS:", "0.0")
         self.lbl_fps_ai = self._add_info_row(gp_layout, "AI FPS:", "0.0")
-        self.lbl_fps_db = self._add_info_row(gp_layout, "Database FPS:", "0.0")
+        self.lbl_fps_db = self._add_info_row(gp_layout, "DB Recorder:", "0.0 rec/s")
         self.lbl_perf_latency = self._add_info_row(gp_layout, "Latency:", "0.0 ms")
         self.lbl_perf_drops = self._add_info_row(gp_layout, "Frame Drops:", "0")
-        self.lbl_perf_backlog = self._add_info_row(gp_layout, "Backlog:", "0")
+        self.lbl_perf_backlog = self._add_info_row(gp_layout, "DB Backlog:", "0 (OK)")
         t3_layout.addWidget(grp_perf)
 
         # CAPTURE SOURCE Section
@@ -1157,34 +2034,12 @@ class MainWindow(QMainWindow):
         gcs_layout.setSpacing(2)
         self.lbl_cs_mode = self._add_info_row(gcs_layout, "Mode:", "REAL GAME")
         self.lbl_cs_target = self._add_info_row(gcs_layout, "Target:", "Rush Royale")
-        self.lbl_cs_process = self._add_info_row(gcs_layout, "Process:", "WinRR.exe")
+        self.lbl_cs_process = self._add_info_row(gcs_layout, "Process:", "None")
         self.lbl_cs_thwnd = self._add_info_row(gcs_layout, "Target HWND:", "0")
         self.lbl_cs_tpid = self._add_info_row(gcs_layout, "Target PID:", "0")
         self.lbl_cs_ahwnd = self._add_info_row(gcs_layout, "Assistant HWND:", "0")
         self.lbl_cs_valid = self._add_info_row(gcs_layout, "Target Valid:", "YES")
         self.lbl_cs_backend = self._add_info_row(gcs_layout, "Backend:", "DXGI")
-
-        # Interactive Backend Selection
-        row_backend_select = QWidget()
-        rbs_layout = QHBoxLayout(row_backend_select)
-        rbs_layout.setContentsMargins(2, 1, 2, 1)
-        lbl_bs = QLabel("Режим захвата:")
-        lbl_bs.setStyleSheet("font-size: 11px; color: #9FA7B3;")
-        rbs_layout.addWidget(lbl_bs)
-        rbs_layout.addStretch()
-        self.combo_capture_backend = QComboBox()
-        self.combo_capture_backend.addItem("AUTO (Рекомендуется)", "AUTO")
-        self.combo_capture_backend.addItem("DXGI (Ультра FPS 70+)", "DXGI")
-        self.combo_capture_backend.addItem("PrintWindow (Изоляция/Стрим)", "PrintWindow")
-        self.combo_capture_backend.setStyleSheet("font-size: 11px; padding: 1px 4px;")
-        cur_backend = getattr(self.config, "capture_backend", "AUTO")
-        for idx in range(self.combo_capture_backend.count()):
-            if self.combo_capture_backend.itemData(idx) == cur_backend:
-                self.combo_capture_backend.setCurrentIndex(idx)
-                break
-        self.combo_capture_backend.currentIndexChanged.connect(self._on_capture_backend_changed)
-        rbs_layout.addWidget(self.combo_capture_backend)
-        gcs_layout.addWidget(row_backend_select)
 
         self.lbl_cs_recursive = self._add_info_row(gcs_layout, "Recursive:", "NO")
         self.lbl_cs_desktop = self._add_info_row(gcs_layout, "Desktop Capture:", "NO")
@@ -1208,6 +2063,9 @@ class MainWindow(QMainWindow):
         gudi_layout = QVBoxLayout(grp_udi)
         gudi_layout.setSpacing(4)
 
+        # Board source status (direct Unity memory reader).
+        self.lbl_board_source = self._add_info_row(gudi_layout, "Источник:", "Память (Direct Memory)")
+
         self.table_unit_inspect = QTableWidget(15, 8)
         self.table_unit_inspect.cellDoubleClicked.connect(self._label_board_cell)
         self.table_unit_inspect.setToolTip("Double-click a cell to label its unit")
@@ -1219,12 +2077,17 @@ class MainWindow(QMainWindow):
         # remains available in the row tooltip, while squeezing all eight
         # columns into the panel made the table unreadable.
         header = self.table_unit_inspect.horizontalHeader()
-        for column in range(5):
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.table_unit_inspect.setColumnWidth(0, 36)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.table_unit_inspect.setColumnWidth(2, 40)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.table_unit_inspect.setColumnWidth(3, 38)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.table_unit_inspect.setColumnWidth(4, 46)
         for column in range(5, 8):
             self.table_unit_inspect.setColumnHidden(column, True)
-        for column, width in enumerate((36, 78, 36, 40, 46)):
-            self.table_unit_inspect.setColumnWidth(column, width)
         self.table_unit_inspect.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.table_unit_inspect.verticalHeader().setDefaultSectionSize(24)
         self.table_unit_inspect.setMinimumHeight(300)
@@ -1253,8 +2116,10 @@ class MainWindow(QMainWindow):
             "CONFIDENCE": "Надёжность распознавания текущих данных (0–100%), а не шанс победы.",
             "DANGER": "Оценка угрозы по числу, плотности и близости врагов на дорожке (0–100%).",
             "BOARD": "Занятые клетки поля из 15.",
-            "WAVE": "Распознанный босс/волна и таймер.",
-            "MANA": "Текущее значение маны из OCR HUD.",
+            "WAVE": "Номер волны из памяти клиента (N / всего).",
+            "MANA": "Текущее значение маны (память клиента, иначе OCR HUD).",
+            "TIMER": "Таймер раунда из памяти клиента (бесконечный режим / PVE).",
+            "DPS": "Текущий суммарный урон в секунду по доске (из памяти всплывающих цифр урона).",
             "HERO": "Распознанный герой.",
         }
         if title in metric_help:
@@ -1316,6 +2181,7 @@ class MainWindow(QMainWindow):
             self.floating_game_view_bar.setVisible(False)
             total = max(1, self.main_splitter.width())
             self.main_splitter.setSizes([int(total * 0.25), int(total * 0.55), int(total * 0.20)])
+        self._sync_background_layout()
 
     def _on_mode_selected(self, mode: AssistantMode) -> None:
         self.config.current_mode = mode
@@ -1350,25 +2216,80 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(
                     self,
                     "RECORDING START FAILED",
-                    "No WinRR.exe window is bound. Select the game window first.",
+                    "No game window is bound. Select the game window first "
+                    f"(accepted processes: {', '.join(getattr(self.config, 'target_process_names', ['winrr']))}).",
                 )
                 return
 
-            # Pre-flight check 2: Verify valid frame from buffer or live engine
+            # Pre-flight check 2: Verify valid frame from buffer or live engine.
+            # The live capture is a blocking OS call, so it runs on a worker:
+            # doing it here froze the whole window (no repaint, no emergency
+            # buttons) whenever DXGI/PrintWindow was slow.
             frame, _, _ = self.recorder.frame_buffer.get_latest_preview_frame()
-            if frame is None and self.latest_raw_frame is None:
-                frame, _ = self.recorder.capture.capture_frame()
-                if frame is None or frame.size == 0:
-                    QMessageBox.warning(
-                        self,
-                        "RECORDING START FAILED",
-                        "RECORDING START FAILED\n\nReason:\nNo valid game frame captured from WinRR.exe.\nPlease ensure Rush Royale is running and not minimized.",
-                    )
-                    return
+            if frame is None:
+                self._begin_start_preflight()
+                return
 
+            self._begin_recording()
+        except Exception as e:
+            logger.error(f"Failed to start recording: {e}", exc_info=True)
+            self._show_recording_error("Match Start", str(e), "STOPPED")
+
+    def _begin_start_preflight(self) -> None:
+        """Runs the first-frame capture off the GUI thread."""
+        if self._preflight_thread is not None and self._preflight_thread.is_alive():
+            return
+        self.btn_start.setEnabled(False)
+        self.btn_start.setText("ПРОВЕРКА…")
+        self._preflight_thread = threading.Thread(
+            target=self._run_start_preflight, name="StartPreflight", daemon=True
+        )
+        self._preflight_thread.start()
+
+    def _run_start_preflight(self) -> None:
+        frame = None
+        error = ""
+        try:
+            frame, _ = self.recorder.capture.capture_frame()
+        except Exception as exc:
+            error = str(exc)
+            logger.error("Start pre-flight capture failed: %s", exc, exc_info=True)
+        self.start_preflight_done.emit(frame, error)
+
+    @pyqtSlot(object, str)
+    def _on_start_preflight_done(self, frame, error: str) -> None:
+        self._preflight_thread = None
+        self.btn_start.setText("START")
+        self.btn_start.setEnabled(True)
+        # A STOP retry may still be draining after a failed finalization; do
+        # not start a second match on top of it.
+        if (
+            self._shutdown_thread is not None
+            or self._stop_thread is not None
+            or not self.isVisible()
+        ):
+            return
+        if frame is None or getattr(frame, "size", 0) == 0:
+            detail = f"\n\nBackend error:\n{error}" if error else ""
+            QMessageBox.warning(
+                self,
+                "RECORDING START FAILED",
+                "RECORDING START FAILED\n\nReason:\n"
+                "No valid game frame captured from the game window.\n"
+                "Please ensure Rush Royale is running and not minimized." + detail,
+            )
+            return
+        self._begin_recording()
+
+    def _begin_recording(self) -> None:
+        """Completes START once a frame is known to exist."""
+        try:
             # Pre-flight check 3: Verify SQLite database connectivity
             try:
-                self.db._get_connection()
+                # Closing explicitly matters: the connection used to be left to
+                # refcount GC, holding a WAL handle while the match started.
+                probe = self.db._get_connection()
+                probe.close()
             except Exception as db_err:
                 QMessageBox.critical(
                     self,
@@ -1379,12 +2300,16 @@ class MainWindow(QMainWindow):
 
             mid = self.session_service.start_match()
             self.match_start_time = time.time()
+            self._reset_match_view()
             self.btn_start.setEnabled(False)
             self.btn_pause.setEnabled(True)
             self.btn_stop.setEnabled(True)
             self.btn_gv_pause.setEnabled(True)
             self.btn_gv_stop.setEnabled(True)
             self._update_real_game_pipeline_state()
+            # Capture just went live: without this the first second of the
+            # match was painted at the 10 FPS idle cadence.
+            self._sync_preview_timer()
             logger.info(f"Match recording successfully initiated: {mid}")
             if self.video_bg is not None:
                 # The live game frame covers the preview; pause decoding to keep
@@ -1393,6 +2318,33 @@ class MainWindow(QMainWindow):
         except Exception as e:
             logger.error(f"Failed to start recording: {e}", exc_info=True)
             self._show_recording_error("Match Start", str(e), "STOPPED")
+
+    def _reset_match_view(self) -> None:
+        """Clears per-match panels so a new match never shows the old one.
+
+        The recommendation card, AI-agreement counters and the action list were
+        only ever written, never reset, so match B opened with match A's BEST
+        MOVE, its agreement percentage and its merge history.
+        """
+        self._last_preview_frame_time = 0.0
+        self._shadow_compared_count = 0
+        self._shadow_agreement_count = 0
+        self._last_explanation = None
+        self._last_recommendations = []
+        self._last_shadow_status = "WAITING FOR VALID STATE"
+        self.lbl_rec_action.setText("SHADOW AI:\n  Waiting for a stable game state")
+        self.lbl_rec_conf.setText("Status: WAITING FOR VALID STATE")
+        self.lbl_rec_why.setText("Why:\n  The panel will update when the board and HUD are stable.")
+        self.lbl_rec_alts.setText("Alternatives:\n  - Waiting for verified data")
+        self.lbl_player_move.setText("Player: Waiting for move...")
+        self.lbl_ai_match.setText("AI Match: N/A")
+        self.lbl_power_diff.setText("Heuristic score difference: N/A")
+        if hasattr(self, "list_actions"):
+            self.list_actions.clear()
+        if hasattr(self, "preview_widget"):
+            self.preview_widget.set_active_recommendation(None)
+            self.preview_widget.clear_frame()
+        self._refresh_observation_statistics()
 
     def _pause_recording(self) -> None:
         try:
@@ -1410,8 +2362,55 @@ class MainWindow(QMainWindow):
             self._show_recording_error("Pause/Resume", str(e), "CONTINUES")
 
     def _stop_recording(self) -> None:
+        """Runs the bounded stop on a worker thread.
+
+        `finish_match()` joins the capture/vision/AI workers (5 s) and waits up
+        to 20 s for the SQLite queue, so on the GUI thread STOP froze the whole
+        window - including the emergency buttons - with no feedback.  The
+        buttons now switch to STOPPING immediately and the result arrives as a
+        signal.
+        """
+        if hasattr(self, "_apply_merge_mode"):
+            self._apply_merge_mode(MergeMode.MANUAL)
+        if self._stop_thread is not None and self._stop_thread.is_alive():
+            return
+        self._stop_thread = None
+        self.btn_start.setEnabled(False)
+        self.btn_pause.setEnabled(False)
+        self.btn_stop.setEnabled(False)
+        self.btn_gv_pause.setEnabled(False)
+        self.btn_gv_stop.setEnabled(False)
+        self.btn_stop.setText("STOPPING…")
+        self.btn_gv_stop.setText("STOPPING…")
+        self.preview_widget.set_recording_status(active=False)
+        thread = threading.Thread(target=self._finish_match_worker, name="MatchStop", daemon=True)
+        self._stop_thread = thread
+        thread.start()
+
+    def _finish_match_worker(self) -> None:
+        """Worker half of STOP; never touches Qt widgets directly."""
+        summary = None
+        error = None
         try:
             summary = self.session_service.finish_match(result="UNKNOWN") or {}
+        except Exception as exc:
+            error = exc
+            logger.error(f"Failed to stop recording: {exc}", exc_info=True)
+        self.stop_finished.emit(error is None, summary, error)
+
+    @pyqtSlot(bool, object, object)
+    def _on_stop_finished(self, ok: bool, summary, error) -> None:
+        self._stop_thread = None
+        self.latest_game_state = None
+        self.latest_raw_frame = None
+        self._last_recommendations = []
+        if hasattr(self, "preview_widget"):
+            self.preview_widget.set_active_recommendation(None)
+            self.preview_widget.clear_frame()
+        self.btn_stop.setText("STOP")
+        self.btn_gv_stop.setText("STOP")
+        if ok:
+            summary = summary or {}
             self.btn_start.setEnabled(True)
             self.btn_pause.setEnabled(False)
             self.btn_stop.setEnabled(False)
@@ -1420,27 +2419,51 @@ class MainWindow(QMainWindow):
             self.btn_pause.setText("PAUSE")
             self.btn_gv_pause.setText("PAUSE")
             self._update_real_game_pipeline_state()
-
-            # Update preview badge
+            # Back to the idle cadence immediately, not on the next 1 s tick.
+            self._sync_preview_timer()
             self.preview_widget.set_recording_status(active=False)
             if self.video_bg is not None and bool(getattr(self.config, "background_video", True)):
                 self.video_bg.set_active(True)
 
-            # Requirement 17: Show RECORDING COMPLETE dialog
-            QMessageBox.information(
-                self,
-                "RECORDING COMPLETE",
-                f"RECORDING COMPLETE\n\n"
-                f"Actions: {summary.get('actions', 0)}\n"
-                f"Duration: {summary.get('duration', '00:00')}\n"
-                f"States: {summary.get('states', 0)}\n"
-                f"Screenshots: {summary.get('screenshots', 0)}\n"
-                f"Replay: {summary.get('replay_status', 'READY')}\n\n"
-                f"Match recording persisted to SQLite database.",
-            )
-        except Exception as e:
-            logger.error(f"Failed to stop recording: {e}", exc_info=True)
-            self._show_recording_error("Match Stop", str(e), "STOPPED")
+            # Requirement 17: Show RECORDING COMPLETE dialog.  During a close
+            # the main window is already hidden behind the shutdown splash;
+            # a modal box there would cover the splash and keep the app alive.
+            if self._shutdown_thread is None and self.isVisible():
+                QMessageBox.information(
+                    self,
+                    "RECORDING COMPLETE",
+                    f"RECORDING COMPLETE\n\n"
+                    f"Actions: {summary.get('actions', 0)}\n"
+                    f"Duration: {summary.get('duration', '00:00')}\n"
+                    f"States: {summary.get('states', 0)}\n"
+                    f"Screenshots: {summary.get('screenshots', 0)}\n"
+                    f"Replay: {summary.get('replay_status', 'READY')}\n\n"
+                    f"Match recording persisted to SQLite database.",
+                )
+            return
+
+        # A failed flush is not a live match.  Do not leave the panel
+        # looking like recording continues: disable PAUSE, keep STOP for a
+        # retry, and leave START disabled until the retry succeeds.
+        try:
+            self.btn_pause.setEnabled(False)
+            self.btn_gv_pause.setEnabled(False)
+            self.btn_stop.setEnabled(True)
+            self.btn_gv_stop.setEnabled(True)
+            self.btn_pause.setText("PAUSE")
+            self.btn_gv_pause.setText("PAUSE")
+            self.preview_widget.set_recording_status(active=False)
+            self._update_real_game_pipeline_state()
+        except Exception:
+            logger.debug("Could not reset the stop buttons after a failed stop", exc_info=True)
+        # During a close the window is already hidden behind the shutdown
+        # splash: a modal "RECORDING ERROR" covered it and, worse, its RETRY
+        # could start a second stop_recording() while the shutdown worker was
+        # draining the same match.
+        if self._shutdown_thread is None and self.isVisible():
+            self._show_recording_error("Match Stop", str(error), "STOPPED")
+        else:
+            logger.error(f"Match stop failed during shutdown: {error}")
 
     def _show_recording_error(self, component: str, error_msg: str, recording_state: str) -> None:
         """Displays non-fatal RECORDING ERROR dialog."""
@@ -1454,9 +2477,12 @@ class MainWindow(QMainWindow):
             f"Recording state:\n{recording_state}"
         )
         btn_retry = msg_box.addButton("RETRY", QMessageBox.ButtonRole.ActionRole)
-        btn_ok = msg_box.addButton("OK", QMessageBox.ButtonRole.AcceptRole)
+        if self._shutdown_thread is not None or not self.isVisible():
+            # Closing: a retry here would race the shutdown drain.
+            btn_retry.setEnabled(False)
+        msg_box.addButton("OK", QMessageBox.ButtonRole.AcceptRole)
         msg_box.exec()
-        if msg_box.clickedButton() == btn_retry:
+        if msg_box.clickedButton() is btn_retry and btn_retry.isEnabled():
             if component == "Match Start":
                 self._start_recording()
             elif component == "Match Stop":
@@ -1464,32 +2490,56 @@ class MainWindow(QMainWindow):
 
     def _open_calibration(self) -> None:
         """Opens CalibrationDialog safely without crashing or duplicate windows."""
-        if self._calibration_open:
+        if getattr(self.config, "merge_mode", MergeMode.MANUAL) != MergeMode.MANUAL:
+            self._apply_merge_mode(MergeMode.MANUAL)
+        if CalibrationDialogManager.is_open():
             return
-        self._calibration_open = True
         def _on_calib_saved():
             if hasattr(self.recorder, "detector") and hasattr(self.recorder.detector, "update_calibration"):
                 self.recorder.detector.update_calibration(self.config.calibration)
             self.preview_widget.set_calibration(self.config.calibration)
 
+        CalibrationDialogManager.open_calibration(
+            self.config,
+            current_frame=self.latest_raw_frame,
+            parent=self,
+            on_saved=_on_calib_saved,
+        )
+
+    def _open_autolabel(self) -> None:
+        """Offline labeling over already recorded frames, then live templates reload."""
+        from ui.autolabel_dialog import AutoLabelDialog
+
+        dlg = AutoLabelDialog(self.config, self)
+        dlg.exec()
         try:
-            CalibrationDialogManager.open_calibration(
-                self.config,
-                current_frame=self.latest_raw_frame,
-                parent=self,
-                on_saved=_on_calib_saved,
-            )
-        finally:
-            self._calibration_open = False
+            self.dataset_manager.reload_unit_templates()
+            with self.recorder._state_lock:
+                self.recorder.detector.reset_cache()
+        except Exception:
+            logger.exception("Could not refresh unit templates after autolabel")
 
     def _label_board_cell(self, row, column):
+        """Label the unit shown in table `row` (double-click), not board index `row`."""
         if self.latest_game_state is None or self.latest_raw_frame is None:
             return
-        cell = self.latest_game_state.board.cells[row]
-        if cell.bbox is None:
+        # The table lists DETECTIONS, so row 3 is not board cell index 3
+        # (which is A4).  Mapping through the detection keeps the crop and the
+        # saved label on the unit the user actually double-clicked.
+        detections = list(self.latest_game_state.unit_detections or [])
+        if not (0 <= row < len(detections)):
+            return
+        label = getattr(detections[row], "cell", "") or ""
+        board = getattr(self.latest_game_state, "board", None)
+        cell = board.get_cell_by_label(label) if (board is not None and label) else None
+        if cell is None or cell.bbox is None:
             return
         x, y, w, h = cell.bbox
-        crop = self.latest_raw_frame[max(0,y):max(0,y)+h, max(0,x):max(0,x)+w].copy()
+        # `max(0, x) + w` shifted the right/bottom edge inward when the cell
+        # started off-frame, cropping the wrong part of the board.
+        x0, y0 = max(0, int(x)), max(0, int(y))
+        x1, y1 = max(0, int(x) + int(w)), max(0, int(y) + int(h))
+        crop = self.latest_raw_frame[y0:y1, x0:x1].copy()
         if crop.size == 0:
             return
         dlg = LabelingDialog(crop, self.dataset_manager, cell.label, self)
@@ -1497,7 +2547,6 @@ class MainWindow(QMainWindow):
                           "cell": cell.label, "frame_id": self.latest_game_state.frame_id}
         if dlg.exec():
             with self.recorder._state_lock:
-                self.recorder.detector.unit_detector.set_custom_templates(self.dataset_manager.labeled_templates)
                 self.recorder.detector.reset_cache()
 
     def _capture_dataset_snapshot(self) -> None:
@@ -1505,7 +2554,11 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Dataset", "No live frame available.")
             return
         try:
-            res = self.dataset_manager.capture_review_snapshot(self.latest_raw_frame, self.latest_game_state)
+            res = self.dataset_manager.capture_review_snapshot(
+                self.latest_raw_frame,
+                self.latest_game_state,
+                match_id=self.recorder.current_match_id or "",
+            )
         except Exception as exc:
             logger.exception("Dataset capture failed")
             QMessageBox.critical(self, "Dataset Capture Failed", str(exc))
@@ -1547,6 +2600,8 @@ class MainWindow(QMainWindow):
             logger.error(f"Error toggling debug overlay: {e}", exc_info=True)
 
     def _open_window_picker(self) -> None:
+        if getattr(self.config, "merge_mode", MergeMode.MANUAL) != MergeMode.MANUAL:
+            self._apply_merge_mode(MergeMode.MANUAL)
         dlg = WindowPickerDialog(self.recorder.capture, self)
         if dlg.exec():
             if dlg.selected_hwnd:
@@ -1562,11 +2617,9 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def _on_asset_scan_completed(self, summary: dict) -> None:
-        try:
-            if hasattr(self.recorder, "detector") and hasattr(self.recorder.detector, "unit_detector"):
-                self.recorder.detector.unit_detector.reload_reference_library()
-        except Exception as e:
-            logger.debug(f"Error reloading reference library: {e}")
+        # Image pawn recognition is removed: there is no reference library
+        # to reload after a scan; pawn identity comes from memory.
+        return
 
     def _set_debug_level(self, level: DebugLevel) -> None:
         self.preview_widget.set_debug_level(level)
@@ -1582,10 +2635,42 @@ class MainWindow(QMainWindow):
             button.blockSignals(False)
 
     # ----------------------------------------------------
-    # 30 FPS DECOUPLED PREVIEW TICK
+    # DECOUPLED PREVIEW TICK
     # ----------------------------------------------------
+    def _sync_preview_timer(self) -> None:
+        """Matches the preview timer to whether capture can produce frames."""
+        timer = getattr(self, "preview_timer", None)
+        if timer is None:
+            return
+        recorder = getattr(self, "recorder", None)
+        recording = bool(getattr(recorder, "is_running", False))
+        interval = preview_interval(recording)
+        # A coarse timer lets the OS batch wakeups; only live capture needs the
+        # precise 16 ms cadence.
+        timer_type = Qt.TimerType.PreciseTimer if recording else Qt.TimerType.CoarseTimer
+        # Order matters: `setInterval()` restarts a running timer immediately,
+        # so setting it first re-armed the timer with the OLD type and only the
+        # NEXT start picked up the new one - capture ran coarse and idle ran
+        # precise, exactly backwards.  Type first, then the period.
+        if timer.timerType() != timer_type:
+            timer.setTimerType(timer_type)
+        if timer.interval() != interval:
+            timer.setInterval(interval)
+
     def _on_preview_tick(self) -> None:
-        if self.feed_paused:
+        """Pull the newest captured frame and paint it.
+
+        Wrapped like the recorder slots: PyQt6 terminates the process on an
+        unhandled exception in a timer slot, and one bad frame must not close
+        the app mid-match.
+        """
+        try:
+            self._on_preview_tick_impl()
+        except Exception:
+            logger.exception("Preview tick failed; continuing with the next frame")
+
+    def _on_preview_tick_impl(self) -> None:
+        if hasattr(self, "recorder") and self.recorder.is_paused:
             return
 
         frame, frame_id, _ = self.recorder.frame_buffer.get_latest_preview_frame()
@@ -1594,8 +2679,13 @@ class MainWindow(QMainWindow):
         if frame_id == self._last_preview_frame_id:
             return
         self._last_preview_frame_id = frame_id
+        self._last_preview_frame_time = time.time()
 
-        self.latest_raw_frame = frame.copy()
+        # The buffer stores the latest capture and never mutates it; set_frame()
+        # owns its own copy (bgr_to_qimage -> QImage.copy), so keeping the
+        # buffer reference here avoids a full-width 1080p copy every frame on
+        # the GUI thread -- a ~0.3-0.5 ms per-frame saving at 60 FPS.
+        self.latest_raw_frame = frame
         self._preview_frames_count += 1
 
         now = time.time()
@@ -1620,10 +2710,53 @@ class MainWindow(QMainWindow):
             screen_state=screen_state,
         )
 
+    def _refresh_capture_error_banner(self) -> None:
+        """
+        Pushes the capture engine's failure state into the preview.
+
+        A missing feed must never look like a live one.  While recording, two
+        seconds without a new frame surfaces the engine's own error text (or a
+        stall notice) on the preview canvas.
+        """
+        capture = getattr(self.recorder, "capture", None)
+        if capture is None or not getattr(self.recorder, "is_running", False):
+            self.preview_widget.set_capture_error(None)
+            return
+
+        if hasattr(self.recorder, "is_video_capture_dormant") and self.recorder.is_video_capture_dormant():
+            self.preview_widget.set_capture_error(None)
+            return
+
+        now = time.time()
+        last_frame = self._last_preview_frame_time or self.match_start_time or now
+        stalled_seconds = now - last_frame
+        if stalled_seconds <= 2.0:
+            self.preview_widget.set_capture_error(None)
+            return
+
+        error = str(getattr(capture, "last_error_message", "") or "").strip()
+        backend = str(getattr(capture, "capture_backend", "") or "unknown backend")
+        self.preview_widget.set_capture_error(
+            error or f"No frames captured for {int(stalled_seconds)}s ({backend})."
+        )
+
     # ----------------------------------------------------
     # PERIODIC STATS & DIAGNOSTICS TICK (1.0s)
     # ----------------------------------------------------
     def _on_stats_tick(self) -> None:
+        """Refresh the 1 Hz diagnostics panels.
+
+        Same rule as the preview tick: a timer slot that raises takes the whole
+        process down, and this one touches a dozen recorder fields every second.
+        """
+        try:
+            self._on_stats_tick_impl()
+        except Exception:
+            logger.exception("Stats tick failed; keeping the previous values")
+
+    def _on_stats_tick_impl(self) -> None:
+        self._sync_preview_timer()
+        self._refresh_capture_error_banner()
         self._update_real_game_pipeline_state()
         self._refresh_observation_statistics()
 
@@ -1639,18 +2772,27 @@ class MainWindow(QMainWindow):
         self.lbl_fps_preview.setText(f"{self.preview_fps:.1f}")
         self.lbl_fps_vision.setText(f"{perf.get('vision_fps', 0.0):.1f}")
         self.lbl_fps_ai.setText(f"{perf.get('ai_fps', 0.0):.1f}")
-        self.lbl_fps_db.setText(f"{perf.get('db_fps', 0.0):.1f}")
+        self.lbl_fps_db.setText(f"{perf.get('db_fps', 0.0):.1f} rec/s")
         cap_ms = perf.get("capture_latency_ms", 0.0)
         ai_ms = perf.get("vision_latency_ms", 0.0) + perf.get("ai_latency_ms", 0.0)
         self.lbl_perf_latency.setText(f"{ai_ms:.1f} ms (Cap: {cap_ms:.1f} ms)")
         self.lbl_perf_drops.setText(f"{perf.get('frame_drops', 0)} (Vision skip)")
-        self.lbl_perf_backlog.setText(str(perf.get("frame_backlog", 0)))
+        backlog = perf.get("frame_backlog", 0)
+        self.lbl_perf_backlog.setText(f"{backlog} (OK)" if backlog <= 2 else f"{backlog} (Queue)")
+
+        # Memory board source: connection state, read cost, units seen.
+        if hasattr(self, "lbl_board_source") and hasattr(self.recorder, "board_source"):
+            try:
+                self.lbl_board_source.setText(self.recorder.board_source.status_text())
+            except Exception:
+                self.lbl_board_source.setText("ошибка статуса")
+
 
         # Update Capture Source Table
         cs = self.recorder.capture.get_capture_source_info()
         self.lbl_cs_mode.setText(cs.get("mode", "REAL GAME"))
         self.lbl_cs_target.setText(cs.get("target_title", "Rush Royale"))
-        self.lbl_cs_process.setText(cs.get("target_process", "WinRR.exe"))
+        self.lbl_cs_process.setText(cs.get("target_process", "None"))
         self.lbl_cs_thwnd.setText(str(cs.get("target_hwnd", 0)))
         self.lbl_cs_tpid.setText(str(cs.get("target_pid", 0)))
         self.lbl_cs_ahwnd.setText(str(cs.get("assistant_hwnd", 0)))
@@ -1669,9 +2811,16 @@ class MainWindow(QMainWindow):
             self.lbl_obs_area.setText(cs.get("frame_dimensions", "1920x1080"))
 
     def _update_real_game_pipeline_state(self) -> None:
+        """Refresh the pipeline pills and recording panel defensively."""
+        try:
+            self._update_real_game_pipeline_state_impl()
+        except Exception:
+            logger.exception("Pipeline state refresh failed; keeping the previous values")
+
+    def _update_real_game_pipeline_state_impl(self) -> None:
         diag = self.recorder.capture.get_diagnostics()
         target_bound = diag.get("target_hwnd", 0) != 0 and diag.get("target_process", "") != "None"
-        capture_running = self.recorder.is_running and not self.feed_paused
+        capture_running = self.recorder.is_running and not self.recorder.is_paused
         calibrated = bool(getattr(self.config, "calibration", None) and getattr(self.config.calibration, "mana_roi", None))
         observing = self.recorder.is_running
         learning = observing and diag.get("fps", 0) > 0
@@ -1692,7 +2841,6 @@ class MainWindow(QMainWindow):
             dur_str = f"{mins:02d}:{secs:02d}"
 
         if self.recorder.is_running:
-            events = self.recorder.actions_recorded_count
             if self.recorder.is_paused:
                 self.lbl_target_chip.setText("REAL • PAUSED")
                 self.lbl_target_chip.setStyleSheet(
@@ -1747,9 +2895,12 @@ class MainWindow(QMainWindow):
 
     def _set_pill_active(self, label: QLabel, is_active: bool) -> None:
         cls_name = "state-pill-active" if is_active else "state-pill-inactive"
-        label.setProperty("class", cls_name)
-        label.style().unpolish(label)
-        label.style().polish(label)
+        # unpolish/polish rebuild the whole style of the widget; doing it on
+        # every refresh even when nothing changed cost ~1 ms per pill.
+        if label.property("class") != cls_name:
+            label.setProperty("class", cls_name)
+            label.style().unpolish(label)
+            label.style().polish(label)
         # Soft neon halo, matching the generated status-pill reference sheet.
         effect = label.graphicsEffect()
         if not isinstance(effect, QGraphicsDropShadowEffect):
@@ -1790,7 +2941,31 @@ class MainWindow(QMainWindow):
     # RECORDER THREAD WORKER CALLBACKS -> SLOTS
     # ----------------------------------------------------
     def _on_recorder_frame(self, state: GameState, frame: np.ndarray, fps: float) -> None:
-        self.frame_received.emit(state, frame, fps)
+        """Hand the newest frame to the GUI thread without queueing a backlog.
+
+        One signal per captured frame meant that a slow GUI thread (1080p paint
+        plus table updates) accumulated every 1080p frame in Qt's queue - tens
+        of MB per second and an ever-growing delay between capture and display.
+        Only the newest frame is worth painting, so it is stored and a single
+        `frame_ready` token is queued.
+        """
+        with self._frame_lock:
+            self._pending_frame = (state, frame, fps)
+            if self._frame_delivery_scheduled:
+                return
+            self._frame_delivery_scheduled = True
+        self.frame_ready.emit()
+
+    @pyqtSlot()
+    def _handle_frame_ready(self) -> None:
+        with self._frame_lock:
+            self._frame_delivery_scheduled = False
+            pending = self._pending_frame
+            self._pending_frame = None
+        if pending is None:
+            return
+        state, frame, fps = pending
+        self._handle_frame(state, frame, fps)
 
     def _on_recorder_action(self, action: ActionRecord) -> None:
         self.action_received.emit(action)
@@ -1798,8 +2973,13 @@ class MainWindow(QMainWindow):
     def _on_recorder_shadow(self, comp: ShadowComparison) -> None:
         self.shadow_received.emit(comp)
 
-    def _on_recorder_shadow_state(self, explanation: Optional[ShadowExplanation], status: str) -> None:
-        self.shadow_state_received.emit(explanation, status)
+    def _on_recorder_shadow_state(
+        self,
+        explanation: Optional[ShadowExplanation],
+        status: str,
+        recommendations: Optional[List[Any]] = None,
+    ) -> None:
+        self.shadow_state_received.emit(explanation, status, list(recommendations or []))
 
     @pyqtSlot(object, object, float)
     def _handle_frame(self, state: GameState, frame: np.ndarray, fps: float) -> None:
@@ -1809,46 +2989,124 @@ class MainWindow(QMainWindow):
         except Exception:
             logger.exception("Frame UI update failed; continuing with the next frame")
 
+    @staticmethod
+    def _set_metric(label: QLabel, text: str, *, known: bool) -> None:
+        """Write a metric label, re-polishing only when its class changes.
+
+        The six HUD metrics used to call unpolish/polish on EVERY vision frame,
+        which rebuilds each label's style even when nothing about it changed.
+        """
+        cls_name = "metric-value" if known else "metric-unknown"
+        if label.text() != text:
+            label.setText(text)
+        if label.property("class") != cls_name:
+            label.setProperty("class", cls_name)
+            label.style().unpolish(label)
+            label.style().polish(label)
+
     def _handle_frame_impl(self, state: GameState, frame: np.ndarray, fps: float) -> None:
         self.latest_game_state = state
 
         # STRICT ZERO FALSE DATA RULE
-        if state.wave is not None:
+        wave_is_clock = isinstance(state.wave, str) and ":" in state.wave
+        if state.wave is not None and not wave_is_clock:
             wave_text = str(int(state.wave)) if isinstance(state.wave, float) and state.wave.is_integer() else str(state.wave)
-            self.lbl_wave.setText(wave_text)
-            self.lbl_wave.setProperty("class", "metric-value")
+            total = getattr(state, "wave_total", None)
+            if total:
+                wave_text = f"{wave_text} / {int(total)}"
+            self._set_metric(self.lbl_wave, wave_text, known=True)
         else:
-            self.lbl_wave.setText("UNKNOWN")
-            self.lbl_wave.setProperty("class", "metric-unknown")
+            self._set_metric(self.lbl_wave, "UNKNOWN", known=False)
 
         if state.mana is not None:
-            self.lbl_mana.setText(str(state.mana))
-            self.lbl_mana.setProperty("class", "metric-value")
+            self._set_metric(self.lbl_mana, str(state.mana), known=True)
         else:
-            self.lbl_mana.setText("UNKNOWN")
-            self.lbl_mana.setProperty("class", "metric-unknown")
+            self._set_metric(self.lbl_mana, "UNKNOWN", known=False)
 
-        self.lbl_board.setText(f"{state.occupied_cells_count} / 15")
-        danger = state.danger_level if state.danger_level is not None else 0.0
-        self.lbl_danger.setText(f"{int(danger * 100)}%")
-
-        if state.hero is not None and state.hero != "UNKNOWN":
-            self.lbl_hero.setText(state.hero)
-            self.lbl_hero.setProperty("class", "metric-value")
+        timer_text = str(getattr(state, "time_left", "") or "").lstrip(".").strip()
+        if timer_text:
+            self._set_metric(self.lbl_timer, timer_text, known=True)
         else:
-            self.lbl_hero.setText("UNKNOWN")
-            self.lbl_hero.setProperty("class", "metric-unknown")
+            self._set_metric(self.lbl_timer, "UNKNOWN", known=False)
+
+        if getattr(state, "damage_rate", None) is not None:
+            dr = float(state.damage_rate)
+            if dr >= 1_000_000:
+                dps_str = f"{dr / 1_000_000:.1f}M"
+            elif dr >= 1_000:
+                dps_str = f"{dr / 1_000:.0f}K"
+            else:
+                dps_str = f"{dr:.0f}"
+            self._set_metric(self.lbl_dps, dps_str, known=True)
+        else:
+            self._set_metric(self.lbl_dps, "UNKNOWN", known=False)
+
+        if hasattr(self, "lbl_obs_dps"):
+            if getattr(state, "damage_rate", None) is not None:
+                hits = int(getattr(state, "damage_rate_hits", 0) or 0)
+                self.lbl_obs_dps.setText(f"{state.damage_rate:,.0f} / с ({hits} хитов)")
+            else:
+                self.lbl_obs_dps.setText("—")
+
+        if hasattr(self, "lbl_obs_enemy_hp"):
+            if getattr(state, "enemy_hp_total", None) is not None:
+                vis = int(getattr(state, "enemy_hp_visible", 0) or 0)
+                dmg = float(getattr(state, "enemy_hp_damage", 0.0) or 0.0)
+                self.lbl_obs_enemy_hp.setText(f"{state.enemy_hp_total:,.0f} ({vis} на поле, урон: {dmg:,.0f})")
+            else:
+                self.lbl_obs_enemy_hp.setText("—")
+
+        # The memory source can report a board with a different grid from the
+        # 3x5 default; showing a hard-coded "/ 15" then lied about the capacity.
+        total_cells = int(getattr(state.board, "total_cells", 15) or 15)
+        self.lbl_board.setText(f"{state.occupied_cells_count} / {total_cells}")
+        if bool(getattr(state, "danger_known", False)):
+            danger = state.danger_level if state.danger_level is not None else 0.0
+            self._set_metric(self.lbl_danger, f"{int(danger * 100)}%", known=True)
+        else:
+            # The enemy track was never evaluated: 0 % would claim "no danger"
+            # for a value nobody measured.
+            self._set_metric(self.lbl_danger, "UNKNOWN", known=False)
+
+        hero_name = state.hero if (state.hero and state.hero != "UNKNOWN") else ""
+        if getattr(state, "hero_ability_ready", None) is True:
+            hero_str = f"{hero_name} [ГОТОВО]" if hero_name else "ГОТОВО"
+            self._set_metric(self.lbl_hero, hero_str, known=True)
+        elif getattr(state, "my_hero_cooldown_sec", None) is not None:
+            cd = int(state.my_hero_cooldown_sec)
+            pct = f" ({int(state.hero_ability_charge * 100)}%)" if state.hero_ability_charge is not None else ""
+            hero_str = f"{hero_name} {cd}с{pct}".strip()
+            self._set_metric(self.lbl_hero, hero_str, known=True)
+        elif hero_name:
+            self._set_metric(self.lbl_hero, hero_name, known=True)
+        else:
+            self._set_metric(self.lbl_hero, "UNKNOWN", known=False)
+
+        if hasattr(self, "lbl_opp_mana"):
+            opp_m = getattr(state, "opponent_mana", None)
+            if opp_m is not None:
+                self._set_metric(self.lbl_opp_mana, str(opp_m), known=True)
+            else:
+                self._set_metric(self.lbl_opp_mana, "—", known=False)
+
+        if hasattr(self, "lbl_opp_hero"):
+            opp_ready = getattr(state, "opponent_hero_ready", None)
+            opp_cd = getattr(state, "opponent_hero_cooldown_sec", None)
+            opp_ch = getattr(state, "opponent_hero_charge", None)
+            if opp_ready is True:
+                self._set_metric(self.lbl_opp_hero, "ГОТОВО!", known=True)
+            elif opp_cd is not None:
+                pct = f" ({int(opp_ch * 100)}%)" if opp_ch is not None else ""
+                self._set_metric(self.lbl_opp_hero, f"{int(opp_cd)}с{pct}", known=True)
+            else:
+                self._set_metric(self.lbl_opp_hero, "—", known=False)
 
         if state.overall_confidence > 0:
-            self.lbl_conf.setText(f"{int(state.overall_confidence * 100)}%")
-            self.lbl_conf.setProperty("class", "metric-value")
+            self._set_metric(
+                self.lbl_conf, f"{int(state.overall_confidence * 100)}%", known=True
+            )
         else:
-            self.lbl_conf.setText("UNKNOWN")
-            self.lbl_conf.setProperty("class", "metric-unknown")
-
-        for lbl in (self.lbl_wave, self.lbl_mana, self.lbl_hero, self.lbl_conf):
-            lbl.style().unpolish(lbl)
-            lbl.style().polish(lbl)
+            self._set_metric(self.lbl_conf, "UNKNOWN", known=False)
 
         # Shadow AI recommendations card
         exp = self._last_explanation
@@ -1886,12 +3144,12 @@ class MainWindow(QMainWindow):
 
         # Update Unit Detector Inspect Table
         if (
-            state.unit_detections
-            and hasattr(self, "table_unit_inspect")
+            hasattr(self, "table_unit_inspect")
             and state.frame_id != self._last_inspect_frame_id
         ):
             self._last_inspect_frame_id = state.frame_id
-            for i, det in enumerate(state.unit_detections[:15]):
+            detections = list(state.unit_detections or [])
+            for i, det in enumerate(detections[: self.table_unit_inspect.rowCount()]):
                 self.table_unit_inspect.setItem(i, 0, QTableWidgetItem(det.cell or "?"))
                 self.table_unit_inspect.setItem(i, 1, QTableWidgetItem(det.unit))
                 self.table_unit_inspect.setItem(i, 2, QTableWidgetItem(f"★{det.rank}" if det.rank > 0 else "-"))
@@ -1906,6 +3164,31 @@ class MainWindow(QMainWindow):
                 self.table_unit_inspect.item(i, 0).setToolTip(
                     f"Asset: {asset_short}\nMethod: {det.match_method}\nLibrary: {det.library_version}"
                 )
+            # Rows left over from the previous frame kept showing units that
+            # were no longer on the board (fewer detections, memory source
+            # disconnected, empty CV result).
+            for i in range(len(detections), self._last_inspect_count):
+                for column in range(self.table_unit_inspect.columnCount()):
+                    self.table_unit_inspect.setItem(i, column, QTableWidgetItem(""))
+            self._last_inspect_count = min(
+                len(detections), self.table_unit_inspect.rowCount()
+            )
+
+        # Update in-game overlay with fresh live state on every frame
+        if hasattr(self, "in_game_overlay"):
+            target_hwnd = getattr(getattr(self, "recorder", None), "capture", None)
+            target_hwnd = getattr(target_hwnd, "target_hwnd", 0)
+            calib = getattr(getattr(self, "recorder", None), "detector", None)
+            calib = getattr(calib, "calib", None) or getattr(self.config, "calibration", None)
+            viewport = getattr(getattr(getattr(self, "recorder", None), "detector", None), "last_viewport", None)
+            top_rec = self._last_recommendations[0] if getattr(self, "_last_recommendations", None) else None
+            self.in_game_overlay.update_tactical(
+                recommendation=top_rec,
+                state=state,
+                calib=calib,
+                target_hwnd=target_hwnd,
+                viewport_offset=viewport,
+            )
 
     @pyqtSlot(object)
     def _handle_action(self, action: ActionRecord) -> None:
@@ -1955,20 +3238,50 @@ class MainWindow(QMainWindow):
             self.lbl_power_diff.setText(f"Heuristic score difference: {diff_sign}{comp.power_difference:.1f}")
         self._refresh_observation_statistics()
 
-    @pyqtSlot(object, str)
-    def _handle_shadow_state(self, explanation: Optional[ShadowExplanation], status: str) -> None:
+    @pyqtSlot(object, str, object)
+    def _handle_shadow_state(
+        self,
+        explanation: Optional[ShadowExplanation],
+        status: str,
+        recommendations: Optional[List[Any]] = None,
+    ) -> None:
         """Receives a complete Shadow AI snapshot on the UI thread."""
         try:
-            self._handle_shadow_state_impl(explanation, status)
+            self._handle_shadow_state_impl(explanation, status, recommendations)
         except Exception as e:
             logger.exception("Shadow state UI update failed: %s", e)
 
-    def _handle_shadow_state_impl(self, explanation: Optional[ShadowExplanation], status: str) -> None:
+    def _handle_shadow_state_impl(
+        self,
+        explanation: Optional[ShadowExplanation],
+        status: str,
+        recommendations: Optional[List[Any]] = None,
+    ) -> None:
         self._last_explanation = explanation
         self._last_shadow_status = status or "WAITING FOR VALID STATE"
-        recommendations = getattr(self.recorder.shadow_ai, "last_recommendations", [])
-        top_rec = recommendations[0] if recommendations else None
+        # The rows arrive WITH the snapshot.  Reading
+        # `recorder.shadow_ai.last_recommendations` here described a different
+        # AI cycle than `explanation` (and the worker could replace the list
+        # mid-read): the card and the executed move disagreed.
+        recs = list(recommendations or [])
+        self._last_recommendations = recs
+        top_rec = recs[0] if recs else None
         self.preview_widget.set_active_recommendation(top_rec)
+
+        # Update in-game transparent HUD overlay directly over the game window
+        if hasattr(self, "in_game_overlay"):
+            target_hwnd = getattr(getattr(self, "recorder", None), "capture", None)
+            target_hwnd = getattr(target_hwnd, "target_hwnd", 0)
+            calib = getattr(getattr(self, "recorder", None), "detector", None)
+            calib = getattr(calib, "calib", None) or getattr(self.config, "calibration", None)
+            viewport = getattr(getattr(getattr(self, "recorder", None), "detector", None), "last_viewport", None)
+            self.in_game_overlay.update_tactical(
+                recommendation=top_rec,
+                state=self.latest_game_state,
+                calib=calib,
+                target_hwnd=target_hwnd,
+                viewport_offset=viewport,
+            )
 
         # Automated Action Execution (when enabled by user in AUTO mode)
         if (
@@ -1976,8 +3289,15 @@ class MainWindow(QMainWindow):
             and self.auto_controller.enabled
             and getattr(self.config, "merge_mode", MergeMode.MANUAL) == MergeMode.AUTO
             and self.latest_game_state is not None
+            and hasattr(self, "recorder")
+            and self.recorder.is_running
+            and not self.recorder.is_paused
+            and getattr(self, "_stop_thread", None) is None
         ):
             target_hwnd = getattr(self.recorder.capture, "target_hwnd", 0)
+            if not target_hwnd and hasattr(self.recorder.capture, "auto_bind_game_window"):
+                self.recorder.capture.auto_bind_game_window()
+                target_hwnd = getattr(self.recorder.capture, "target_hwnd", 0)
             calib = getattr(self.recorder.detector, "calib", None) or getattr(self.config, "calibration", None)
             viewport_offset = getattr(self.recorder.detector, "last_viewport", None)
 
@@ -1985,11 +3305,12 @@ class MainWindow(QMainWindow):
             rec_act = getattr(top_rec, "action_type", None)
             rec_act_val = getattr(rec_act, "value", str(rec_act) if rec_act else "")
 
-            # Check Auto-Summon:
-            # Executes if AI recommends SUMMON or if user checked chk_auto_summon and can_summon succeeds
-            auto_summon_checked = getattr(self, "chk_auto_summon", None) and self.chk_auto_summon.isChecked()
-            is_rec_summon = top_rec is not None and (
-                rec_act == PlayerActionType.SUMMON or rec_act_val.upper() == "SUMMON"
+            # Check Auto-Summon: the checkbox is the switch.  `is_rec_summon`
+            # used to override it, so an explicit SUMMON row kept clicking the
+            # spawn button after the user had turned auto-summon OFF.
+            auto_summon_checked = bool(
+                getattr(self, "chk_auto_summon", None) is not None
+                and self.chk_auto_summon.isChecked()
             )
 
             occupied_count = getattr(self.latest_game_state, "occupied_cells_count", 0)
@@ -2002,32 +3323,133 @@ class MainWindow(QMainWindow):
                 rec_act == PlayerActionType.MERGE or rec_act_val.upper() == "MERGE"
             )
             is_shaman_boost = is_rec_merge and (top_rec_unit or "").lower() == "shaman"
+            recommendations = recs
 
             action_executed = False
 
-            # Priority 1: Shaman boost merge is executed immediately
-            if is_shaman_boost:
-                can_exec, reason = self.auto_controller.can_merge(
-                    state=self.latest_game_state,
-                    recommendation=top_rec,
-                    target_hwnd=target_hwnd,
+            # Priority 0: abilities.  They are independent of merging, so a
+            # ready hero/spell fires even while the board is being merged.  One
+            # click per tick because `is_executing` is shared with merge and
+            # summon; the next AI tick (100 ms) presses the other one.  A `None`
+            # readiness is "not measured" and never becomes a blind click.
+            auto_hero_checked = bool(
+                getattr(self, "chk_auto_hero_ability", None) is not None
+                and self.chk_auto_hero_ability.isChecked()
+            )
+            auto_spell_checked = bool(
+                getattr(self, "chk_auto_battle_spell", None) is not None
+                and self.chk_auto_battle_spell.isChecked()
+            )
+            if (
+                auto_hero_checked
+                and getattr(self.latest_game_state, "hero_ability_ready", None) is True
+            ):
+                ok, _why = self.auto_controller.can_press_hero_ability(
+                    self.latest_game_state, target_hwnd
                 )
-                if can_exec and top_rec.source_cell and top_rec.target_cell:
+                if ok and self.auto_controller.execute_hero_ability_async(
+                    target_hwnd=target_hwnd,
+                    calib=calib,
+                    viewport_offset=viewport_offset,
+                ):
+                    self.last_event_text = "Способность героя..."
+                    self.lbl_obs_last_event.setText("Герой...")
+                    return
+            if (
+                auto_spell_checked
+                and getattr(self.latest_game_state, "battle_spell_ready", None) is True
+            ):
+                ok, _why = self.auto_controller.can_press_battle_spell(
+                    self.latest_game_state, target_hwnd
+                )
+                if ok and self.auto_controller.execute_battle_spell_async(
+                    target_hwnd=target_hwnd,
+                    calib=calib,
+                    viewport_offset=viewport_offset,
+                ):
+                    self.last_event_text = "Боевое заклинание..."
+                    self.lbl_obs_last_event.setText("Заклинание...")
+                    return
+
+            # Priority 1: Shaman boost merge across all recommendations.
+            # Shaman upgrades partner rank in Co-op or downgrades opponent in PvP.
+            # We scan all recommendations for Shaman pairs to execute immediately.
+            shaman_candidates = [
+                r
+                for r in recommendations
+                if (getattr(r, "unit_type", "") or "").lower() == "shaman"
+                and self._is_merge_rec(r)
+                and not self._is_scrapper_consume_rec(r)
+            ]
+            if shaman_candidates:
+                shaman_rec, shaman_reason = self._first_legal_merge(
+                    shaman_candidates,
+                    target_hwnd,
+                )
+                if shaman_rec:
                     logger.info(
-                        f"Auto-Merge executing Shaman boost: {top_rec.source_cell} -> {top_rec.target_cell}"
+                        f"Auto-Merge executing Shaman boost: "
+                        f"{shaman_rec.source_cell} -> {shaman_rec.target_cell}"
                     )
-                    self.auto_controller.execute_merge_async(
-                        source_cell=top_rec.source_cell,
-                        target_cell=top_rec.target_cell,
+                    merged = self.auto_controller.execute_merge_async(
+                        source_cell=shaman_rec.source_cell,
+                        target_cell=shaman_rec.target_cell,
                         target_hwnd=target_hwnd,
                         calib=calib,
                         viewport_offset=viewport_offset,
                     )
-                    action_executed = True
+                    if merged:
+                        action_executed = True
+                elif shaman_reason:
+                    # Silent rejections made "why is it so slow?" impossible to
+                    # answer from the log: only successes were ever written.
+                    self._log_merge_rejection(shaman_reason)
+
+            # Priority 1.5: Emergency Economy (Priestess).
+            # When starved for mana or summoning is blocked on a sparse board,
+            # merge Priestess to generate immediate +150/+300 burst mana.
+            if not action_executed:
+                priestess_candidates = [
+                    r
+                    for r in recommendations
+                    if (getattr(r, "unit_type", "") or "").lower() == "priestess"
+                    and self._is_merge_rec(r)
+                    and not self._is_scrapper_consume_rec(r)
+                ]
+                if priestess_candidates:
+                    mana = getattr(self.latest_game_state, "mana", None)
+                    cost = getattr(self.latest_game_state, "summon_cost", None) or 100
+                    can_s_check = True
+                    if auto_summon_checked:
+                        can_s_check, _ = self.auto_controller.can_summon(
+                            state=self.latest_game_state,
+                            target_hwnd=target_hwnd,
+                        )
+                    if (mana is not None and mana < cost) or (occupied_count < 11 and not can_s_check):
+                        p_rec, p_reason = self._first_legal_merge(
+                            priestess_candidates,
+                            target_hwnd,
+                        )
+                        if p_rec:
+                            logger.info(
+                                f"Auto-Merge executing Priestess economy recovery: "
+                                f"{p_rec.source_cell} -> {p_rec.target_cell}"
+                            )
+                            merged = self.auto_controller.execute_merge_async(
+                                source_cell=p_rec.source_cell,
+                                target_cell=p_rec.target_cell,
+                                target_hwnd=target_hwnd,
+                                calib=calib,
+                                viewport_offset=viewport_offset,
+                            )
+                            if merged:
+                                action_executed = True
+                        elif p_reason:
+                            self._log_merge_rejection(p_reason)
 
             # Priority 2: Board filling (< 11 pawns) -> prioritize summoning to maintain DPS
             if not action_executed and occupied_count < 11:
-                if auto_summon_checked or is_rec_summon:
+                if auto_summon_checked:
                     can_s, s_reason = self.auto_controller.can_summon(
                         state=self.latest_game_state,
                         target_hwnd=target_hwnd,
@@ -2040,35 +3462,167 @@ class MainWindow(QMainWindow):
                             target_hwnd=target_hwnd,
                             calib=calib,
                             viewport_offset=viewport_offset,
+                            mana=self.latest_game_state.mana,
                         )
                         if summoned:
                             self.last_event_text = "Призыв пешки..."
                             self.lbl_obs_last_event.setText("Призыв...")
                             action_executed = True
 
-            # Priority 3: When board is well populated (>= 11 pawns), prioritize merging
-            if not action_executed and is_rec_merge:
-                can_exec, reason = self.auto_controller.can_merge(
-                    state=self.latest_game_state,
-                    recommendation=top_rec,
-                    target_hwnd=target_hwnd,
+            # Priority 3: When board is well populated (>= 11 pawns) OR summon was unviable, execute legal merges
+            merge_candidates = [
+                r for r in recommendations
+                if self._is_merge_rec(r) and not self._is_scrapper_consume_rec(r) and not self._involves_scrapper(r)
+            ]
+            if not action_executed and merge_candidates:
+                merge_rec, merge_reason = self._first_legal_merge(
+                    merge_candidates,
+                    target_hwnd,
                 )
-                if can_exec and top_rec.source_cell and top_rec.target_cell:
+                if merge_rec:
                     logger.info(
-                        f"Auto-Merge executing recommendation: {top_rec.source_cell} -> {top_rec.target_cell} "
-                        f"({top_rec.confidence_pct}%)"
+                        f"Auto-Merge executing recommendation: {merge_rec.source_cell} -> "
+                        f"{merge_rec.target_cell} ({merge_rec.confidence_pct}%)"
                     )
-                    self.auto_controller.execute_merge_async(
-                        source_cell=top_rec.source_cell,
-                        target_cell=top_rec.target_cell,
+                    merged = self.auto_controller.execute_merge_async(
+                        source_cell=merge_rec.source_cell,
+                        target_cell=merge_rec.target_cell,
                         target_hwnd=target_hwnd,
                         calib=calib,
                         viewport_offset=viewport_offset,
                     )
-                    action_executed = True
+                    if merged:
+                        action_executed = True
+                elif merge_reason:
+                    self._log_merge_rejection(merge_reason)
 
-            # Priority 4: Late summon when board >= 11 pawns and no merge was executed
-            if not action_executed and (auto_summon_checked or is_rec_summon):
+            # Fallback for Priority 3: if top recommendations didn't yield an executable standard merge,
+            # dynamically scan the board for any legal standard merge to ensure pawns can be merged
+            # and prevent candidate starvation by other actions.
+            if not action_executed:
+                board_rec, board_reason = self._find_standard_board_merge(
+                    self.latest_game_state,
+                    target_hwnd,
+                )
+                if board_rec:
+                    logger.info(
+                        f"Auto-Merge executing board scan merge: {board_rec.source_cell} -> "
+                        f"{board_rec.target_cell} ({board_rec.reason})"
+                    )
+                    merged = self.auto_controller.execute_merge_async(
+                        source_cell=board_rec.source_cell,
+                        target_cell=board_rec.target_cell,
+                        target_hwnd=target_hwnd,
+                        calib=calib,
+                        viewport_offset=viewport_offset,
+                    )
+                    if merged:
+                        action_executed = True
+                elif board_reason and not merge_candidates:
+                    self._log_merge_rejection(board_reason)
+
+            # Priority 3.4: Dragon (Flicker) corner swap: if a strong Genie (R>=2) is in a corner
+            # while the dragon is in the center, swap them so Genie joins the combat center.
+            now_mono = time.monotonic()
+            last_swap_time = getattr(self, "_last_dragon_swap_time", 0.0)
+            if not action_executed and (now_mono - last_swap_time) >= 3.5:
+                swap_move = self._find_dragon_corner_swap(self.latest_game_state)
+                if swap_move:
+                    src_lbl, tgt_lbl, desc = swap_move
+                    logger.info(f"Auto-Merge executing dragon corner swap: {src_lbl} -> {tgt_lbl} ({desc})")
+                    swapped = self.auto_controller.execute_merge_async(
+                        source_cell=src_lbl,
+                        target_cell=tgt_lbl,
+                        target_hwnd=target_hwnd,
+                        calib=calib,
+                        viewport_offset=viewport_offset,
+                    )
+                    if swapped:
+                        self._last_dragon_swap_time = now_mono
+                        self.last_event_text = "Дракончик: перемещение Джинна..."
+                        self.lbl_obs_last_event.setText("Свап...")
+                        action_executed = True
+
+            # Priority 3.5: Emergency Scrapper / Dragon ("дракончик" / "утильщик") deadlock board clearance.
+            # Triggers when the board is completely FULL (15/15 occupied, 0 free cells)
+            # and no standard merge was viable, to unlock the board by consuming useless pawns.
+            ENABLE_SCRAPPER_DEADLOCK = True
+            free_cells = getattr(self.latest_game_state, "free_cells_count", 15 - occupied_count)
+            is_full_board = (occupied_count >= 15) and (free_cells <= 0)
+
+            if ENABLE_SCRAPPER_DEADLOCK and not action_executed and is_full_board:
+                # 1. First check if any recommendation was a scrapper consume
+                scrapper_recs = [
+                    r
+                    for r in recommendations
+                    if self._is_merge_rec(r) and self._is_scrapper_consume_rec(r)
+                ]
+                if scrapper_recs:
+                    s_rec, s_reason = self._first_legal_merge(scrapper_recs, target_hwnd)
+                    if s_rec:
+                        logger.info(
+                            f"Auto-Merge executing Scrapper deadlock clearance (rec): "
+                            f"{s_rec.source_cell} -> {s_rec.target_cell}"
+                        )
+                        merged = self.auto_controller.execute_merge_async(
+                            source_cell=s_rec.source_cell,
+                            target_cell=s_rec.target_cell,
+                            target_hwnd=target_hwnd,
+                            calib=calib,
+                            viewport_offset=viewport_offset,
+                        )
+                        if merged:
+                            self.last_event_text = "Очистка поля (Утильщик)..."
+                            self.lbl_obs_last_event.setText("Утильщик...")
+                            action_executed = True
+                    elif s_reason:
+                        self._log_merge_rejection(s_reason)
+
+                # 2. If no scrapper recommendation could execute, dynamically search for a deadlock move
+                if not action_executed:
+                    deadlock_move = self._find_scrapper_deadlock_move(self.latest_game_state)
+                    if deadlock_move:
+                        src_lbl, tgt_lbl, desc = deadlock_move
+                        from ai.recommendation_engine import ActionRecommendation
+                        rec = ActionRecommendation(
+                            rank_order=1,
+                            action_type=PlayerActionType.MERGE,
+                            unit_type="scrapper",
+                            source_cell=src_lbl,
+                            target_cell=tgt_lbl,
+                            rank=1,
+                            reason=desc,
+                            why_points=["Emergency Scrapper board clearance"],
+                            confidence_pct=max(80, self.auto_controller.min_confidence_pct),
+                            confidence_state=None,
+                            merge_kind="scrapper_consume",
+                        )
+                        ok, why = self.auto_controller.can_merge(
+                            state=self.latest_game_state,
+                            recommendation=rec,
+                            target_hwnd=target_hwnd,
+                        )
+                        if ok:
+                            logger.info(
+                                f"Auto-Merge executing Scrapper deadlock unlock: {src_lbl} -> {tgt_lbl} ({desc})"
+                            )
+                            merged = self.auto_controller.execute_merge_async(
+                                source_cell=src_lbl,
+                                target_cell=tgt_lbl,
+                                target_hwnd=target_hwnd,
+                                calib=calib,
+                                viewport_offset=viewport_offset,
+                            )
+                            if merged:
+                                self.last_event_text = "Очистка поля (Утильщик)..."
+                                self.lbl_obs_last_event.setText("Утильщик...")
+                                action_executed = True
+                        elif why:
+                            self._log_merge_rejection(why)
+
+            # Priority 4: Late summon when board >= 11 pawns and no merge was executed.
+            # Allowed only when there is free space (free_cells > 0).
+            if not action_executed and auto_summon_checked and free_cells > 0:
                 can_s, s_reason = self.auto_controller.can_summon(
                     state=self.latest_game_state,
                     target_hwnd=target_hwnd,
@@ -2081,51 +3635,588 @@ class MainWindow(QMainWindow):
                         target_hwnd=target_hwnd,
                         calib=calib,
                         viewport_offset=viewport_offset,
+                        mana=self.latest_game_state.mana,
                     )
                     if summoned:
                         self.last_event_text = "Призыв пешки..."
                         self.lbl_obs_last_event.setText("Призыв...")
                         action_executed = True
+            elif not action_executed and auto_summon_checked and free_cells <= 0:
+                logger.debug(
+                    f"Auto-controller late summon suppressed due to board congestion "
+                    f"(occupied={occupied_count}, free_cells={free_cells})"
+                )
+
+    @staticmethod
+    def _is_merge_rec(rec: Any) -> bool:
+        """True when the row asks for a merge, whether enum or string."""
+        action = getattr(rec, "action_type", None)
+        value = getattr(action, "value", str(action) if action else "")
+        return value.upper() == "MERGE"
+
+    @staticmethod
+    def _is_scrapper_consume_rec(rec: Any) -> bool:
+        """True when the recommendation feeds a pawn into Scrapper (destructive consume)."""
+        if getattr(rec, "merge_kind", "") == "scrapper_consume":
+            return True
+        reason = str(getattr(rec, "reason", "") or "").lower()
+        return "scrapper consume" in reason or "утильщик" in reason
+
+    def _involves_scrapper(self, rec: Any) -> bool:
+        """True when the recommendation touches Scrapper (consume, merge, source or target).
+        Per user instruction ('пока утильщика не трогай'), Scrapper actions are completely bypassed.
+        """
+        is_consume = getattr(self, "_is_scrapper_consume_rec", MainWindow._is_scrapper_consume_rec)
+        if is_consume(rec):
+            return True
+        unit = (getattr(rec, "unit_type", "") or "")
+        if unit_slug(unit) == "scrapper":
+            return True
+        reason = str(getattr(rec, "reason", "") or "").lower()
+        if any(w in reason for w in ("scrapper", "утильщик", "скраппер", "dragon", "дракон")):
+            return True
+        get_unit = getattr(self, "_get_unit_at_cell", lambda lbl: MainWindow._get_unit_at_cell(self, lbl))
+        src_lbl = getattr(rec, "source_cell", None)
+        tgt_lbl = getattr(rec, "target_cell", None)
+        if src_lbl:
+            u_src = unit_slug(get_unit(src_lbl))
+            if u_src == "scrapper":
+                return True
+        if tgt_lbl:
+            u_tgt = unit_slug(get_unit(tgt_lbl))
+            if u_tgt == "scrapper":
+                return True
+        return False
+
+    def _first_legal_merge(
+        self, candidates: List[Any], target_hwnd: int, ignore_enabled: bool = False
+    ):
+        """First merge in `candidates` that is legal on the CURRENT board.
+
+        AUTO used to validate only `recommendations[0]`.  A single stale row —
+        the source pawn was merged away one frame ago — therefore skipped the
+        whole tick, even though the second and third rows were still legal.
+        That is the "very slowly thinks and merges" report: the bot was not
+        slow, it was idle while re-deriving the same Top-3.
+
+        Returns `(recommendation, "")` on success and `(None, reason)` when
+        nothing was legal, so the caller can still log why.
+        """
+        reason = ""
+        involves_fn = getattr(self, "_involves_scrapper", lambda r: MainWindow._involves_scrapper(self, r))
+        for rec in candidates or []:
+            if not getattr(rec, "source_cell", None) or not getattr(rec, "target_cell", None):
+                continue
+            if involves_fn(rec):
+                continue
+            ok, why = self.auto_controller.can_merge(
+                state=getattr(self, "latest_game_state", None),
+                recommendation=rec,
+                target_hwnd=target_hwnd,
+                ignore_enabled=ignore_enabled,
+            )
+            if ok:
+                return rec, ""
+            if not reason:
+                reason = why
+        return None, reason
+
+    def _log_merge_rejection(self, reason: str) -> None:
+        """Surface *why* AUTO declined a merge, throttled per reason.
+
+        Without this the log only contained successful drags, so a stuck or
+        sluggish bot looked like it was simply "thinking slowly" while it was
+        actually being rejected every tick.
+        """
+        text = str(reason or "unknown")
+        now = time.monotonic()
+        last = getattr(self, "_merge_reject_log", None)
+        if last and last[0] == text and (now - last[1]) < 5.0:
+            return
+        self._merge_reject_log = (text, now)
+        logger.info(f"Auto-Merge declined: {text}")
+        # Display-only: the status signal also re-styles and unchecks the AUTO
+        # button, which must keep reflecting the real mode, not a rejection.
+        self.auto_merge_event_received.emit(f"Ждёт: {text}")
+
+    def _get_unit_at_cell(self, label: str) -> str:
+        """Returns the unit_type string for the given board cell label, or empty string."""
+        state = getattr(self, "latest_game_state", None)
+        board = getattr(state, "board", None) if state else None
+        if not label or not board or not hasattr(board, "get_cell_by_label"):
+            return ""
+        cell = board.get_cell_by_label(str(label).strip().upper())
+        return getattr(cell, "unit_type", "") if cell else ""
+
+    def _find_dragon_corner_swap(self, state: Any) -> Optional[Tuple[str, str, str]]:
+        """If a high-rank Genie is stranded in a corner (A1, A5, C1, C5) while the dragon
+        is in the central combat area (A2-A4, B2-B4, C2-C4), swap them so the Genie
+        moves inside to attack and the dragon cleans the corner.
+        """
+        board = getattr(state, "board", None)
+        if board is None or not getattr(board, "cells", None):
+            return None
+
+        corners = {"A1", "A5", "C1", "C5"}
+        center_labels = {"A2", "A3", "A4", "B2", "B3", "B4", "C2", "C3", "C4"}
+
+        # Find dragon on board
+        dragon_cells = [
+            c for c in board.cells
+            if not c.is_empty and unit_slug(c.unit_type) in ("scrapper", "herodragon", "dragon", "pawnherodragon")
+        ]
+        if not dragon_cells:
+            return None
+        dragon = dragon_cells[0]
+
+        # Only swap if dragon is in center and a strong Genie is in a corner
+        if dragon.label not in center_labels:
+            return None
+
+        corner_genies = [
+            c for c in board.cells
+            if c.label in corners and not c.is_empty and unit_slug(c.unit_type) == "genie" and c.rank >= 2
+        ]
+        if not corner_genies:
+            return None
+
+        corner_genies.sort(key=lambda c: c.rank, reverse=True)
+        target_genie = corner_genies[0]
+        desc = f"Flicker dragon corner swap: move Genie R{target_genie.rank} from {target_genie.label} to {dragon.label}"
+        return dragon.label, target_genie.label, desc
+
+    def _find_scrapper_deadlock_move(self, state: Any) -> Optional[Tuple[str, str, str]]:
+        """Finds the best pawn to feed to Scrapper when the board is congested or deadlocked.
+
+        Returns (source_cell, target_cell, description) where source_cell is Scrapper
+        and target_cell is the sacrificial food pawn.
+        """
+        board = getattr(state, "board", None)
+        if board is None or not getattr(board, "cells", None):
+            return None
+
+        from ai import merge_policy
+
+        def _is_valid_cell_unit(c) -> bool:
+            if c.is_empty or c.unit_type in ("UNKNOWN", "?", "EMPTY", "NONE", ""):
+                return False
+            # Valid if is_known (confidence >= 0.70) or recognized with memory fallback (confidence >= 0.50)
+            return c.is_known or c.confidence >= 0.50
+
+        scrappers = [
+            c for c in board.cells
+            if _is_valid_cell_unit(c) and 1 <= c.rank < 7 and unit_slug(c.unit_type) in ("scrapper", "herodragon", "dragon", "pawnherodragon")
+        ]
+        if not scrappers:
+            return None
+
+        view = merge_policy.damage_view_from_state(state)
+        danger = float(getattr(state, "danger_level", 0.0) or 0.0)
+
+        candidates = []
+        for scrapper in scrappers:
+            s_rank = scrapper.rank
+            for food in board.cells:
+                if food.label == scrapper.label:
+                    continue
+                if not _is_valid_cell_unit(food) or food.rank < 1 or food.rank >= 7:
+                    continue
+
+                f_u = unit_slug(food.unit_type)
+                # Hero summons and obstacles cannot be merged/eaten
+                if (f_u.startswith("hero") and f_u not in ("scrapper", "herodragon", "dragon", "pawnherodragon")) or f_u in ("strawdummy", "dummy", "anvil"):
+                    continue
+
+                # Dryad and Harlequin are essential wildcards and must never be fed to Scrapper
+                if f_u in ("dryad", "harlequin"):
+                    continue
+
+                # Scrapper eating scrapper: only lower rank into higher rank
+                if f_u in ("scrapper", "herodragon", "dragon", "pawnherodragon"):
+                    if food.rank >= s_rank:
+                        continue
+                else:
+                    # Normal food: food_rank <= scrapper_rank
+                    if food.rank > s_rank:
+                        continue
+
+                # Check policy vetoes (attacker guard rank, damage share >= 50%)
+                # In Rush Royale, consumer (Scrapper) is dragged onto sacrificial food pawn
+                verdict = merge_policy.check_merge(
+                    board, scrapper.label, food.label, "scrapper_consume", view, danger=danger
+                )
+                if not verdict.allowed:
+                    continue
+
+                # Food preference score (lower = better to sacrifice):
+                food_policy = merge_policy.get_policy(f_u)
+                if food_policy.role == merge_policy.Role.DPS:
+                    role_score = 100
+                elif f_u in ("priestess", "coldmage", "mime", "summoner"):
+                    role_score = 5
+                elif food_policy.role in (
+                    merge_policy.Role.ECONOMY,
+                    merge_policy.Role.SUPPORT,
+                    merge_policy.Role.CONTROL,
+                ):
+                    role_score = 15
+                else:
+                    role_score = 30
+
+                # Priority: corner cells (A1, A5, C1, C5) are dedicated recycling slots
+                corner_bonus = -8 if food.label in ("A1", "A5", "C1", "C5") else 0
+                rank_score = food.rank * 10
+                total_score = rank_score + role_score + corner_bonus
+
+                desc = (
+                    f"Scrapper consume: drag {scrapper.label} (Scrapper R{s_rank}) "
+                    f"onto {food.label} ({food.unit_type} R{food.rank}) to clear board deadlock"
+                )
+                candidates.append((total_score, scrapper.label, food.label, desc))
+
+        if not candidates:
+            return None
+
+        candidates.sort(key=lambda x: x[0])
+        return candidates[0][1], candidates[0][2], candidates[0][3]
+
+    def _find_standard_board_merge(self, state: Any, target_hwnd: int) -> Tuple[Any, str]:
+        """Finds any legal standard merge on the current board when recommendations don't have one.
+
+        Prevents candidate starvation and guarantees that available merges on the board
+        can always be executed without getting blocked by recommendation truncation.
+        """
+        board = getattr(state, "board", None)
+        if board is None or not getattr(board, "cells", None):
+            return None, ""
+
+        from ai import merge_policy
+        from ai.move_generator import MoveGenerator
+        from ai.recommendation_engine import ActionRecommendation
+        from game.action import PlayerActionType
+
+        view = merge_policy.damage_view_from_state(state)
+        danger = float(getattr(state, "danger_level", 0.0) or 0.0)
+        gen = MoveGenerator()
+
+        merges = board.find_available_merges()
+        candidates = []
+        for c1, c2 in merges:
+            for src, tgt in ((c1, c2), (c2, c1)):
+                meta = gen._determine_merge_meta(src, tgt)
+                if meta is None:
+                    continue
+                kind, desc = meta
+                if kind == "scrapper_consume":
+                    continue
+                if unit_slug(src.unit_type) == "scrapper" or unit_slug(tgt.unit_type) == "scrapper":
+                    continue
+                if not merge_policy.check_merge(board, src.label, tgt.label, kind, view, danger=danger).allowed:
+                    continue
+
+                # Preference: lower ranks first, support/economy before main DPS
+                src_u = merge_policy.norm_unit(src.unit_type)
+                policy = merge_policy.get_policy(src_u)
+                role_priority = 0 if policy.role in (merge_policy.Role.ECONOMY, merge_policy.Role.SUPPORT) else 10
+                priority = src.rank * 10 + role_priority
+
+                rec = ActionRecommendation(
+                    rank_order=1,
+                    action_type=PlayerActionType.MERGE,
+                    unit_type=src.unit_type,
+                    source_cell=src.label,
+                    target_cell=tgt.label,
+                    rank=src.rank,
+                    reason=desc,
+                    why_points=["Standard board merge fallback"],
+                    confidence_pct=max(75, self.auto_controller.min_confidence_pct),
+                    confidence_state=None,
+                    merge_kind=kind,
+                )
+                candidates.append((priority, rec))
+
+        if not candidates:
+            return None, ""
+
+        candidates.sort(key=lambda x: x[0])
+        sorted_recs = [c[1] for c in candidates]
+        return self._first_legal_merge(sorted_recs, target_hwnd)
 
     # ----------------------------------------------------
     # AUTO-MERGE CONTROLLER SLOTS
     # ----------------------------------------------------
     @pyqtSlot(bool)
     def _on_auto_summon_toggled(self, checked: bool) -> None:
-        """Saves auto-summon preference to configuration."""
-        self.config.auto_summon_enabled = checked
+        """Saves auto-summon preference and applies it to the controller."""
+        self.config.auto_summon_enabled = bool(checked)
+        if hasattr(self, "auto_controller"):
+            self.auto_controller.auto_summon_enabled = bool(checked)
         if getattr(self.config, "save_on_close", True):
             try:
                 self.config.save()
             except Exception:
                 pass
 
-    def _on_capture_backend_changed(self, index: int) -> None:
-        """Handles manual user selection of capture backend from UI."""
-        if not hasattr(self, "combo_capture_backend"):
+    @pyqtSlot(bool)
+    def _on_auto_hero_ability_toggled(self, checked: bool) -> None:
+        """Saves the hero-ability preference and mirrors it into the controller."""
+        self.config.auto_hero_ability_enabled = bool(checked)
+        if hasattr(self, "auto_controller"):
+            self.auto_controller.auto_hero_ability_enabled = bool(checked)
+        if getattr(self.config, "save_on_close", True):
+            try:
+                self.config.save()
+            except Exception:
+                pass
+
+    @pyqtSlot(bool)
+    def _on_auto_battle_spell_toggled(self, checked: bool) -> None:
+        """Saves the battle-spell preference and mirrors it into the controller."""
+        self.config.auto_battle_spell_enabled = bool(checked)
+        if hasattr(self, "auto_controller"):
+            self.auto_controller.auto_battle_spell_enabled = bool(checked)
+        if getattr(self.config, "save_on_close", True):
+            try:
+                self.config.save()
+            except Exception:
+                pass
+
+    @pyqtSlot(int)
+    def _on_farm_mode_changed(self, index: int) -> None:
+        """Updates the active farm target (Co-op Chapter 6, Co-op Endless, or PvP)."""
+        if not hasattr(self, "combo_farm_mode"):
             return
-        backend = self.combo_capture_backend.itemData(index)
-        if backend:
-            self.config.capture_backend = backend
-            if hasattr(self, "recorder") and hasattr(self.recorder, "capture"):
-                self.recorder.capture.set_preferred_backend(backend)
+        mode_val = self.combo_farm_mode.itemData(index)
+        if hasattr(self, "auto_farm"):
+            self.auto_farm.set_mode(mode_val)
+        if hasattr(self, "config"):
+            self.config.auto_farm_mode = mode_val
             if getattr(self.config, "save_on_close", True):
                 try:
                     self.config.save()
                 except Exception:
                     pass
-            logger.info(f"Switched capture backend to: {backend}")
+
+    @pyqtSlot(int)
+    def _on_farm_max_matches_changed(self, val: int) -> None:
+        """Updates the maximum matches limit for auto-farm (0 = unlimited)."""
+        self.config.auto_farm_max_matches = int(val)
+        if hasattr(self, "auto_farm"):
+            self.auto_farm.max_matches = int(val)
+        if getattr(self.config, "save_on_close", True):
+            try:
+                self.config.save()
+            except Exception:
+                pass
+
+    @pyqtSlot(bool)
+    def _on_auto_farm_toggled(self, checked: bool) -> None:
+        """Toggles continuous auto-farm cycle (lobby -> battle -> match -> results -> lobby)."""
+        self.config.auto_farm_enabled = bool(checked)
+        if hasattr(self, "auto_farm"):
+            if checked:
+                if hasattr(self, "auto_controller"):
+                    self.auto_controller.clear_stop_latch()
+                max_matches = getattr(self.config, "auto_farm_max_matches", 0)
+                if hasattr(self, "spin_farm_max_matches"):
+                    max_matches = self.spin_farm_max_matches.value()
+                self.auto_farm.start(max_matches=max_matches)
+                # Ensure the recorder and vision pipeline are running so AutoFarm sees the screen
+                if hasattr(self, "recorder") and not self.recorder.is_running:
+                    self._start_recording()
+            else:
+                self.auto_farm.stop()
+        if getattr(self.config, "save_on_close", True):
+            try:
+                self.config.save()
+            except Exception:
+                pass
+
+    def _on_farm_match_started(self, match_num: int) -> None:
+        """Ensures the match is played in full AUTO merge mode."""
+        logger.info(f"AutoFarm match #{match_num} started - activating AUTO merge mode")
+        if getattr(self.config, "merge_mode", MergeMode.MANUAL) != MergeMode.AUTO:
+            self._apply_merge_mode(MergeMode.AUTO)
+
+    def _on_farm_match_finished(self, match_num: int, duration_sec: float) -> None:
+        mins = int(duration_sec // 60)
+        secs = int(duration_sec % 60)
+        logger.info(f"AutoFarm match #{match_num} completed in {mins}m {secs}s")
+
+    @pyqtSlot(str, str)
+    def _on_farm_status_updated(self, state_val: str, msg: str) -> None:
+        if hasattr(self, "lbl_farm_status"):
+            self.lbl_farm_status.setText(msg)
+        if state_val == FarmState.STOPPED.value:
+            if hasattr(self, "chk_auto_farm") and self.chk_auto_farm.isChecked():
+                self.chk_auto_farm.blockSignals(True)
+                self.chk_auto_farm.setChecked(False)
+                self.chk_auto_farm.blockSignals(False)
+
+    def _on_panic_stop_farm(self) -> None:
+        if hasattr(self, "auto_farm"):
+            self.auto_farm.stop("Аварийная остановка (F10/ESC)")
+        if hasattr(self, "chk_auto_farm"):
+            self.chk_auto_farm.blockSignals(True)
+            self.chk_auto_farm.setChecked(False)
+            self.chk_auto_farm.blockSignals(False)
+
+    def _on_farm_tick(self) -> None:
+        if not hasattr(self, "auto_farm") or not self.auto_farm.enabled:
+            return
+        try:
+            target_hwnd = getattr(getattr(self.recorder, "capture", None), "target_hwnd", 0) or 0
+            if not target_hwnd and hasattr(self, "recorder") and hasattr(self.recorder, "capture"):
+                target_hwnd = getattr(self.recorder.capture, "target_hwnd", 0) or 0
+            if not target_hwnd:
+                import win32gui
+                target_hwnd = win32gui.FindWindow(None, "Rush Royale") or 0
+            calib = getattr(self.recorder.detector, "calib", None) or getattr(self.config, "calibration", None)
+            viewport_offset = getattr(self.recorder.detector, "last_viewport", None)
+            state = self.latest_game_state if (
+                hasattr(self, "recorder")
+                and self.recorder.is_running
+                and not self.recorder.is_paused
+                and getattr(self, "_stop_thread", None) is None
+            ) else None
+            board_source = getattr(self.recorder, "board_source", None) if hasattr(self, "recorder") else None
+            self.auto_farm.tick(state, target_hwnd, calib, viewport_offset, board_source=board_source)
+        except Exception:
+            logger.debug("auto_farm tick failed", exc_info=True)
+
+    def set_capture_backend(self, backend: str) -> None:
+        """Applies a capture backend chosen in Settings."""
+        backend = str(backend or "AUTO")
+        self.config.capture_backend = backend
+        if hasattr(self, "recorder") and hasattr(self.recorder, "capture"):
+            self.recorder.capture.set_preferred_backend(backend)
+        self.persist_settings()
+        logger.info(f"Switched capture backend to: {backend}")
+
+    def set_board_source(self, mode: str) -> None:
+        """Applies a board source (CV / memory / auto) chosen in Settings."""
+        mode = str(mode or "CV").strip().upper()
+        if mode not in ("CV", "MEMORY", "AUTO"):
+            mode = "CV"
+        self.config.board_source = mode
+        if hasattr(self, "recorder") and hasattr(self.recorder, "set_board_source_mode"):
+            self.recorder.set_board_source_mode(mode)
+        self.persist_settings()
+        logger.info(f"Switched board source to: {mode}")
+
+    def persist_settings(self) -> None:
+        """Writes the live config to disk (disabled by save_on_close=False)."""
+        if not getattr(self.config, "save_on_close", True):
+            return
+        try:
+            self.config.save()
+        except Exception:
+            logger.exception("Could not save config")
+
+    # ----------------------------------------------------
+    # SETTINGS & CUSTOMIZATION
+    # ----------------------------------------------------
+    def _open_settings(self, tab: int = 0) -> None:
+        """Opens the settings window, optionally on a specific tab."""
+        try:
+            if getattr(self, "_settings_dialog", None) is None:
+                self._settings_dialog = SettingsDialog(self, self)
+            self._settings_dialog.open_tab(int(tab))
+            self._settings_dialog.show()
+            self._settings_dialog.raise_()
+            self._settings_dialog.activateWindow()
+        except Exception:
+            logger.exception("Could not open the settings window")
+
+    def apply_appearance(self, force: bool = False) -> None:
+        """Rebuilds the skin from the user's colour/size settings.
+
+        Every setStyleSheet() re-polishes the whole widget tree (~0.4 s on the
+        full dashboard), and the settings dialog calls this on each colour
+        change.  An appearance identical to the one already applied is a no-op;
+        pass force=True after Theme was reset behind this window's back.
+        """
+        cfg = self.config
+        appearance = (
+            int(getattr(cfg, "ui_hue", DEFAULT_HUE)),
+            round(float(getattr(cfg, "ui_saturation", 1.0)), 3),
+            round(float(getattr(cfg, "ui_brightness", 1.0)), 3),
+            round(float(getattr(cfg, "ui_font_scale", 1.0)), 3),
+            str(getattr(cfg, "ui_density", "normal")).lower(),
+        )
+        if not force and appearance == getattr(self, "_applied_appearance", None):
+            return
+        try:
+            sheet = build_stylesheet(
+                hue=int(getattr(cfg, "ui_hue", DEFAULT_HUE)),
+                saturation=float(getattr(cfg, "ui_saturation", 1.0)),
+                brightness=float(getattr(cfg, "ui_brightness", 1.0)),
+                font_scale=float(getattr(cfg, "ui_font_scale", 1.0)),
+                density=str(getattr(cfg, "ui_density", "normal")),
+            )
+            self.setStyleSheet(sheet)
+            # Dialogs opened without a parent (replay, asset scanner) read the
+            # application sheet, so keep both in sync.
+            app = QApplication.instance()
+            if app is not None:
+                app.setStyleSheet(sheet)
+            # Custom painters (preview HUD, overlays, replay) read Theme.*.
+            apply_theme(
+                hue=int(getattr(cfg, "ui_hue", DEFAULT_HUE)),
+                saturation=float(getattr(cfg, "ui_saturation", 1.0)),
+                brightness=float(getattr(cfg, "ui_brightness", 1.0)),
+            )
+            self._apply_button_glow()
+            self._apply_accent_styles()
+        except Exception:
+            logger.exception("Could not apply the custom appearance")
+            return
+
+        # Only remember the skin once Qt actually accepted it: a failed apply
+        # must be retried next time instead of being cached as done.
+        self._applied_appearance = appearance
+        compact = str(getattr(cfg, "ui_density", "normal")).lower() == "compact"
+        if hasattr(self, "table_unit_inspect"):
+            self.table_unit_inspect.verticalHeader().setDefaultSectionSize(20 if compact else 24)
+        for widget_name in ("preview_widget",):
+            widget = getattr(self, widget_name, None)
+            if widget is not None:
+                widget.update()
+
+    def apply_button_visibility(self) -> None:
+        """Shows/hides sidebar controls according to config.hidden_buttons."""
+        hidden = set(getattr(self.config, "hidden_buttons", []) or [])
+        widgets = getattr(self, "_toggle_widgets", {})
+        for key, widget in widgets.items():
+            widget.setVisible(key not in hidden)
+        for row, members in getattr(self, "_toggle_rows", {}).values():
+            row.setVisible(any(member not in hidden for member in members))
+        if hasattr(self, "row_merge_mode"):
+            self.row_merge_mode.setVisible(False)
+        if hasattr(self, "lbl_locked"):
+            self.lbl_locked.setVisible(False)
+        if hasattr(self, "btn_settings"):
+            self.btn_settings.setVisible(True)
+
+    def _apply_customization(self) -> None:
+        self.apply_appearance()
+        self.apply_button_visibility()
 
     def _on_merge_mode_combo_changed(self, index: int) -> None:
         if not hasattr(self, "combo_merge_mode"):
             return
         mode = self.combo_merge_mode.itemData(index)
-        if mode:
-            self.config.merge_mode = mode
+        if mode is not None:
             self._apply_merge_mode(mode)
 
     def _apply_merge_mode(self, mode: MergeMode) -> None:
-        """Applies MergeMode to controller, combo, buttons, and status labels."""
+        """Single owner of `config.merge_mode`, the controller and the widgets.
+
+        Every caller (combo, F9 toggle, ESC, startup) goes through here; writing
+        `config.merge_mode` in three places let the combo and the controller
+        disagree after an emergency stop.
+        """
+        self.config.merge_mode = mode
         if hasattr(self, "combo_merge_mode"):
             self.combo_merge_mode.blockSignals(True)
             for idx in range(self.combo_merge_mode.count()):
@@ -2134,75 +4225,192 @@ class MainWindow(QMainWindow):
                     break
             self.combo_merge_mode.blockSignals(False)
 
+        auto_key = getattr(self.config, "hotkey_auto_merge", "F9") or "F9"
+        emg_key = getattr(self.config, "hotkey_emergency_stop", "F10") or "F10"
+        merge_key = getattr(self.config, "hotkey_single_merge", "F8") or "F8"
+
         if mode == MergeMode.AUTO:
             if hasattr(self, "auto_controller"):
+                self.auto_controller.clear_stop_latch()
                 self.auto_controller.enable()
-            self._update_auto_merge_ui("АВТО: ВКЛ [F9]", True)
+            if hasattr(self, "preview_widget"):
+                self.preview_widget.set_auto_mode_active(True)
+            self._update_auto_merge_ui(f"АВТО: ВКЛ [{auto_key}]", True)
             if hasattr(self, "btn_single_merge"):
                 self.btn_single_merge.setEnabled(False)
             if hasattr(self, "lbl_locked"):
-                self.lbl_locked.setText("[ACTIVE] Auto-Merge Emulation (ESC to stop)")
+                self.lbl_locked.setText(f"[ACTIVE] Auto-Merge Emulation (ESC / {emg_key} to stop)")
                 self.lbl_locked.setStyleSheet("color: #FF7B60; font-weight: 700;")
+
+            # Automatically start recorder pipeline in memory mode without requiring START or video
+            if hasattr(self, "recorder") and not self.recorder.is_running:
+                try:
+                    if hasattr(self.recorder.capture, "auto_bind_game_window"):
+                        self.recorder.capture.auto_bind_game_window()
+                    self._begin_recording()
+                except Exception as exc:
+                    logger.warning(f"Could not auto-start recorder on AUTO mode toggle: {exc}")
+
+            # Automatically start continuous auto-farm cycle if enabled in config
+            if (
+                hasattr(self, "auto_farm")
+                and not self.auto_farm.enabled
+                and bool(getattr(self.config, "auto_farm_enabled", True))
+            ):
+                max_matches = getattr(self.config, "auto_farm_max_matches", 0)
+                if hasattr(self, "spin_farm_max_matches"):
+                    max_matches = self.spin_farm_max_matches.value()
+                self.auto_farm.start(max_matches=max_matches)
+                if hasattr(self, "chk_auto_farm"):
+                    self.chk_auto_farm.blockSignals(True)
+                    self.chk_auto_farm.setChecked(True)
+                    self.chk_auto_farm.blockSignals(False)
         elif mode == MergeMode.SEMI_AUTO:
+            if hasattr(self, "preview_widget"):
+                self.preview_widget.set_auto_mode_active(False)
             if hasattr(self, "auto_controller"):
-                self.auto_controller.disable()
-            self._update_auto_merge_ui("АВТО: ВЫКЛ [F9]", False)
+                if self.auto_controller.enabled:
+                    self.auto_controller.disable()
+                self.auto_controller.clear_stop_latch()
+            self._update_auto_merge_ui(f"АВТО: ВЫКЛ [{auto_key}]", False)
             if hasattr(self, "btn_single_merge"):
                 self.btn_single_merge.setEnabled(True)
             if hasattr(self, "lbl_locked"):
-                self.lbl_locked.setText("[SEMI-AUTO] F8 / Space to merge")
+                self.lbl_locked.setText(f"[SEMI-AUTO] {merge_key} / Space to merge")
                 self.lbl_locked.setStyleSheet("color: #76B4FF; font-weight: 700;")
         else:  # MANUAL
-            if hasattr(self, "auto_controller"):
+            if hasattr(self, "preview_widget"):
+                self.preview_widget.set_auto_mode_active(False)
+            if hasattr(self, "auto_controller") and self.auto_controller.enabled:
                 self.auto_controller.disable()
-            self._update_auto_merge_ui("АВТО: ВЫКЛ [F9]", False)
+            if hasattr(self, "auto_farm") and getattr(self.auto_farm, "is_running", False):
+                self._on_panic_stop_farm()
+            self._update_auto_merge_ui(f"АВТО: ВЫКЛ [{auto_key}]", False)
+            # MANUAL is advertised as "tips only": keeping the single-merge
+            # button/hotkey live here sent real drags while the user believed
+            # the assistant was only drawing arrows.
             if hasattr(self, "btn_single_merge"):
-                self.btn_single_merge.setEnabled(True)
+                self.btn_single_merge.setEnabled(False)
             if hasattr(self, "lbl_locked"):
-                self.lbl_locked.setText("[MANUAL] Tips only (F8/Space to merge)")
+                self.lbl_locked.setText(f"[MANUAL] Только подсказки — для слияния включите {merge_key}")
                 self.lbl_locked.setStyleSheet("")
+
+    @pyqtSlot()
+    def _on_space_shortcut(self) -> None:
+        """Space = single merge, unless the focused widget needs Space itself.
+
+        The shortcut is window-scoped, so inside the main window it still fired
+        while a checkbox, a button or the unit table had focus, swallowing the
+        key that those widgets use to toggle/activate.  Forward it instead.
+        """
+        focus = QApplication.focusWidget()
+        if focus is not None and focus is not self and isinstance(
+            focus, (QAbstractButton, QComboBox, QLineEdit, QAbstractItemView, QTextEdit)
+        ):
+            QApplication.sendEvent(
+                focus,
+                QKeyEvent(
+                    QEvent.Type.KeyPress,
+                    Qt.Key.Key_Space,
+                    Qt.KeyboardModifier.NoModifier,
+                    " ",
+                ),
+            )
+            return
+        self._execute_single_merge_now()
 
     @pyqtSlot()
     def _execute_single_merge_now(self) -> None:
         """Executes a single recommended merge on-demand (Semi-Auto / Hotkey)."""
         if not hasattr(self, "auto_controller"):
             return
-        recommendations = getattr(self.recorder.shadow_ai, "last_recommendations", [])
-        top_rec = recommendations[0] if recommendations else None
-        if not top_rec or not self.latest_game_state:
+        if getattr(self.config, "merge_mode", MergeMode.MANUAL) != MergeMode.SEMI_AUTO:
+            # MANUAL promises "tips only" and AUTO is already merging; a stray
+            # F8/Space must not start a real drag in either of them.
+            self.last_event_text = "Слияние вручную: включите режим F8"
+            self.lbl_obs_last_event.setText("Режим: только подсказки")
+            return
+        if not self._require_live_match():
+            return
+        recommendations = list(getattr(self, "_last_recommendations", None) or [])
+        if not recommendations or not self.latest_game_state:
             self.last_event_text = "Нет ходов для слияния"
             self.lbl_obs_last_event.setText("Нет ходов для слияния")
             return
 
         target_hwnd = getattr(self.recorder.capture, "target_hwnd", 0)
-        calib = getattr(self.recorder.detector, "calib", None)
+        calib = self._action_calibration()
         viewport_offset = getattr(self.recorder.detector, "last_viewport", None)
 
-        can_exec, reason = self.auto_controller.can_merge(
-            state=self.latest_game_state,
-            recommendation=top_rec,
-            target_hwnd=target_hwnd,
+        # `recommendations[0]` alone is the stale-row trap AUTO already fixed:
+        # if the top row was merged away one frame ago, F8 did nothing even
+        # though rows 2-3 were still legal.
+        merge_rec, reason = self._first_legal_merge(
+            [r for r in recommendations if self._is_merge_rec(r)],
+            target_hwnd,
             ignore_enabled=True,
         )
-        if not can_exec:
+        if merge_rec is None:
+            reason = reason or "no legal merge in the current recommendations"
             logger.info(f"Cannot merge on-demand: {reason}")
             self.last_event_text = f"Блок: {reason}"
             self.lbl_obs_last_event.setText(f"Блок: {reason[:16]}")
             return
 
-        logger.info(f"Executing single merge: {top_rec.source_cell} -> {top_rec.target_cell}")
-        self.auto_controller.execute_merge_async(
-            source_cell=top_rec.source_cell,
-            target_cell=top_rec.target_cell,
+        logger.info(
+            f"Executing single merge: {merge_rec.source_cell} -> {merge_rec.target_cell}"
+        )
+        ok = self.auto_controller.execute_merge_async(
+            source_cell=merge_rec.source_cell,
+            target_cell=merge_rec.target_cell,
             target_hwnd=target_hwnd,
             calib=calib,
             viewport_offset=viewport_offset,
         )
+        if not ok:
+            status = getattr(self.auto_controller, "last_status", "FAILED")
+            self.last_event_text = f"Слияние: {status}"
+            self.lbl_obs_last_event.setText(f"{status[:16]}")
+
+    def _action_calibration(self):
+        """Calibration for a single action, with the same fallback AUTO uses.
+
+        F7/F8 read only `detector.calib`, which is None until the detector has
+        measured a board, so an on-demand click could do nothing while AUTO
+        (which falls back to `config.calibration`) worked fine.
+        """
+        calib = getattr(self.recorder.detector, "calib", None)
+        if calib is None:
+            calib = getattr(self.config, "calibration", None)
+        return calib
+
+    def _require_live_match(self) -> bool:
+        """False when there is no recording session to act on.
+
+        `latest_game_state` and the recommendation list survive STOP, so F7/F8
+        kept clicking at the last frame of a finished match.
+        """
+        if getattr(self.recorder, "is_running", False):
+            return True
+        self.last_event_text = "Нет активного матча"
+        self.lbl_obs_last_event.setText("Нет матча")
+        return False
 
     @pyqtSlot()
     def _execute_single_summon_now(self) -> None:
         """Executes a single unit summon on-demand (Hotkey F7)."""
         if not hasattr(self, "auto_controller"):
+            return
+        # F7 is an application-wide shortcut, so it used to click the game even
+        # from Settings - and in MANUAL, which advertises "tips only".
+        if getattr(self.config, "merge_mode", MergeMode.MANUAL) not in (
+            MergeMode.SEMI_AUTO,
+            MergeMode.AUTO,
+        ):
+            self.last_event_text = "Призыв вручную: включите режим F8"
+            self.lbl_obs_last_event.setText("Режим: только подсказки")
+            return
+        if not self._require_live_match():
             return
         if not self.latest_game_state:
             self.last_event_text = "Нет состояния игры"
@@ -2210,7 +4418,7 @@ class MainWindow(QMainWindow):
             return
 
         target_hwnd = getattr(self.recorder.capture, "target_hwnd", 0)
-        calib = getattr(self.recorder.detector, "calib", None)
+        calib = self._action_calibration()
         viewport_offset = getattr(self.recorder.detector, "last_viewport", None)
 
         can_exec, reason = self.auto_controller.can_summon(
@@ -2225,11 +4433,16 @@ class MainWindow(QMainWindow):
             return
 
         logger.info("Executing single summon on-demand")
-        self.auto_controller.execute_summon_async(
+        ok = self.auto_controller.execute_summon_async(
             target_hwnd=target_hwnd,
             calib=calib,
             viewport_offset=viewport_offset,
+            mana=self.latest_game_state.mana,
         )
+        if not ok:
+            status = getattr(self.auto_controller, "last_status", "FAILED")
+            self.last_event_text = f"Призыв: {status}"
+            self.lbl_obs_last_event.setText(f"{status[:16]}")
 
     @pyqtSlot()
     def _toggle_auto_merge(self) -> None:
@@ -2240,7 +4453,6 @@ class MainWindow(QMainWindow):
             new_mode = MergeMode.MANUAL
         else:
             new_mode = MergeMode.AUTO
-        self.config.merge_mode = new_mode
         self._apply_merge_mode(new_mode)
         log_msg = "Auto-Merge enabled" if new_mode == MergeMode.AUTO else "Auto-Merge disabled"
         self.last_event_text = log_msg
@@ -2249,11 +4461,12 @@ class MainWindow(QMainWindow):
     @pyqtSlot()
     def _emergency_stop_auto_merge(self) -> None:
         """Instantly aborts auto-merge, releases mouse, and sets mode to MANUAL."""
-        if not hasattr(self, "auto_controller"):
-            return
-        self.auto_controller.emergency_stop()
-        self.config.merge_mode = MergeMode.MANUAL
-        self._apply_merge_mode(MergeMode.MANUAL)
+        if hasattr(self, "auto_farm"):
+            self._on_panic_stop_farm()
+        if hasattr(self, "auto_controller"):
+            self.auto_controller.emergency_stop()
+        if getattr(self.config, "merge_mode", MergeMode.MANUAL) != MergeMode.MANUAL:
+            self._apply_merge_mode(MergeMode.MANUAL)
         self.last_event_text = "EMERGENCY STOP (ESC)"
         self.lbl_obs_last_event.setText("EMERGENCY STOP (ESC)")
 
@@ -2263,16 +4476,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "btn_auto_merge"):
             self.btn_auto_merge.setText(status_text)
             self.btn_auto_merge.setChecked(is_active)
-            if is_active:
-                self.btn_auto_merge.setStyleSheet(
-                    "QPushButton { background: #B83226; color: #FFFFFF; font-weight: 800; border: 1px solid #FF5E4D; border-radius: 4px; padding: 5px; } "
-                    "QPushButton:hover { background: #D93B2B; }"
-                )
-            else:
-                self.btn_auto_merge.setStyleSheet(
-                    "QPushButton { background: #1E232E; color: #9EABB8; font-weight: 700; border: 1px solid #333C4D; border-radius: 4px; padding: 5px; } "
-                    "QPushButton:hover { background: #2A3241; color: #FFFFFF; }"
-                )
+            self.btn_auto_merge.setStyleSheet(self._auto_merge_stylesheet(bool(is_active)))
 
     @pyqtSlot(str)
     def _on_auto_merge_event(self, text: str) -> None:
@@ -2286,3 +4490,136 @@ class MainWindow(QMainWindow):
                 self.lbl_obs_merges.setText(f"{m} (П:{s})" if s > 0 else str(m))
         except Exception as e:
             logger.debug(f"Error handling auto-merge event: {e}")
+
+    def update_hotkeys(self) -> None:
+        """Applies configured hotkeys to QShortcuts and updates UI button labels."""
+        auto_key = getattr(self.config, "hotkey_auto_merge", "F9") or "F9"
+        single_merge_key = getattr(self.config, "hotkey_single_merge", "F8") or "F8"
+        single_summon_key = getattr(self.config, "hotkey_single_summon", "F7") or "F7"
+        emergency_key = getattr(self.config, "hotkey_emergency_stop", "F10") or "F10"
+        overlay_key = getattr(self.config, "hotkey_toggle_overlay", "F6") or "F6"
+
+        if hasattr(self, "shortcut_auto_merge"):
+            self.shortcut_auto_merge.setKey(QKeySequence(auto_key))
+        if hasattr(self, "shortcut_single_merge_f8"):
+            self.shortcut_single_merge_f8.setKey(QKeySequence(single_merge_key))
+        if hasattr(self, "shortcut_single_summon_f7"):
+            self.shortcut_single_summon_f7.setKey(QKeySequence(single_summon_key))
+        if hasattr(self, "shortcut_emergency_f10"):
+            self.shortcut_emergency_f10.setKey(QKeySequence(emergency_key))
+        if hasattr(self, "shortcut_toggle_overlay"):
+            self.shortcut_toggle_overlay.setKey(QKeySequence(overlay_key))
+
+        # Update button labels
+        is_auto = getattr(self.config, "merge_mode", MergeMode.MANUAL) == MergeMode.AUTO
+        if hasattr(self, "btn_auto_merge"):
+            self.btn_auto_merge.setText(f"АВТО: ВКЛ [{auto_key}]" if is_auto else f"АВТО: ВЫКЛ [{auto_key}]")
+        if hasattr(self, "btn_single_merge"):
+            self.btn_single_merge.setText(f"СЛИТЬ [{single_merge_key}]")
+        if hasattr(self, "btn_single_summon"):
+            self.btn_single_summon.setText(f"ПРИЗВАТЬ [{single_summon_key}]")
+        if hasattr(self, "combo_merge_mode"):
+            for idx in range(self.combo_merge_mode.count()):
+                if self.combo_merge_mode.itemData(idx) == MergeMode.AUTO:
+                    self.combo_merge_mode.setItemText(idx, f"Авто-пилот [{auto_key}]")
+                    break
+
+        if hasattr(self, "auto_controller") and hasattr(self.auto_controller, "set_panic_key"):
+            self.auto_controller.set_panic_key(emergency_key)
+
+    @pyqtSlot()
+    def _toggle_in_game_overlay(self) -> None:
+        """Toggles the in-game transparent HUD overlay on or off."""
+        self.config.in_game_overlay_enabled = not bool(getattr(self.config, "in_game_overlay_enabled", True))
+        status = "ВКЛ" if self.config.in_game_overlay_enabled else "ВЫКЛ"
+        self.last_event_text = f"Оверлей (ESP): {status}"
+        self.lbl_obs_last_event.setText(f"ESP: {status}")
+        if getattr(self.config, "save_on_close", True):
+            try:
+                self.config.save()
+            except Exception:
+                pass
+        if getattr(self, "_settings_dialog", None) is not None and self._settings_dialog.isVisible():
+            self._settings_dialog._sync_from_config()
+
+    def _poll_global_hotkeys(self) -> None:
+        """Polls global hotkeys when Rush Royale or Assistant is foreground in Windows."""
+        if not IS_WINDOWS:
+            return
+        try:
+            import win32api
+            import win32con
+            import win32gui
+            from game.auto_controller import key_name_to_vk
+
+            fg = win32gui.GetForegroundWindow()
+            if not fg:
+                return
+            capture = getattr(getattr(self, "recorder", None), "capture", None)
+            target_hwnd = getattr(capture, "target_hwnd", 0)
+            ast_hwnd = int(self.winId()) if hasattr(self, "winId") else 0
+
+            # Match foreground window against assistant or game
+            is_game_or_ast = False
+            if fg == ast_hwnd or (target_hwnd and fg == target_hwnd):
+                is_game_or_ast = True
+            elif target_hwnd:
+                root_fg = win32gui.GetAncestor(fg, win32con.GA_ROOT)
+                root_target = win32gui.GetAncestor(target_hwnd, win32con.GA_ROOT)
+                if root_fg == root_target:
+                    is_game_or_ast = True
+
+            if not is_game_or_ast:
+                return
+
+            # Auto merge toggle
+            auto_vk = key_name_to_vk(getattr(self.config, "hotkey_auto_merge", "F9"))
+            if auto_vk:
+                down = bool(win32api.GetAsyncKeyState(auto_vk) & 0x8000)
+                if down and not self._prev_hotkey_auto_down:
+                    self._prev_hotkey_auto_down = True
+                    self._toggle_auto_merge()
+                elif not down:
+                    self._prev_hotkey_auto_down = False
+
+            # Single merge
+            merge_vk = key_name_to_vk(getattr(self.config, "hotkey_single_merge", "F8"))
+            if merge_vk:
+                down = bool(win32api.GetAsyncKeyState(merge_vk) & 0x8000)
+                if down and not self._prev_hotkey_merge_down:
+                    self._prev_hotkey_merge_down = True
+                    self._execute_single_merge_now()
+                elif not down:
+                    self._prev_hotkey_merge_down = False
+
+            # Single summon
+            summon_vk = key_name_to_vk(getattr(self.config, "hotkey_single_summon", "F7"))
+            if summon_vk:
+                down = bool(win32api.GetAsyncKeyState(summon_vk) & 0x8000)
+                if down and not self._prev_hotkey_summon_down:
+                    self._prev_hotkey_summon_down = True
+                    self._execute_single_summon_now()
+                elif not down:
+                    self._prev_hotkey_summon_down = False
+
+            # Emergency stop
+            emg_vk = key_name_to_vk(getattr(self.config, "hotkey_emergency_stop", "F10"))
+            if emg_vk:
+                down = bool(win32api.GetAsyncKeyState(emg_vk) & 0x8000)
+                if down and not self._prev_hotkey_emg_down:
+                    self._prev_hotkey_emg_down = True
+                    self._emergency_stop_auto_merge()
+                elif not down:
+                    self._prev_hotkey_emg_down = False
+
+            # In-game overlay (ESP) toggle
+            overlay_vk = key_name_to_vk(getattr(self.config, "hotkey_toggle_overlay", "F6"))
+            if overlay_vk:
+                down = bool(win32api.GetAsyncKeyState(overlay_vk) & 0x8000)
+                if down and not self._prev_hotkey_overlay_down:
+                    self._prev_hotkey_overlay_down = True
+                    self._toggle_in_game_overlay()
+                elif not down:
+                    self._prev_hotkey_overlay_down = False
+        except Exception:
+            pass

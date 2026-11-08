@@ -117,6 +117,19 @@ def train_and_export(
     train_loader = DataLoader(train_data, batch_size=batch_size, shuffle=True, drop_last=True)
     val_loader = DataLoader(val_data, batch_size=batch_size, shuffle=False)
 
+    # drop_last=True means a set smaller than one batch yields zero batches.
+    # The run used to train nothing and then crash with ZeroDivisionError while
+    # logging, losing the model and the reason.
+    if len(train_loader) == 0:
+        raise ValueError(
+            f"Training set has {len(train_data)} samples, but batch_size={batch_size} "
+            "with drop_last=True produces no full batch. Add samples or lower --batch-size."
+        )
+    if len(val_loader) == 0:
+        logger.warning(
+            "Validation set has %d samples; accuracy will not be measured", len(val_data)
+        )
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     logger.info(f"Training on device: {device} | Classes: {num_classes}")
 
@@ -162,7 +175,7 @@ def train_and_export(
         val_acc = val_correct / max(1, total_val)
         logger.info(
             f"Epoch [{epoch:02d}/{epochs:02d}] "
-            f"Train Loss: {train_loss / total_train:.4f} | "
+            f"Train Loss: {train_loss / max(1, total_train):.4f} | "
             f"Train Acc: {train_acc * 100:.1f}% | "
             f"Val Acc: {val_acc * 100:.1f}%"
         )

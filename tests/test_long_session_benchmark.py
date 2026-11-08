@@ -32,6 +32,8 @@ from game.cell import Cell
 from game.game_state import GameState
 from game.match_session import MatchSessionService
 
+pytestmark = pytest.mark.slow  # sustained-session soak: RSS, threads, SQLite
+
 
 def get_current_rss_mb() -> float:
     """Returns current process Resident Set Size in MB."""
@@ -50,7 +52,7 @@ def test_sustained_session_stability_and_memory(tmp_path):
     db_path = tmp_path / "long_session.sqlite3"
     db = Database(db_path)
     storage = ScreenshotStorage(tmp_path / "screenshots")
-    config = AssistantConfig(capture_source=CaptureSource.MOCK_SIMULATOR)
+    config = AssistantConfig(capture_source=CaptureSource.MOCK_SIMULATOR, board_source="CV")
     recorder = MatchRecorder(config, database=db, storage=storage)
 
     gc.collect()
@@ -126,7 +128,7 @@ def run_standalone_benchmark(duration_seconds: int = 60, output_file: str = "ben
 
     db = Database(tmp_dir / "bench.sqlite3")
     storage = ScreenshotStorage(tmp_dir / "shots")
-    config = AssistantConfig(capture_source=CaptureSource.MOCK_SIMULATOR)
+    config = AssistantConfig(capture_source=CaptureSource.MOCK_SIMULATOR, board_source="CV")
     recorder = MatchRecorder(config, db, storage)
     session = MatchSessionService(recorder=recorder, database=db)
 

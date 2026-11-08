@@ -288,12 +288,14 @@ QProgressBar {
 }
 QProgressBar::chunk { background-color: #2E9CC9; border-radius: 7px; }
 
+/* Scrollbars are invisible chrome: the dashboard panes fit their content, so a
+   visible bar reads as a rendering artefact.  Data widgets keep a slim one. */
 QScrollBar:vertical, QScrollBar:horizontal {
     background: transparent;
     border: none;
-    width: 5px;
-    height: 5px;
-    margin: 3px 1px;
+    width: 0px;
+    height: 0px;
+    margin: 0px;
 }
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
     background-color: rgba(96, 146, 178, 70);
@@ -307,8 +309,26 @@ QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
-QSplitter::handle { background-color: #0B141E; }
-QSplitter::handle:hover { background-color: #2B5875; }
+QTableWidget QScrollBar:vertical, QTableWidget QScrollBar:horizontal,
+QListWidget QScrollBar:vertical, QListWidget QScrollBar:horizontal,
+QPlainTextEdit QScrollBar:vertical, QPlainTextEdit QScrollBar:horizontal,
+QTextEdit QScrollBar:vertical, QTextEdit QScrollBar:horizontal {
+    width: 6px;
+    height: 6px;
+    margin: 2px 1px;
+}
+
+QSplitter::handle { background-color: transparent; width: 0px; height: 0px; }
+QSplitter::handle:hover { background-color: transparent; }
+
+/* The sidebar is 300 px wide, so its button rows use tighter side padding
+   than the default: the wider rows otherwise overflowed the viewport. */
+QPushButton#btn_dbg_off, QPushButton#btn_dbg_compact, QPushButton#btn_dbg_full,
+QPushButton#btn_start, QPushButton#btn_pause, QPushButton#btn_stop,
+QPushButton#btn_raw, QPushButton#btn_replay, QPushButton#btn_scan,
+QPushButton#btn_calibration, QPushButton#btn_dataset {
+    padding: 6px 5px;
+}
 
 QToolTip {
     background-color: #0A1520;
@@ -320,15 +340,18 @@ QToolTip {
 
 QCheckBox { spacing: 6px; }
 QCheckBox::indicator {
-    width: 14px;
-    height: 14px;
-    border: 1px solid #2A4A62;
-    border-radius: 4px;
-    background-color: #0A141D;
+    width: 16px;
+    height: 16px;
+    border: 1px solid #3B424E;
+    border-radius: 3px;
+    background-color: #12151B;
+}
+QCheckBox::indicator:hover, QCheckBox::indicator:focus {
+    border-color: #C080FF;
 }
 QCheckBox::indicator:checked {
-    background-color: #2E9CC9;
-    border-color: #6FD3F0;
+    background-color: #A965FF;
+    border: 1px solid #D19AFF;
 }
 
 QLabel.state-pill-active {
@@ -348,3 +371,31 @@ QLabel.state-pill-inactive {
 QLabel.conf-insufficient { color: #F3B3C0; background-color: #2A1720; border-color: #7A3F50; }
 QLabel.conf-learning { color: #F3DCA0; background-color: #2A2314; border-color: #7A6634; }
 QLabel.conf-ready { color: #A9F0C8; background-color: #123B2A; border-color: #3FBD7B; }
+
+/* Sliders (settings window): the accent drives the filled part. */
+QSlider::groove:horizontal {
+    height: 4px;
+    background: rgba(96, 146, 178, 45);
+    border-radius: 2px;
+}
+QSlider::sub-page:horizontal {
+    background: #2E9CC9;
+    border-radius: 2px;
+}
+QSlider::add-page:horizontal {
+    background: transparent;
+}
+QSlider::handle:horizontal {
+    width: 12px;
+    margin: -5px 0px;
+    border-radius: 6px;
+    background: #C9D6E4;
+    border: 1px solid #1E3448;
+}
+QSlider::handle:horizontal:hover {
+    background: #E6EFF7;
+}
+QSlider::handle:horizontal:pressed {
+    background: #FFFFFF;
+}
+

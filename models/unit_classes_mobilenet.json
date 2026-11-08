@@ -45,8 +45,7 @@
     "witch": 19,
     "empty": 20
   },
-  "best_val_acc": 0.9978,
+  "best_val_acc": 0.998,
   "input_size": 64,
-  "pretrained": true,
-  "normalization": "imagenet"
+  "pretrained": true
 }

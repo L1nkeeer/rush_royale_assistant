@@ -4,25 +4,30 @@ Unit Labeling Dialog: allows manual tagging and template registration of real un
 
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 import cv2
 import numpy as np
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
 )
 
-from ui.theme import DARK_STYLESHEET
+from ui.qt_image import bgr_to_qimage
 from game.units import RUSSIAN_NAMES, unit_slug
 from vision.dataset_manager import DatasetManager
+from ui.theme import install_dark_titlebar
+
+logger = logging.getLogger("LabelingDialog")
 
 STANDARD_UNITS = [
     "DemonHunter",
@@ -53,12 +58,12 @@ class LabelingDialog(QDialog):
         parent: Optional[QDialog] = None,
     ):
         super().__init__(parent)
+        install_dark_titlebar(self)
         self.crop = cell_crop
         self.dataset_manager = dataset_manager
         self.cell_label = cell_label
         self.provenance = {}
         self.setWindowTitle(f"Label Unit Crop - Cell {cell_label}")
-        self.setStyleSheet(DARK_STYLESHEET)
         self.resize(320, 360)
         self._init_ui()
 
@@ -75,11 +80,8 @@ class LabelingDialog(QDialog):
         self.img_label.setStyleSheet("background: #081018; border: 1px solid #303642; border-radius: 7px;")
 
         if self.crop is not None and self.crop.size > 0:
-            rgb = cv2.cvtColor(self.crop, cv2.COLOR_BGR2RGB)
-            h, w, ch = rgb.shape
-            qimg = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888)
             self.img_label.setPixmap(
-                QPixmap.fromImage(qimg).scaled(
+                QPixmap.fromImage(bgr_to_qimage(self.crop)).scaled(
                     130, 130, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
                 )
             )
@@ -106,7 +108,24 @@ class LabelingDialog(QDialog):
         layout.addLayout(btn_box)
 
     def _save_label(self) -> None:
+        # A disabled-looking save used to be a silent no-op: empty name or an
+        # empty crop closed nothing and wrote nothing, with no explanation.
         unit_name = self.combo.currentText().strip()
-        if unit_name and self.crop is not None and self.crop.size > 0:
+        if not unit_name:
+            QMessageBox.warning(self, "Label Unit", "Укажи имя юнита перед сохранением.")
+            self.combo.setFocus()
+            return
+        if self.crop is None or self.crop.size == 0:
+            QMessageBox.warning(self, "Label Unit", "Кроп пустой — сохранять нечего.")
+            return
+        try:
             self.dataset_manager.label_unit_crop(self.crop, unit_name, self.provenance)
-            self.accept()
+        except Exception as exc:
+            logger.error("Failed to save unit template for %s: %s", unit_name, exc, exc_info=True)
+            QMessageBox.critical(
+                self,
+                "Label Unit",
+                f"Не удалось сохранить шаблон «{unit_name}»:\n{exc}",
+            )
+            return
+        self.accept()

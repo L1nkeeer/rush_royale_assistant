@@ -7,6 +7,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional, Tuple
 
+from game.units import unit_slug
+
 ROW_LETTERS = ["A", "B", "C"]
 
 
@@ -23,6 +25,13 @@ class Cell:
     reference_asset: Optional[str] = None
     match_method: str = "none"
     library_version: str = "v1.0.0-RR"
+    # False when the rank was a fallback (e.g. an unreadable memory label).
+    # Not serialised: it exists so quality/decisions can tell a read from a guess.
+    rank_known: bool = True
+    stacks: int = 0  # Sword / Scrapper / charge stacks
+    is_targeted: bool = False  # Targeted by boss or debuff
+    debuff_type: str = ""  # "assassin", "mage", "priest", etc.
+    armor_shred: float = 0.0  # armor reduction inflicted (e.g. 54%) or debuff penalty (-35%)
 
     @property
     def label(self) -> str:
@@ -52,15 +61,40 @@ class Cell:
             return False
         if not self.is_known or not other.is_known:
             return False
-        if self.rank != other.rank or self.rank < 1 or self.rank >= 7:
+
+        u1 = unit_slug(self.unit_type)
+        u2 = unit_slug(other.unit_type)
+
+        # Hero summons and obstacles (e.g. strawdummy, anvil) cannot be merged.
+        # Note: Scrapper's internal Unity prefab is PawnHeroDragon, which maps to "scrapper" and is valid.
+        is_obstacle_1 = (u1.startswith("hero") and u1 not in ("scrapper", "herodragon", "dragon", "pawnherodragon")) or u1 in ("strawdummy", "dummy", "anvil")
+        is_obstacle_2 = (u2.startswith("hero") and u2 not in ("scrapper", "herodragon", "dragon", "pawnherodragon")) or u2 in ("strawdummy", "dummy", "anvil")
+        if is_obstacle_1 or is_obstacle_2:
             return False
 
-        # Wildcard / special merger units in Rush Royale:
-        # Mime (wildcard merge), Harlequin (copy), Dryad (targeted upgrade), Scrapper (consume)
-        wildcards = {"mime", "harlequin", "dryad", "scrapper"}
-        u1 = self.unit_type.strip().lower().replace("_", "").replace("-", "")
-        u2 = other.unit_type.strip().lower().replace("_", "").replace("-", "")
-        if u1 in wildcards or u2 in wildcards:
+        # Wildcards act across ranks per game mechanics, so a rank mismatch
+        # must not veto a Scrapper pair before the wildcard check runs.
+        # Mirrors ai.merge_policy.RANK_FLEX_WILDCARDS / RANK_LOCKED_WILDCARDS,
+        # kept local here to avoid a game -> ai import cycle.  Dryad is NOT
+        # rank-flex: it stays a wildcard pair, but only at equal ranks (client
+        # string gameplay_error_merge_pawn_level).
+        rank_flex = {"scrapper"}
+        rank_locked = {"mime", "harlequin", "dryad"}
+        any_flex = u1 in rank_flex or u2 in rank_flex
+
+        if not any_flex:
+            # Rank-locked wildcards (Mime / Harlequin / Dryad) and plain
+            # same-unit merges still require equal ranks, 1..6.
+            if self.rank != other.rank:
+                return False
+            if self.rank < 1 or self.rank >= 7:
+                return False
+
+        # Rank range still applies to both cells regardless of wildcard.
+        if self.rank < 1 or self.rank >= 7 or other.rank < 1 or other.rank >= 7:
+            return False
+
+        if u1 in rank_flex or u2 in rank_flex or u1 in rank_locked or u2 in rank_locked:
             return True
 
         return u1 == u2

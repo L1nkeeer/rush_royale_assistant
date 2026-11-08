@@ -54,7 +54,10 @@ def export():
         json.dump({
             "classes": classes,
             "class_to_idx": class_to_idx,
-            "best_val_acc": 1.0,
+            # This script only converts weights; it never evaluates them.
+            # Writing 1.0 here made every export look 100% accurate.
+            "best_val_acc": None,
+            "best_val_acc_note": "Not measured by export_to_onnx; use the training log",
         }, f, indent=2)
 
     print(f"SUCCESS: Exported ONNX to {onnx_path}")

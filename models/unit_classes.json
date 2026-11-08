@@ -45,5 +45,6 @@
     "witch": 19,
     "empty": 20
   },
-  "best_val_acc": 1.0
+  "best_val_acc": null,
+  "best_val_acc_note": "Legacy value written by export_to_onnx.py was not measured; see training logs"
 }

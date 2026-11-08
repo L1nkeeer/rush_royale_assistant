@@ -70,6 +70,22 @@ class RealManaDatasetExtractor:
         manifest_entries: List[Dict[str, Any]] = []
         cohort_counts: Dict[str, int] = collections.defaultdict(int)
 
+        # Never destroy labels a human actually verified when re-extracting.
+        # Everything else is detector output and must not be treated as truth.
+        manual_labels: Dict[str, int] = {}
+        if self.manifest_path.exists():
+            try:
+                previous = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+                for entry in previous.get("samples", []):
+                    source = str(entry.get("label_source", "")).strip().lower()
+                    if entry.get("verified") is True or source in ("manual", "human"):
+                        name = entry.get("filename")
+                        value = entry.get("ground_truth_value")
+                        if name and value is not None:
+                            manual_labels[str(name)] = int(value)
+            except Exception as exc:
+                print(f"[!] Could not read previous manifest for manual labels: {exc}")
+
         for idx, shot_path in enumerate(screenshot_files):
             match_id = shot_path.parent.name
             stem = shot_path.stem
@@ -107,27 +123,29 @@ class RealManaDatasetExtractor:
                 glow_score = float(np.mean(hsv[:, :, 1]))  # High saturation = glow / magic elixir
                 val_score = float(np.mean(hsv[:, :, 2]))
 
-                # Determine cohort
+                # Determine cohort.  A detector reading is NOT ground truth:
+                # it is kept as detected_value, while ground_truth_value stays
+                # empty unless a human verified this exact crop.
                 is_animation = glow_score > 110 or val_score > 120
                 is_transition = "after" in stem.lower()
 
-                cohort = "3-DIGIT"
-                gt_val = flask_val if (flask_val is not None and flask_conf >= 0.50) else None
+                flask_fname = f"{match_id}_{stem}_player_mana.png"
+                detected_gt = flask_val if (flask_val is not None and flask_conf >= 0.50) else None
+                gt_val = manual_labels.get(flask_fname)
+                bucket = gt_val if gt_val is not None else detected_gt
 
+                cohort = "UNREADABLE"
                 if is_animation:
                     cohort = "ANIMATION"
                 elif is_transition:
                     cohort = "TRANSITION"
-                elif gt_val is not None and gt_val < 100:
+                elif bucket is not None and bucket < 100:
                     cohort = "LOW"
-                elif gt_val is not None and gt_val >= 1000:
+                elif bucket is not None and bucket >= 1000:
                     cohort = "4-DIGIT"
-                elif gt_val is not None:
+                elif bucket is not None:
                     cohort = "3-DIGIT"
-                else:
-                    cohort = "TRANSITION" if is_transition else "LOW"
 
-                flask_fname = f"{match_id}_{stem}_player_mana.png"
                 flask_out = self.output_dir / flask_fname
                 cv2.imwrite(str(flask_out), flask_crop)
 
@@ -141,6 +159,8 @@ class RealManaDatasetExtractor:
                     "path": str(flask_out.relative_to(PROJECT_ROOT)),
                     "ground_truth_value": gt_val,
                     "detected_value": flask_val,
+                    "label_source": "manual" if gt_val is not None else "detector_unverified",
+                    "verified": gt_val is not None,
                     "confidence": round(flask_conf, 3),
                     "capture_backend": "WIN32_PRINTWINDOW",
                     "calibration_id": "calib_default_9_16",
@@ -159,8 +179,12 @@ class RealManaDatasetExtractor:
                 sum_out = self.output_dir / sum_fname
                 cv2.imwrite(str(sum_out), summon_crop)
 
-                gt_sum = sum_val if (sum_val is not None and sum_conf >= 0.50) else None
-                sum_cohort = "3-DIGIT" if (gt_sum and gt_sum < 1000) else "4-DIGIT"
+                detected_sum = sum_val if (sum_val is not None and sum_conf >= 0.50) else None
+                gt_sum = manual_labels.get(sum_fname)
+                bucket_sum = gt_sum if gt_sum is not None else detected_sum
+                sum_cohort = "UNREADABLE"
+                if bucket_sum is not None:
+                    sum_cohort = "3-DIGIT" if bucket_sum < 1000 else "4-DIGIT"
                 if "after" in stem.lower():
                     sum_cohort = "TRANSITION"
 
@@ -174,6 +198,8 @@ class RealManaDatasetExtractor:
                     "path": str(sum_out.relative_to(PROJECT_ROOT)),
                     "ground_truth_value": gt_sum,
                     "detected_value": sum_val,
+                    "label_source": "manual" if gt_sum is not None else "detector_unverified",
+                    "verified": gt_sum is not None,
                     "confidence": round(sum_conf, 3),
                     "capture_backend": "WIN32_PRINTWINDOW",
                     "calibration_id": "calib_default_9_16",

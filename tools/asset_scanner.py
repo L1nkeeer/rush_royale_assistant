@@ -538,7 +538,10 @@ class GameAssetScanner(QThread):
         if any(bad in compact for bad in ("witchstories", "witchmagic", "projectilewitch")):
             return None
 
-        # 2. Names used by the current game build that differ from config slugs
+        # 2. Names used by the current game build that differ from config slugs.
+        # The witch-doctor pair was verified against the client itself: a board
+        # cell whose prefab is `PawnWitchDoctor` renders the unit we call
+        # "shaman" (the voodoo skeleton), while `Witch` renders "witch".
         aliases = (
             ("pawnmagecold", "coldmage"),
             ("magecold", "coldmage"),
@@ -546,11 +549,11 @@ class GameAssetScanner(QThread):
             ("pawnmasterdial", "clock"),
             ("masterdial", "clock"),
             ("clockofpower", "clock"),
-            ("pawnwitchdoctor", "witch"),
-            ("pawnwitch", "witch"),
-            ("witch", "witch"),
+            ("pawnwitchdoctor", "shaman"),
             ("pawnshaman", "shaman"),
             ("shaman", "shaman"),
+            ("pawnwitch", "witch"),
+            ("witch", "witch"),
             ("pawnpriestess", "priestess"),
             ("priestess", "priestess"),
         )

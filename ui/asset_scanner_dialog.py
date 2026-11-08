@@ -32,7 +32,7 @@ from PyQt6.QtWidgets import (
 )
 
 from tools.asset_scanner import AssetScanProgress, DEFAULT_GAME_PATH, GameAssetScanner
-from ui.theme import DARK_STYLESHEET
+from ui.theme import install_dark_titlebar
 
 logger = logging.getLogger("AssetScannerDialog")
 
@@ -46,9 +46,13 @@ class AssetScannerDialog(QDialog):
 
     def __init__(self, parent: Optional[QWidget] = None, game_path: Optional[str] = None):
         super().__init__(parent)
+        install_dark_titlebar(self)
         self.game_path = game_path or DEFAULT_GAME_PATH
         self.scanner: Optional[GameAssetScanner] = None
         self._is_closing = False
+        # A cancelled scan suppresses scan_finished, so QThread.finished has to
+        # know whether the UI was already restored by a real result.
+        self._result_received = False
 
         self.setWindowTitle("Game Asset Scanner — Rush Royale")
         self.setFixedSize(540, 420)
@@ -176,9 +180,10 @@ class AssetScannerDialog(QDialog):
         main_layout.addLayout(btn_layout)
 
     def _apply_styling(self) -> None:
+        # Extra rules only: the base sheet (and the user's colours/font scale)
+        # comes from the application so every dialog follows the theme.
         self.setStyleSheet(
-            DARK_STYLESHEET
-            + """
+            """
             QFrame#metricsFrame {
                 background-color: #0C1621;
                 border: 1px solid #1E3448;
@@ -197,11 +202,15 @@ class AssetScannerDialog(QDialog):
         self.btn_cancel.setEnabled(True)
         self.btn_close.setEnabled(False)
         self.progress_bar.setValue(0)
+        self._result_received = False
 
         self.scanner = GameAssetScanner(game_path=self.game_path, parent=self)
         self.scanner.progress_updated.connect(self._on_progress)
         self.scanner.scan_finished.connect(self._on_finished)
         self.scanner.scan_error.connect(self._on_error)
+        # A cancelled scan does not emit scan_finished, so the dialog has to
+        # learn from QThread itself that it is finally safe to disappear.
+        self.scanner.finished.connect(self._on_thread_finished)
         self.scanner.start()
 
     def cancel_scan(self) -> None:
@@ -225,6 +234,7 @@ class AssetScannerDialog(QDialog):
             self.progress_bar.setValue(min(100, max(0, pct)))
 
     def _on_finished(self, summary: dict) -> None:
+        self._result_received = True
         if summary.get("cancelled"):
             self.lbl_status.setText("Scan cancelled by user.")
             self.lbl_status.setStyleSheet("color: #D2A95C;")
@@ -239,14 +249,41 @@ class AssetScannerDialog(QDialog):
         self.scan_completed.emit(summary)
 
     def _on_error(self, err_msg: str) -> None:
+        self._result_received = True
         self.lbl_status.setText(f"Scan encountered an error: {err_msg}")
         self.lbl_status.setStyleSheet("color: #C9566B;")
         self.btn_start.setEnabled(True)
         self.btn_cancel.setEnabled(False)
         self.btn_close.setEnabled(True)
 
+    def _on_thread_finished(self) -> None:
+        # Only close automatically when the user asked to close during a scan;
+        # a normal finish must leave the summary readable.
+        if self._is_closing:
+            self.close()
+            return
+        if not self._result_received:
+            # cancel() suppresses scan_finished, and start_scan() had disabled
+            # START/CANCEL/CLOSE.  Without this branch the dialog soft-locked:
+            # the scan was gone, but no button could be pressed again.
+            self.lbl_status.setText("Scan cancelled by user.")
+            self.lbl_status.setStyleSheet("color: #D2A95C;")
+            self.btn_start.setEnabled(True)
+            self.btn_cancel.setEnabled(False)
+            self.btn_close.setEnabled(True)
+
     def closeEvent(self, event) -> None:
         if self.scanner and self.scanner.isRunning():
+            # Destroying the dialog (or the app) while its QThread still runs
+            # aborts with "QThread: Destroyed while thread is still running".
+            # Ask the scan to stop and keep the window until it is really gone.
+            self._is_closing = True
+            self.btn_start.setEnabled(False)
+            self.btn_cancel.setEnabled(False)
+            self.btn_close.setEnabled(False)
+            self.lbl_status.setText("Останавливаю скан… окно закроется автоматически")
+            self.lbl_status.setStyleSheet("color: #D2A95C;")
             self.scanner.cancel()
-            self.scanner.wait(1000)
+            event.ignore()
+            return
         event.accept()

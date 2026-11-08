@@ -9,7 +9,7 @@ import json
 import logging
 import shutil
 import sys
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import MISSING, asdict, dataclass, field, fields
 from enum import Enum
 from pathlib import Path
 from typing import Tuple
@@ -35,6 +35,39 @@ def application_root() -> Path:
 
 def default_config_path() -> Path:
     return application_root() / "config.json"
+
+
+# JSON has real booleans, but config.json is hand-edited and older builds wrote
+# "true"/"false" strings.  `bool("false")` is True, so a string value used to
+# silently turn a disabled feature on (AUTO summon, overlay, replay buffer).
+_TRUE_WORDS = {"1", "true", "yes", "on", "да"}
+_FALSE_WORDS = {"0", "false", "no", "off", "нет", ""}
+
+# Accent hue of the shipped skin.  Kept in sync with `ui.theme.DEFAULT_HUE`
+# (pinned by tests/test_ui_customization.py): app/config must not import the
+# Qt theme module, because the data pipeline loads this file headless.
+DEFAULT_UI_HUE = 270
+# The stock hue before the violet skin (a cyan that no longer appears in it).
+# `ui.theme.build_stylesheet` treated it as "do not retint", so for a saved
+# config it still means "stock" and has to be migrated, not honoured.
+LEGACY_UI_HUE = 197
+
+
+def parse_config_bool(raw_val, default: bool) -> bool:
+    """Coerce a JSON-ish value to bool, falling back to *default* when unsure."""
+    if isinstance(raw_val, bool):
+        return raw_val
+    if isinstance(raw_val, (int, float)):
+        # bool is a subclass of int, but it is handled above.
+        return bool(raw_val)
+    if isinstance(raw_val, str):
+        text = raw_val.strip().lower()
+        if text in _TRUE_WORDS:
+            return True
+        if text in _FALSE_WORDS:
+            return False
+    logger.warning("Invalid boolean %r, using default %r", raw_val, default)
+    return default
 
 
 def ensure_runtime_dataset() -> Path:
@@ -101,10 +134,36 @@ class BoardCalibration:
     wave_roi: Tuple[float, float, float, float] = (0.28, 0.515, 0.42, 0.058)
     # Hero avatar & ability (bottom right)
     hero_roi: Tuple[float, float, float, float] = (0.795, 0.908, 0.163, 0.083)
+    # Battle spell hexagon, just left of the hero ability button.  The hero
+    # button has no Button component on this build, so both abilities are
+    # pressed by ROI centre; this ROI must cover the hexagon, not the hero.
+    battle_spell_roi: Tuple[float, float, float, float] = (0.712, 0.828, 0.130, 0.075)
     # Deck upgrade cards (5 cards along bottom edge)
     deck_cards_roi: Tuple[float, float, float, float] = (0.037, 0.897, 0.747, 0.095)
     # Enemy track (path between player gate and monster spawn)
     enemy_track_roi: Tuple[float, float, float, float] = (0.005, 0.584, 0.166, 0.242)
+    # Auto-farm lobby battle button and results screen continue button
+    battle_button_roi: Tuple[float, float, float, float] = (0.32, 0.78, 0.40, 0.09)
+    results_continue_roi: Tuple[float, float, float, float] = (0.30, 0.86, 0.40, 0.08)
+    # Co-op / Dungeons navigation ROIs
+    coop_tab_roi: Tuple[float, float, float, float] = (0.75, 0.75, 0.20, 0.11)
+    coop_chapter6_roi: Tuple[float, float, float, float] = (0.20, 0.39, 0.60, 0.08)
+    coop_endless_roi: Tuple[float, float, float, float] = (0.20, 0.50, 0.60, 0.08)
+    coop_battle_roi: Tuple[float, float, float, float] = (0.36, 0.66, 0.30, 0.06)
+    coop_random_partner_roi: Tuple[float, float, float, float] = (0.52, 0.37, 0.36, 0.06)
+
+    def __post_init__(self) -> None:
+        # config.json is user-editable: rows/cols = 0 divides by zero in
+        # get_cell_rois and builds a Board with no cells, which then crashes
+        # every consumer.  Keep the grid within something readable.
+        try:
+            self.rows = max(1, min(10, int(self.rows)))
+        except (TypeError, ValueError):
+            self.rows = 3
+        try:
+            self.cols = max(1, min(10, int(self.cols)))
+        except (TypeError, ValueError):
+            self.cols = 5
 
 
 @dataclass
@@ -117,17 +176,37 @@ class AssistantConfig:
     classifier_model: str = "unitcnn"
     auto_mode_enabled: bool = False  # Strictly disabled by default
     auto_summon_enabled: bool = True  # Automatically summon units in AUTO mode when mana is ready
+    auto_hero_ability_enabled: bool = True  # Press the hero ability when its charge is full
+    auto_battle_spell_enabled: bool = True  # Press the battle spell when it is ready
+    auto_farm_enabled: bool = False  # Continuous auto match loop (lobby -> battle -> match -> results -> lobby)
+    auto_farm_mode: str = "COOP_CHAPTER_6"  # "COOP_CHAPTER_6", "COOP_ENDLESS", "PVP"
+    auto_farm_delay_sec: float = 4.0  # Delay in lobby before queuing next match
+    auto_farm_max_matches: int = 0  # 0 = unlimited matches
     merge_mode: MergeMode = MergeMode.MANUAL  # MANUAL (tips only), SEMI_AUTO (on key/button), AUTO (full bot)
     # GUI tests and embedded callers can disable persistence explicitly.
     save_on_close: bool = field(default=True, repr=False, compare=False)
 
     # Capture Settings
     target_window_title: str = "Rush Royale"
-    capture_interval_ms: int = 250  # Sample every 250ms (~4 FPS for stable CV)
+    # Process names accepted as the game in REAL_GAME mode. Matched as
+    # case-insensitive substrings, so "winrr" covers WinRR.exe. Add the wrapper
+    # or emulator executable here when the game does not run as WinRR.exe.
+    target_process_names: list[str] = field(default_factory=lambda: ["winrr"])
     capture_backend: str = "AUTO"  # "AUTO", "DXGI", "PrintWindow"
+    # Where the board comes from: "MEMORY" (direct Unity client memory read),
+    # "AUTO", or legacy "CV".
+    board_source: str = "MEMORY"
     display_debug_overlay: bool = False  # Off by default to avoid screen obstruction
     save_rolling_buffer: bool = True
+    save_action_screenshots: bool = True
     rolling_buffer_seconds: float = 5.0
+    # Replay clips must stay at capture resolution: a 480 px clip gives ~32 px
+    # cells, which the dataset refuses.  Sampling + a save stride keep the cost
+    # of full resolution under control.
+    replay_full_resolution: bool = True
+    replay_frame_fps: float = 5.0
+    replay_save_stride: int = 2
+    replay_jpeg_quality: int = 85
 
     # Vision & Thresholds
     confidence_threshold: float = 0.70
@@ -147,11 +226,47 @@ class AssistantConfig:
     background_video_path: str = "assets/video/background_loop.mp4"
     background_video_dim: float = 0.55
 
+    # Appearance & UI customization (Settings tab).  Colours are a hue plus
+    # saturation/brightness factors applied to the built-in cool palette, so a
+    # theme stays coherent instead of hand-picking every hex value.
+    ui_hue: int = DEFAULT_UI_HUE  # accent hue, 0..359
+    ui_saturation: float = 1.0  # 0.2..1.6
+    ui_brightness: float = 1.0  # 0.6..1.6 (surfaces only)
+    ui_font_scale: float = 1.0  # 0.8..1.4
+    ui_density: str = "normal"  # "normal" | "compact"
+    # Sidebar controls the user chose to hide; the actions stay reachable from
+    # Settings -> Кнопки -> Инструменты.
+    hidden_buttons: list[str] = field(default_factory=lambda: ["frame", "replay", "scan"])
+
+    # Hotkeys customization
+    hotkey_auto_merge: str = "F9"
+    hotkey_single_merge: str = "F8"
+    hotkey_single_summon: str = "F7"
+    hotkey_emergency_stop: str = "F10"
+    hotkey_toggle_overlay: str = "F6"
+    video_capture_disabled: bool = False
+
+    # In-Game Overlay (ESP) Settings
+    in_game_overlay_enabled: bool = True
+    in_game_overlay_animated_pulse: bool = True
+    in_game_overlay_keystone_aura: bool = True
+    in_game_overlay_rank_preview: bool = True
+    in_game_overlay_dps_enabled: bool = True
+    in_game_overlay_summon_counter: bool = True
+    in_game_overlay_dodge_helper: bool = True
+    in_game_overlay_stacks_enabled: bool = True
+    in_game_overlay_armor_shred: bool = True
+    in_game_overlay_line_width: int = 3
+    in_game_overlay_opacity: float = 0.85
+
     # Multi-Threaded Pipeline Rates (FPS)
     capture_fps: int = 60
     preview_fps: int = 60
     vision_fps: int = 15
-    ai_fps: int = 5
+    ai_fps: int = 10
+    # Memory board polling.  Every tick walks a few pointers, so 10 Hz is
+    # enough for merge decisions; raising it competes with the heap sweeps.
+    memory_poll_hz: float = 10.0
 
     # Paths
     base_dir: Path = field(default_factory=application_root)
@@ -214,6 +329,19 @@ class AssistantConfig:
         data["ui_mode"] = self.ui_mode.value
         data["merge_mode"] = self.merge_mode.value
 
+        # `--mock` flips capture_source in memory only.  It also sets
+        # save_on_close=False, but an explicit save from Settings/Calibration
+        # still reached this method and wrote MOCK_SIMULATOR to disk, so the
+        # next normal launch silently stopped attaching to the game.
+        if not getattr(self, "save_on_close", True):
+            try:
+                on_disk = json.loads(config_path.read_text(encoding="utf-8"))
+                persisted = on_disk.get("capture_source")
+                if isinstance(persisted, str) and persisted.strip():
+                    data["capture_source"] = persisted
+            except Exception:
+                data["capture_source"] = CaptureSource.REAL_GAME.value
+
         # Write portable relative paths when the project lives at the
         # standard application_root() location.  Tests using tmp_path have
         # a different base_dir and keep absolute paths to stay isolated.
@@ -233,10 +361,25 @@ class AssistantConfig:
             config_path.parent.mkdir(parents=True, exist_ok=True)
             if config_path.exists():
                 bak_path = config_path.with_name(f"{config_path.name}.bak")
+                # Only refresh the backup from a file that actually parses.
+                # A torn/hand-edited primary used to be copied over the last
+                # known-good .bak, destroying the only recovery copy.
+                primary_is_valid = False
                 try:
-                    shutil.copy2(config_path, bak_path)
+                    with open(config_path, "r", encoding="utf-8") as f:
+                        primary_is_valid = isinstance(json.load(f), dict)
                 except Exception:
-                    pass
+                    primary_is_valid = False
+                if primary_is_valid:
+                    try:
+                        shutil.copy2(config_path, bak_path)
+                    except Exception:
+                        pass
+                else:
+                    logger.warning(
+                        "Existing config %s is not valid JSON; keeping the previous .bak",
+                        config_path,
+                    )
             tmp_path = config_path.with_name(f"{config_path.name}.tmp")
             with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
@@ -314,6 +457,62 @@ class AssistantConfig:
                 data["capture_backend"] = "PrintWindow" if backend_raw == "PRINTWINDOW" else backend_raw
             else:
                 data["capture_backend"] = "AUTO"
+
+            board_raw = str(data.get("board_source", "MEMORY")).strip().upper()
+            if board_raw in ("CV", "MEMORY", "AUTO"):
+                data["board_source"] = board_raw
+            else:
+                data["board_source"] = "MEMORY"
+
+            # A hand-edited "false" string reached dataclass construction and was
+            # truthy, so settings like auto_summon_enabled looked ignored.  Every
+            # bool field goes through the same parser and keeps its default when
+            # the value makes no sense.
+            for bool_field in fields(cls):
+                if str(bool_field.type) != "bool" or bool_field.name not in data:
+                    continue
+                default = bool_field.default
+                if default is MISSING:
+                    try:
+                        default = bool(bool_field.default_factory())
+                    except Exception:
+                        default = False
+                data[bool_field.name] = parse_config_bool(data.get(bool_field.name), default)
+
+            # Appearance: never let a hand-edited json push the skin into a
+            # state the user cannot recover from (pure black text, 0 px fonts).
+            def _clamped_float(key: str, default: float, low: float, high: float) -> float:
+                try:
+                    value = float(data.get(key, default))
+                except (TypeError, ValueError):
+                    return default
+                if value != value:  # NaN
+                    return default
+                return max(low, min(high, value))
+
+            try:
+                hue = int(data.get("ui_hue", DEFAULT_UI_HUE)) % 360
+            except (TypeError, ValueError):
+                hue = DEFAULT_UI_HUE
+            if hue == LEGACY_UI_HUE:
+                # A saved 197 means "stock" (it used to disable retinting), and
+                # stock is violet now: keeping 197 would repaint every existing
+                # installation cyan on the first start after the change.
+                hue = DEFAULT_UI_HUE
+            data["ui_hue"] = hue
+            data["ui_saturation"] = _clamped_float("ui_saturation", 1.0, 0.2, 1.6)
+            data["ui_brightness"] = _clamped_float("ui_brightness", 1.0, 0.6, 1.6)
+            data["ui_font_scale"] = _clamped_float("ui_font_scale", 1.0, 0.8, 1.4)
+            data["ui_density"] = (
+                "compact" if str(data.get("ui_density", "normal")).strip().lower() == "compact" else "normal"
+            )
+            data["memory_poll_hz"] = _clamped_float("memory_poll_hz", 10.0, 1.0, 60.0)
+            hidden_raw = data.get("hidden_buttons", ["frame", "replay", "scan"])
+            if isinstance(hidden_raw, str):
+                hidden_raw = [hidden_raw]
+            if not isinstance(hidden_raw, (list, tuple)):
+                hidden_raw = []
+            data["hidden_buttons"] = [str(item)[:64] for item in hidden_raw if isinstance(item, str)]
 
             base_raw = data.get("base_dir")
             if not base_raw or base_raw == ".":

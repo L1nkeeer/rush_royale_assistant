@@ -174,8 +174,9 @@ def benchmark_model(
 
     print(f"\n==========================================")
     print(f"MODEL: {model_name} (Crop: {crop})")
+    print("SET:   training material (ceiling, not generalisation)")
     print(f"Batch-15 Latency (CPU): {avg_latency_ms:.2f} ms")
-    print(f"Overall Accuracy: {correct}/{total} ({acc:.2f}%)")
+    print(f"Overall Accuracy: {correct}/{total} ({acc:.2f}%)  [training set]")
     print(f"------------------------------------------")
     print(f"{'Class':<12} | {'Correct':<8} | {'Total':<6} | {'Accuracy':<8}")
     print(f"------------------------------------------")
@@ -194,6 +195,11 @@ def benchmark_model(
     return {
         "model": model_name,
         "crop": crop,
+        # These images are the model's own training material (models/*.onnx is
+        # trained on dataset/units plus the user photo folder).  The number below
+        # is a training-set ceiling, not a generalisation estimate; for a real
+        # figure use tools/evaluate_unit_dataset.py, which holds out whole captures.
+        "evaluation_set": "TRAIN_SET_CEILING (not a generalisation estimate)",
         "latency_ms": avg_latency_ms,
         "accuracy": acc,
         "correct": correct,

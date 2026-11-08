@@ -23,7 +23,7 @@ from game.state_quality import StateQualityEvaluator
 from vision.calibration import CalibrationProfile, CalibrationSystem
 from vision.enemy_detector import EnemyDetector
 from vision.mana_detector import ManaDetector
-from vision.rank_detector import RankDetector
+from vision.rank_detector import RankDetector, RankVoter
 from vision.unit_detector import UnitDetector
 from vision.upgrade_detector import UpgradeDetector
 from vision.wave_detector import WaveDetectionResult, WaveDetector
@@ -32,12 +32,17 @@ from vision.wave_detector import WaveDetectionResult, WaveDetector
 class BoardDetector:
     CELL_CHANGE_DIFF_THRESHOLD = 8.0
     CELL_THUMBNAIL_SIZE = 16
-    VERIFIED_CACHE_FRAMES = 600
+    VERIFIED_CACHE_FRAMES = 15
     UNKNOWN_REFRESH_INTERVAL = 30
     # Re-run the (relatively expensive) pip detector on a cached tile at most
     # every N frames; a real merge still forces an immediate check through the
     # thumbnail difference and the verified rank cache.
     RANK_CHECK_INTERVAL = 3
+    # A cached occupied identity is re-classified every ~8 s.  Rank changes are
+    # not the only way a unit can change in place (Bedlam rerolls, Harlequin
+    # targets, one-off misclassification); without this the wrong unit stayed
+    # on the board for the rest of the match.
+    IDENTITY_REFRESH_INTERVAL = 120
     MANA_CACHE_SECONDS = 2.0
     MANA_MIN_CONFIDENCE = 0.45
     SUMMON_MIN_CONFIDENCE = 0.70
@@ -70,6 +75,7 @@ class BoardDetector:
             classifier_model=classifier_model,
         )
         self.rank_detector = RankDetector(confidence_threshold)
+        self.rank_voter = RankVoter(window=3, min_votes=2, threshold=confidence_threshold)
         self.upgrade_detector = UpgradeDetector(confidence_threshold)
         self.enemy_detector = EnemyDetector()
         # Keep the two numeric ROIs separate.  Sharing ManaDetector's debug
@@ -106,6 +112,7 @@ class BoardDetector:
         self._process_sequence: int = 0
         self.last_unknown_refresh: Dict[str, int] = {}
         self._rank_last_frame: Dict[str, int] = {}
+        self._identity_last_frame: Dict[str, int] = {}
 
     def update_calibration(self, profile: Union[CalibrationProfile, Any]) -> None:
         """
@@ -145,12 +152,16 @@ class BoardDetector:
             return None
         return crop if crop is not None and crop.size else None
 
-    def process_frame(self, frame: np.ndarray, frame_id: int = 0) -> Tuple[GameState, np.ndarray]:
+    def process_frame(
+        self, frame: np.ndarray, frame_id: int = 0, skip_cells: bool = False
+    ) -> Tuple[GameState, np.ndarray]:
         """Thread-safe public entrypoint for one captured game frame."""
         with self._lock:
-            return self._process_frame_locked(frame, frame_id)
+            return self._process_frame_locked(frame, frame_id, skip_cells=skip_cells)
 
-    def _process_frame_locked(self, frame: np.ndarray, frame_id: int = 0) -> Tuple[GameState, np.ndarray]:
+    def _process_frame_locked(
+        self, frame: np.ndarray, frame_id: int = 0, skip_cells: bool = False
+    ) -> Tuple[GameState, np.ndarray]:
         """
         Processes a single video frame:
         1. Crops to calibrated game viewport.
@@ -168,12 +179,35 @@ class BoardDetector:
 
         # 1. Viewport detection
         vx, vy, vw, vh = self.calib.detect_game_viewport(frame)
+        self.last_viewport = (vx, vy, vw, vh)
         viewport = frame[vy : vy + vh, vx : vx + vw]
         debug_frame = frame.copy()
 
         # Draw viewport boundary if letterboxed
         if (vx, vy, vw, vh) != (0, 0, frame.shape[1], frame.shape[0]):
             cv2.rectangle(debug_frame, (vx, vy), (vx + vw, vy + vh), (0, 230, 255), 2)
+
+        if skip_cells:
+            # Memory source is active: skip all 15 cell crops, rank detection, template matching,
+            # and OCR passes. Only track / danger analysis is needed.
+            track_crop = self._crop_roi(viewport, getattr(self.calib.profile, "track", None))
+            enemy_count, danger = (
+                self.enemy_detector.detect_enemies_and_danger(track_crop) if track_crop is not None else (0, 0.0)
+            )
+            state = GameState(
+                game_screen_state="UNKNOWN",
+                timestamp=time.time(),
+                frame_id=frame_id,
+                board=Board(rows=self.calib.rows, cols=self.calib.cols),
+                mana=None,
+                wave=None,
+                hero="UNKNOWN",
+                hero_ability=None,
+                danger_level=danger,
+                overall_confidence=1.0,
+                is_stable=True,
+            )
+            return state, debug_frame
 
         # 2. Extract cell ROIs inside viewport
         cell_rois = self.calib.get_cell_rois(vw, vh)
@@ -209,7 +243,19 @@ class BoardDetector:
             )
             if refresh_unknown:
                 self.last_unknown_refresh[label] = self._process_sequence
-            if prev_crop is not None and current_thumbnail is not None and prev_crop.shape == current_thumbnail.shape and label in self.previous_cell_results and not refresh_unknown:
+            # Periodic identity refresh for occupied cells (see
+            # IDENTITY_REFRESH_INTERVAL).  Staggered per cell so a 15-cell board
+            # never pays for all full classifications on the same frame.
+            self._identity_last_frame.setdefault(label, cache_frame_idx)
+            refresh_identity = (
+                label in self.previous_cell_results
+                and bool(self.previous_cell_results[label][3])
+                and cache_frame_idx - self._identity_last_frame[label]
+                >= self.IDENTITY_REFRESH_INTERVAL + row * 6 + col * 2
+            )
+            if refresh_identity:
+                self._identity_last_frame[label] = cache_frame_idx
+            if prev_crop is not None and current_thumbnail is not None and prev_crop.shape == current_thumbnail.shape and label in self.previous_cell_results and not refresh_unknown and not refresh_identity:
                 # Compare a blurred, central grayscale thumbnail.  Tile glows,
                 # borders, and damage numbers change colour every frame but do
                 # not change the unit.  Ignoring those pixels prevents an
@@ -269,8 +315,9 @@ class BoardDetector:
                     if run_rank:
                         current_rank, rank_conf = self.rank_detector.detect_rank(cell_crop, is_occupied)
                         self._rank_last_frame[label] = cache_frame_idx
-                        if is_occupied and rank_conf >= self.confidence_threshold:
-                            rank = current_rank
+                        voted_rank, voted_conf = self.rank_voter.update(label, current_rank, rank_conf)
+                        if is_occupied and voted_rank > 0:
+                            rank = voted_rank
                             self.verified_rank_cache[label] = (rank, cache_frame_idx)
                         elif is_occupied and rank == 0 and label in self.verified_rank_cache:
                             cached_rank, cached_frame = self.verified_rank_cache[label]
@@ -292,19 +339,25 @@ class BoardDetector:
                 if is_occupied and det_res.unit in ("EMPTY", "NONE", ""):
                     det_res.unit = "UNKNOWN"
                     det_res.status = "OCCUPIED_BY_HISTORY"
-                rank, rank_conf = self.rank_detector.detect_rank(cell_crop, is_occupied)
-                det_res.rank = rank if is_occupied else 0
-                cell_conf = det_res.confidence
-                rank = rank if not is_occupied or rank_conf >= self.confidence_threshold else 0
+                raw_rank, raw_rank_conf = self.rank_detector.detect_rank(cell_crop, is_occupied)
+                if is_occupied:
+                    voted_rank, voted_conf = self.rank_voter.update(label, raw_rank, raw_rank_conf)
+                else:
+                    self.rank_voter.clear(label)
+                    voted_rank, voted_conf = 0, 1.0
 
-                # Rank pips are easily hidden by attack particles.  Preserve a
+                rank = voted_rank if (is_occupied and voted_conf >= self.confidence_threshold) else 0
+
+                # Rank pips are easily hidden by attack particles. Preserve a
                 # recent confirmed rank while the tile remains occupied so a
                 # merge is not lost just because one sampled frame has no pips.
                 cached_rank = self.verified_rank_cache.get(label)
                 if is_occupied and rank == 0 and cached_rank is not None and cache_frame_idx - cached_rank[1] <= self.VERIFIED_CACHE_FRAMES:
                     rank = cached_rank[0]
-                if is_occupied and rank > 0 and rank_conf >= self.confidence_threshold:
+                if is_occupied and rank > 0:
                     self.verified_rank_cache[label] = (rank, cache_frame_idx)
+                det_res.rank = rank if is_occupied else 0
+                cell_conf = det_res.confidence
                 det_res.confidence = round(cell_conf, 2)
                 if det_res.confidence < self.confidence_threshold and det_res.unit != "EMPTY":
                     det_res.unit = "UNKNOWN"
@@ -334,6 +387,7 @@ class BoardDetector:
                 if not is_occupied:
                     self.verified_identity_cache.pop(label, None)
                     self.verified_rank_cache.pop(label, None)
+                    self.rank_voter.clear(label)
 
                 if is_occupied and det_res.unit not in ("UNKNOWN", "EMPTY", "NONE", "") and det_res.confidence >= self.confidence_threshold:
                     self.verified_identity_cache[label] = (det_res.unit, det_res.confidence, cache_frame_idx)
@@ -411,7 +465,11 @@ class BoardDetector:
         # 4. Canonical Wave & Boss Detection from Wave ROI (Phase 14)
         wave_crop = self._crop_roi(viewport, getattr(self.calib, "wave_roi", None))
         wave_res = self.wave_detector.detect_wave(wave_crop) if wave_crop is not None else WaveDetectionResult()
-        detected_wave = wave_res.display_str if wave_res.status == "OK" else None
+        detected_wave = (
+            wave_res.wave_number
+            if wave_res.wave_number is not None
+            else (wave_res.display_str if wave_res.status == "OK" else None)
+        )
 
         upcoming_boss = wave_res.boss_name if wave_res.boss_name else "UNKNOWN"
         boss_timer_sec = 30.0
@@ -486,11 +544,13 @@ class BoardDetector:
             board=board,
             mana=detected_mana,
             summon_cost=summon_cost,
-            wave=wave_res.wave_number if wave_res.wave_number is not None else detected_wave,
+            wave=detected_wave,
             wave_detection=wave_res,
+            time_left=wave_res.timer if wave_res.timer else "",
             state_quality=quality,
             enemies=enemy_count,
             danger_level=danger,
+            danger_known=track_crop is not None,
             upcoming_boss=upcoming_boss,
             boss_timer_sec=boss_timer_sec,
             hero=hero_name,
@@ -632,8 +692,10 @@ class BoardDetector:
             self.occupancy_history.clear()
             self.verified_identity_cache.clear()
             self.verified_rank_cache.clear()
+            self.rank_voter.clear()
             self.last_unknown_refresh.clear()
             self._rank_last_frame.clear()
+            self._identity_last_frame.clear()
             if hasattr(self, "upgrade_detector") and hasattr(self.upgrade_detector, "reset"):
                 self.upgrade_detector.reset()
             if hasattr(self, "mana_detector") and hasattr(self.mana_detector, "reset"):

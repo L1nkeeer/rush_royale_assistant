@@ -194,6 +194,8 @@ def db_row_to_game_state(row: Union[sqlite3.Row, Dict[str, Any]]) -> GameState:
         hero=d.get("hero") or "UNKNOWN",
         hero_ability=d.get("hero_ability") or "UNKNOWN",
         upgrade_levels=upgrade_levels,
+        damage_rate=(float(d["damage_rate"]) if d.get("damage_rate") is not None else None),
+        damage_rate_hits=int(d.get("damage_rate_hits") or 0),
     )
 
 
@@ -215,6 +217,8 @@ def game_state_to_db_row(state: GameState, match_id: str) -> Dict[str, Any]:
         "hero": state.hero,
         "hero_ability": state.hero_ability,
         "upgrade_levels_json": json.dumps(state.upgrade_levels),
+        "damage_rate": state.damage_rate,
+        "damage_rate_hits": int(state.damage_rate_hits or 0),
     }
 
 

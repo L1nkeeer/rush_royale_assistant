@@ -64,20 +64,42 @@ class ScreenshotStorage:
             logger.error(f"Failed to save screenshot for match {match_id}: {e}")
             return None
 
-    def save_replay(self, match_id: str, event: dict) -> str:
-        """Persist a clip as individual JPEGs plus an index; errors reach the DB worker."""
+    def save_replay(
+        self,
+        match_id: str,
+        event: dict,
+        stride: int = 1,
+        quality: int = 85,
+    ) -> str:
+        """Persist a clip as individual JPEGs plus an index; errors reach the DB worker.
+
+        Frames arrive at capture resolution now.  ``stride`` keeps the on-disk
+        cost sane: a board changes on actions, not on every frame, and the
+        AUTOLABEL scanner skips identical-board frames anyway.
+        """
         action = event["action"]
         folder = self.get_match_dir(match_id) / "replays" / action.action_id
         folder.mkdir(parents=True, exist_ok=True)
+        stride = max(1, int(stride))
+        # Never thin out a short clip: the pre/post window may only hold a few
+        # frames, and half of them is not a clip anymore.
+        if len(event["frames"]) <= 10:
+            stride = 1
         frames = []
+        saved = 0
         for idx, bf in enumerate(event["frames"]):
+            if stride > 1 and idx % stride:
+                continue
             filename = f"{idx:05d}.jpg"
             path = folder / filename
-            ok, encoded = cv2.imencode(".jpg", bf.frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            ok, encoded = cv2.imencode(".jpg", bf.frame, [cv2.IMWRITE_JPEG_QUALITY, int(quality)])
             if not ok:
                 raise IOError(f"Could not encode replay frame {path}")
             path.write_bytes(encoded.tobytes())
+            saved += 1
             frames.append({"file": filename, "timestamp": bf.timestamp, "state": bf.state.to_dict()})
+        if not saved:
+            raise IOError(f"Replay clip {action.action_id} had no frames to write")
         index = {"action_id": action.action_id, "timestamp": event["timestamp"],
                  "pre_window_complete": event["pre_window_complete"],
                  "post_window_complete": event["post_window_complete"], "frames": frames}

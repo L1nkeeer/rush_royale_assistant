@@ -101,17 +101,15 @@ class UpgradeDetector:
         old_signature = self._last_signatures.get(slot)
         if previous is not None and signature is not None and old_signature is not None:
             delta = float(np.mean(cv2.absdiff(signature, old_signature))) / 255.0
-            # A level click changes the glyph, while selection highlights only
-            # the background.  Learn one increment only on a clear glyph delta.
-            if delta >= 0.08 and previous < 5:
-                level = previous + 1
-                self._last_levels[slot] = level
-                self._last_signatures[slot] = signature
-                return level, 0.78
             if delta < 0.08:
+                # Same badge glyph: keeping the cached level is safe.
                 self._last_signatures[slot] = signature
-            return previous, 0.72
-        return 1, 0.0
+                return previous, 0.72
+        # The badge changed but could not be decoded (L2-L4 are not readable,
+        # or this is a selection glow/compression change).  Inventing
+        # `previous + 1` drifted deck levels upward with no real upgrade, so
+        # report UNKNOWN instead: low confidence makes the caller omit the slot.
+        return (previous if previous is not None else 1), 0.0
 
     def detect_all_upgrades(self, deck_roi_bgr: np.ndarray) -> Dict[str, int]:
         """

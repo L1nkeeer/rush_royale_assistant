@@ -99,8 +99,29 @@ def test_game_state_mapper_roundtrip():
     assert reconstructed.hero == "Trainer"
     assert reconstructed.hero_ability == "READY"
     assert reconstructed.upgrade_levels == {"boreas": 2}
+    assert reconstructed.damage_rate is None
+    assert reconstructed.damage_rate_hits == 0
     c_rec = reconstructed.board.get_cell_by_label("A1")
     assert c_rec is not None
     assert c_rec.occupied is True
     assert c_rec.unit_type == "Boreas"
     assert c_rec.rank == 2
+
+
+def test_game_state_mapper_roundtrip_with_damage_rate():
+    original_state = GameState(
+        timestamp=time.time(),
+        frame_id=105,
+        mana=1200,
+        wave=8,
+        danger_level=0.45,
+        damage_rate=274000.0,
+        damage_rate_hits=15,
+    )
+    db_row = game_state_to_db_row(original_state, match_id="match_test_100")
+    assert db_row["damage_rate"] == 274000.0
+    assert db_row["damage_rate_hits"] == 15
+
+    reconstructed = db_row_to_game_state(db_row)
+    assert reconstructed.damage_rate == 274000.0
+    assert reconstructed.damage_rate_hits == 15

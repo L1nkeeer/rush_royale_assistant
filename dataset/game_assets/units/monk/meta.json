@@ -1,7 +1,7 @@
 {
   "unit": "monk",
   "library_version": "v1.0.0-RR",
-  "source_asset": "Assets/Sprites/Ui/common/PawnsIcon/PawnMonk_icon_Skin_superiority.png",
+  "source_asset": "Assets/Sprites/Ui/lobby/ProfilePerk/Icons/Perk_PawnMonk_superiority.png",
   "representations": [
     "reference.png",
     "reference_nobg.png",
@@ -9,5 +9,5 @@
     "reference_gray.png",
     "reference_edges.png"
   ],
-  "timestamp": 1792283957.5098782
+  "timestamp": 1792419554.8746622
 }

@@ -1,0 +1,24 @@
+{
+  "label": "priestess",
+  "label_source": "auto_threshold",
+  "verified": false,
+  "confirmed_by": "threshold",
+  "match_id": "match_20261020_025920_f9cf6d",
+  "source_file": "C:\\Users\\bykir\\OneDrive\\Desktop\\rush_royale_assistant\\data\\screenshots\\match_20261020_025920_f9cf6d\\match_end_1792454632260.jpg",
+  "cell": "A5",
+  "rank": 7,
+  "frame": "match_end_1792454632260.jpg",
+  "clip": "stills",
+  "proposed_unit": "priestess",
+  "proposed_rank": 7,
+  "unit_confidence": 1.0,
+  "rank_confidence": 0.9996,
+  "crop_px": [
+    67,
+    68
+  ],
+  "low_res": false,
+  "timestamp": 1792458142.4365146,
+  "reclassified_at": 1792511228.1157792,
+  "reclassified_reason": "autolabel confidence gate is not human verification"
+}

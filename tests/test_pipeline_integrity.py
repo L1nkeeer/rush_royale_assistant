@@ -21,6 +21,8 @@ from ai.shadow_ai import ShadowAI
 from ai.move_generator import MoveGenerator
 from vision.unit_detector import UnitDetector
 
+pytestmark = pytest.mark.slow  # multi-worker threaded pipeline soak
+
 @pytest.fixture
 def recorder(tmp_path):
     cfg = AssistantConfig(data_dir=tmp_path)
@@ -62,7 +64,12 @@ def test_full_session_persists_before_after_clip_and_result(recorder):
     assert int(cv2.imread(saved.screenshot_after).mean()) == 210
     clip = Path(saved.screenshot_after).parent / "replays" / saved.action_id / "index.json"
     metadata = json.loads(clip.read_text())
-    assert len(metadata["frames"]) >= 3
+    # Replay sampling keeps every `sample_step`-th vision frame, and this test
+    # feeds three synthetic frames, so one survives.  What matters here is that
+    # the clip is persisted at capture resolution, not downscaled to 480 px.
+    assert len(metadata["frames"]) >= 1
+    first_clip = Path(saved.screenshot_after).parent / "replays" / saved.action_id / metadata["frames"][0]["file"]
+    assert cv2.imread(str(first_clip)).shape[:2] == before_frame.shape[:2]
     assert metadata["post_window_complete"] is False
     assert recorder.db.get_match(mid)["result"] == "WIN"
     assert summary["learning_result"]["match_result"] == "WIN"
@@ -179,6 +186,39 @@ def test_replay_full_window_and_reset():
     assert not buffer._tagged_actions and buffer.size == 0
 
 
+def test_replay_keeps_capture_resolution():
+    """Cells must stay >=44 px, so a clip may not be downscaled to 480 px."""
+    buffer = RollingReplayBuffer(buffer_seconds=2, fps=15, frame_fps=5)
+    frame = np.full((1000, 580, 3), 90, np.uint8)
+    t = 0.0
+    for n in range(60):  # 3 s of 15 fps vision frames
+        buffer.add_frame(n, frame, GameState(timestamp=t))
+        t += 1 / 15
+    assert buffer.size > 0
+    assert {bf.frame.shape for bf in buffer.buffer} == {(1000, 580, 3)}
+    # 60 vision frames at 15 fps -> every 3rd kept (~5 fps)
+    assert 19 <= buffer.size <= 21
+
+
+def test_replay_save_stride_reduces_written_frames(tmp_path):
+    buffer = RollingReplayBuffer(buffer_seconds=1, fps=10)
+    frame = np.full((40, 40, 3), 120, np.uint8)
+    for n in range(21):
+        buffer.add_frame(n, frame, GameState(timestamp=n / 10))
+    buffer.tag_action(ActionRecord(timestamp=1.0))
+    event = buffer.take_ready_events(final=True)[0]
+
+    storage = ScreenshotStorage(tmp_path)
+    stride_path = Path(storage.save_replay("match_20260101_010101_abcdef", event, stride=2))
+    stride_written = sorted(stride_path.parent.glob("*.jpg"))
+    plain_path = Path(storage.save_replay("match_20260101_020202_abcdef", event, stride=1))
+    plain_written = sorted(plain_path.parent.glob("*.jpg"))
+
+    assert len(stride_written) == (len(event["frames"]) + 1) // 2
+    assert len(stride_written) < len(plain_written)
+    assert len(plain_written) == len(event["frames"])
+
+
 def test_runtime_does_not_train_on_automatically_named_crops(tmp_path):
     image = np.full((50,50,3),100,np.uint8)
     units = tmp_path / "units" / "witch"
@@ -186,9 +226,11 @@ def test_runtime_does_not_train_on_automatically_named_crops(tmp_path):
     cv2.imwrite(str(units/"automatic.png"), image)
     detector = UnitDetector(assets_dir=str(tmp_path/"assets"), real_samples_dir=str(tmp_path/"real_samples"))
     assert not detector.real_samples_cache
+    assert not hasattr(detector, "_load_real_training_samples")
     cv2.imwrite(str(units/"template_manual.png"), image)
-    detector._load_real_training_samples()
-    assert len(detector.real_samples_cache["witch"]) == 1
+    # Image recognition is removed: no crop is ever loaded as a training sample.
+    assert detector.real_samples_cache == {}
+    assert detector.detect_cell(image, cell_name="A1").unit == "EMPTY"
 
 
 def test_media_failure_does_not_discard_action(recorder):
@@ -232,15 +274,25 @@ def test_threaded_pipeline_records_an_action_from_captured_frames(recorder):
 
 
 def test_evaluation_unknown_top_candidate_is_not_counted_as_correct(tmp_path):
-    from tools.evaluate_unit_dataset import UnitDatasetEvaluator
+    from tools.evaluate_unit_dataset import Sample, UnitDatasetEvaluator
+    from vision.dataset_provenance import Provenance
     from vision.unit_detector import UnitDetectionResult
     evaluator = UnitDatasetEvaluator(output_path=str(tmp_path/"evaluation.json"))
     samples = []
-    for i in range(6):
+    # Enough independent captures that the 15% holdout clears the five-crop
+    # minimum behind a published rate (rates are withheld below it).
+    for i in range(40):
         path = tmp_path/f"{i}.png"
-        cv2.imwrite(str(path), np.full((30,30,3),i*20,np.uint8))
-        samples.append({"path":str(path),"filename":path.name,"label":"witch","match_id":f"match{i}"})
-    evaluator._collect_labeled_samples = lambda: samples
+        cv2.imwrite(str(path), np.full((30,30,3),(i % 12) * 20,np.uint8))
+        samples.append(
+            Sample(
+                path=path,
+                label="witch",
+                rank=1,
+                provenance=Provenance(f"match_2026010{i:02d}_120000_abcdef", "match"),
+            )
+        )
+    evaluator._collect_samples = lambda: samples
     evaluator.detector = Mock()
     evaluator.detector.detect_cell.return_value = UnitDetectionResult(unit="UNKNOWN",top_5=[{"unit":"Witch","confidence":0.3}])
     evaluator.detector.format_top5_diagnostics.return_value = "unknown"

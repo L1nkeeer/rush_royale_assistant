@@ -1,0 +1,24 @@
+{
+  "label": "clock",
+  "label_source": "auto_threshold",
+  "verified": false,
+  "confirmed_by": "threshold",
+  "match_id": "match_20261020_035641_054b26",
+  "source_file": "C:\\Users\\bykir\\OneDrive\\Desktop\\rush_royale_assistant\\data\\screenshots\\match_20261020_035641_054b26\\match_end_1792457806930.jpg",
+  "cell": "B1",
+  "rank": 1,
+  "frame": "match_end_1792457806930.jpg",
+  "clip": "stills",
+  "proposed_unit": "clock",
+  "proposed_rank": 1,
+  "unit_confidence": 1.0,
+  "rank_confidence": 0.999,
+  "crop_px": [
+    67,
+    68
+  ],
+  "low_res": false,
+  "timestamp": 1792458142.5115852,
+  "reclassified_at": 1792511228.0735033,
+  "reclassified_reason": "autolabel confidence gate is not human verification"
+}

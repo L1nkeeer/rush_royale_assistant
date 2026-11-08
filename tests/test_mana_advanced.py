@@ -9,6 +9,7 @@ Verifies:
 
 import json
 from pathlib import Path
+import time
 import cv2
 import numpy as np
 import pytest
@@ -80,6 +81,28 @@ def test_mana_unexplained_drop_rejected(tmp_path):
         assert data["reason_for_rejection"] == "UNEXPLAINED_MANA_DROP"
         assert "ROI" in data
         assert "backend" in data
+
+
+def test_mana_repeated_low_reading_after_spend_is_accepted(tmp_path):
+    """Spending all mana (>200 -> 2) must not blind the detector forever.
+
+    The first low frame is still rejected as a possible OCR glitch; the second
+    consecutive agreeing reading is a real state and is confirmed.
+    """
+    detector = ManaDetector(debug_dir=str(tmp_path / "debug"))
+
+    assert detector.detect_mana(_render_mana_image(416))[0] == 416
+    assert detector.detect_mana(_render_mana_image(2))[0] is None
+    assert detector.last_diagnostic.status == "OCR_INVALID"
+
+    # The OCR interval cache reuses the rejected result for a stable crop, so
+    # let one 5 FPS tick elapse before the confirming read.
+    time.sleep(0.25)
+    value, confidence = detector.detect_mana(_render_mana_image(2))
+    assert value == 2
+    assert confidence >= 0.50
+    assert detector.last_confirmed_mana == 2
+    assert detector.last_diagnostic.status == "OK"
 
 
 def test_mana_failure_artifact_on_noise(tmp_path):

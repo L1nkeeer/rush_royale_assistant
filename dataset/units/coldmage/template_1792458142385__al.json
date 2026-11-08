@@ -1,0 +1,24 @@
+{
+  "label": "coldmage",
+  "label_source": "auto_threshold",
+  "verified": false,
+  "confirmed_by": "threshold",
+  "match_id": "match_20261019_141033_4d1824",
+  "source_file": "C:\\Users\\bykir\\OneDrive\\Desktop\\rush_royale_assistant\\data\\screenshots\\match_20261019_141033_4d1824\\act_f8cd8f2421_after_1792408369716.jpg",
+  "cell": "A2",
+  "rank": 1,
+  "frame": "act_f8cd8f2421_after_1792408369716.jpg",
+  "clip": "stills",
+  "proposed_unit": "coldmage",
+  "proposed_rank": 1,
+  "unit_confidence": 0.98,
+  "rank_confidence": 0.798,
+  "crop_px": [
+    67,
+    68
+  ],
+  "low_res": false,
+  "timestamp": 1792458142.3874736,
+  "reclassified_at": 1792511228.0971296,
+  "reclassified_reason": "autolabel confidence gate is not human verification"
+}
