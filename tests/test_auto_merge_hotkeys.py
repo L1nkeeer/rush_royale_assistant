@@ -67,6 +67,19 @@ def test_video_capture_dormant_in_auto_mode(tmp_path):
     assert recorder.is_video_capture_dormant() is True
 
 
+def test_shipped_config_enables_live_video_capture():
+    """The normal REAL_GAME config must not silently disable screen capture."""
+    from pathlib import Path
+
+    config_path = Path(__file__).resolve().parents[1] / "config.json"
+    cfg = AssistantConfig.load(config_path)
+
+    assert cfg.capture_source.value == "REAL_GAME"
+    assert cfg.video_capture_disabled is False, (
+        "config.json disables video capture, preventing live frames in MANUAL mode"
+    )
+
+
 def test_settings_dialog_hotkeys_tab(tmp_path):
     import sys
     from PyQt6.QtWidgets import QApplication, QWidget

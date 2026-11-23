@@ -61,6 +61,30 @@ def test_cultist_cross_protection():
     assert score_break < score_wing
 
 
+def test_cultist_cross_wings_protection():
+    """Verifies that all 4 wings of an active Cultist cross are also protected."""
+    from ai.archetypes import ArchetypeEngine, DeckArchetype
+
+    board = Board()
+    board.set_cell(idx=7, unit_type="Cultist", rank=2)   # B3 center
+    board.set_cell(idx=6, unit_type="Cultist", rank=2)   # B2 left wing
+    board.set_cell(idx=8, unit_type="Cultist", rank=2)   # B4 right wing
+    board.set_cell(idx=2, unit_type="Cultist", rank=2)   # A3 top wing
+    board.set_cell(idx=12, unit_type="Cultist", rank=2)  # C3 bottom wing
+
+    state = GameState(board=board)
+    engine = ArchetypeEngine()
+    protected = engine.find_protected_cells(state, DeckArchetype.CULTIST)
+
+    # Core center + all 4 wings must be protected
+    assert "B3" in protected
+    assert "B2" in protected
+    assert "B4" in protected
+    assert "A3" in protected
+    assert "C3" in protected
+
+
+
 def test_blade_dancer_collision_resolution():
     """Verifies that MoveEvaluator prioritizes resolving Blade Dancer orthogonal collisions."""
     board = Board()

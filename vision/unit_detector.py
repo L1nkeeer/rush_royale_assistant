@@ -71,43 +71,21 @@ class UnitDetector:
         self.real_samples_dir = real_samples_dir
         self.deck_units = [str(name) for name in (deck_units or [])]
         self.library_version = DEFAULT_LIBRARY_VERSION
-
-        # Always empty: image recognition is removed, nothing is ever loaded.
-        # The attributes stay so older callers and diagnostics do not break.
-        self.verified_units: Dict[str, Dict[str, Any]] = {}
-        self.reference_cache: Dict[str, Dict[str, np.ndarray]] = {}
-        self.reference_vectors: Dict[str, Dict[str, np.ndarray]] = {}
-        self.real_samples_cache: Dict[str, List[np.ndarray]] = {}
-        self.real_sample_vectors: Dict[str, np.ndarray] = {}
-        self.custom_templates: Dict[str, List[np.ndarray]] = {}
+        # Note: image pawn recognition is replaced by direct IL2CPP memory.
         self._library_loaded = False
-        self._evaluation_run = 0
 
-        # Temporal confirmation (3 frames buffer per cell)
+        # Empty stubs kept for diagnostics & test assertions
+        self.reference_cache: Dict[str, Dict[str, np.ndarray]] = {}
+
+        # Temporal confirmation (3 frames buffer per cell for occupancy)
         self.temporal_history: Dict[str, Deque[Tuple[str, float]]] = collections.defaultdict(
             lambda: collections.deque(maxlen=3)
         )
 
-    def ensure_loaded(self) -> None:
-        """No-op: image pawn recognition is removed, nothing is loaded."""
-        return
-
     @property
     def is_loaded(self) -> bool:
-        """Always False: no recognition library exists anymore."""
+        """Always False: image pawn recognition is replaced by direct IL2CPP memory."""
         return False
-
-    def set_custom_templates(self, templates: Dict[str, List[np.ndarray]]) -> None:
-        """No-op: image pawn recognition is removed; templates are not used."""
-        self.custom_templates = {}
-        return
-
-    def reload_reference_library(self) -> None:
-        """No-op: image pawn recognition is removed, no library to reload."""
-        self.reference_cache.clear()
-        self.reference_vectors.clear()
-        self.verified_units.clear()
-        return
 
     def is_cell_empty(self, cell_bgr: np.ndarray) -> Tuple[bool, float]:
         """

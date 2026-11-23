@@ -135,6 +135,12 @@ class CombatTracker:
                 next_st = (curr + 1) % 4
                 self.scrapper_stacks[tgt_lbl] = next_st
                 logger.info(f"Scrapper on {tgt_lbl} absorbed pawn: {next_st}/4 stacks")
+            elif src_lbl and src_lbl in self.scrapper_stacks:
+                curr = self.scrapper_stacks.pop(src_lbl, 0)
+                next_st = (curr + 1) % 4
+                if tgt_lbl:
+                    self.scrapper_stacks[tgt_lbl] = next_st
+                logger.info(f"Scrapper on {src_lbl} absorbed pawn into {tgt_lbl}: {next_st}/4 stacks")
 
             # If action was a Sword merge: distribute orbs to combat units
             act_unit = unit_slug(getattr(action, "unit_type", "")).lower().replace("_", "")
@@ -188,7 +194,11 @@ class CombatTracker:
                         p.label != cell.label
                         and not p.is_empty
                         and p.rank == cell.rank
-                        and unit_slug(p.unit_type) in (unit_slug(cell.unit_type), "mime")
+                        and (
+                            unit_slug(p.unit_type) == unit_slug(cell.unit_type)
+                            or unit_slug(p.unit_type) == "mime"
+                            or unit_slug(cell.unit_type) == "mime"
+                        )
                         for p in board.cells
                     )
                     score = cell.rank * 10 + (5 if has_pair else 0)
@@ -200,12 +210,12 @@ class CombatTracker:
                     self.targeted_cells[best_target.label] = threat_type
                     self._threat_start_time = time.monotonic()
                     logger.info(f"Boss threat ({threat_type}) targeted on cell {best_target.label}!")
-        else:
-            # Clear expired threats and dodged cells when threat period ends
-            if self.targeted_cells and (time.monotonic() - self._threat_start_time > 8.0):
-                self.targeted_cells.clear()
-            if not is_threat_active:
-                self._dodged_cells.clear()
+
+        # Clear expired threats after 8s regardless of countdown state
+        if self.targeted_cells and (time.monotonic() - self._threat_start_time > 8.0):
+            self.targeted_cells.clear()
+        if not is_threat_active:
+            self._dodged_cells.clear()
 
         # 4. Calculate Armor Shred on Boss / Enemies and Debuffs on Pawns
         self.pawn_shred_output.clear()

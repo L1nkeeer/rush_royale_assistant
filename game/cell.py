@@ -110,6 +110,10 @@ class Cell:
             "upgrade_level": self.upgrade_level,
             "confidence": round(self.confidence, 4),
             "bbox": list(self.bbox),
+            "stacks": self.stacks,
+            "is_targeted": self.is_targeted,
+            "debuff_type": self.debuff_type,
+            "armor_shred": round(self.armor_shred, 1),
         }
 
     @classmethod
@@ -123,4 +127,8 @@ class Cell:
             upgrade_level=data.get("upgrade_level", 1),
             confidence=data.get("confidence", 1.0),
             bbox=tuple(data.get("bbox", (0, 0, 0, 0))),
+            stacks=data.get("stacks", 0),
+            is_targeted=data.get("is_targeted", False),
+            debuff_type=data.get("debuff_type", ""),
+            armor_shred=float(data.get("armor_shred", 0.0)),
         )

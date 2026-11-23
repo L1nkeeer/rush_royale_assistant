@@ -299,6 +299,10 @@ class MainWindow(QMainWindow):
 
         # Transparent In-Game Tactical Overlay directly over WinRR.exe
         self.in_game_overlay = InGameTacticalOverlay(config=self.config)
+        if hasattr(self, "recorder") and hasattr(self.recorder, "capture"):
+            thwnd = getattr(self.recorder.capture, "target_hwnd", 0)
+            if thwnd:
+                self.in_game_overlay.set_target_hwnd(thwnd)
         # The checkbox persisted this flag in config but the controller kept its
         # own default, so unchecking "Авто-призыв" never stopped a summon.
         self.auto_controller.auto_summon_enabled = bool(
@@ -422,13 +426,65 @@ class MainWindow(QMainWindow):
         self.stats_timer.timeout.connect(self._on_stats_tick)
         self.stats_timer.start()
 
-        # Auto-farm loop poller (200 ms)
+        # Auto-farm loop poller (runs only when auto-farm is enabled)
         self.farm_timer = QTimer(self)
-        self.farm_timer.setInterval(200)
+        self.farm_timer.setInterval(250)
         self.farm_timer.timeout.connect(self._on_farm_tick)
-        self.farm_timer.start()
+        if hasattr(self, "auto_farm") and getattr(self.auto_farm, "enabled", False):
+            self.farm_timer.start()
 
         self.update_hotkeys()
+        self._init_telegram_service()
+
+    def _init_telegram_service(self) -> None:
+        """Initializes optional Telegram remote bot service."""
+        token = getattr(self.config, "telegram_bot_token", "")
+        chat_id = getattr(self.config, "telegram_chat_id", "")
+        from app.telegram_bot import TelegramBotService
+
+        def _get_status_str() -> str:
+            st = self.latest_game_state
+            if not st:
+                return "Матч не начат или ожидание игры."
+            wave = f"Волна: {st.wave}/{st.wave_total or '?'}" if st.wave else "Вне боя"
+            mana = f"Мана: {st.mana}" if st.mana is not None else "Мана: —"
+            mode = "АВТО" if getattr(self.config, "merge_mode", None) == MergeMode.AUTO else "РУЧНОЙ"
+            return f"Режим: {mode}\n{wave}\n{mana}\nПешек: {st.occupied_cells_count}/15"
+
+        def _get_screenshot_bytes() -> Optional[bytes]:
+            rec = getattr(self, "recorder", None)
+            if rec and hasattr(rec, "capture") and rec.capture and rec.capture.last_frame is not None:
+                import cv2
+                ok, buf = cv2.imencode(".jpg", rec.capture.last_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                if ok:
+                    return buf.tobytes()
+            return None
+
+        def _stop_farming():
+            if hasattr(self, "auto_farm") and self.auto_farm.enabled:
+                self._on_auto_farm_toggled(False)
+            if hasattr(self, "btn_auto_merge") and self.btn_auto_merge.isChecked():
+                self._apply_merge_mode(MergeMode.MANUAL)
+
+        def _start_farming():
+            if hasattr(self, "auto_farm") and not self.auto_farm.enabled:
+                self._on_auto_farm_toggled(True)
+            if hasattr(self, "btn_auto_merge") and not self.btn_auto_merge.isChecked():
+                self._apply_merge_mode(MergeMode.AUTO)
+
+        self.telegram_bot = TelegramBotService(
+            bot_token=token,
+            chat_id=chat_id,
+            get_status_callback=_get_status_str,
+            get_screenshot_callback=_get_screenshot_bytes,
+            stop_farm_callback=_stop_farming,
+            start_farm_callback=_start_farming,
+            single_merge_callback=self._execute_single_merge_now,
+            single_summon_callback=self._execute_single_summon_now,
+            set_deck_archetype_callback=self.update_deck_archetype,
+        )
+        if self.telegram_bot.is_configured:
+            self.telegram_bot.start()
 
     def _restore_window_geometry(self) -> None:
         """Restores the normal (un-maximized) size and position from config.
@@ -1625,6 +1681,35 @@ class MainWindow(QMainWindow):
         self.combo_merge_mode.addItem("Авто-пилот [F9]", MergeMode.AUTO)
         self.combo_merge_mode.currentIndexChanged.connect(self._on_merge_mode_combo_changed)
         rm_layout.addWidget(self.combo_merge_mode)
+
+        # Deck Archetype Strategy Preset Selector
+        self.row_deck_preset = QWidget()
+        rd_layout = QHBoxLayout(self.row_deck_preset)
+        rd_layout.setContentsMargins(0, 4, 0, 0)
+        rd_layout.setSpacing(4)
+        lbl_deck_arch = QLabel("КОЛОДА:")
+        lbl_deck_arch.setStyleSheet("font-size: 9px; font-weight: 700; color: #8F98A6;")
+        rd_layout.addWidget(lbl_deck_arch)
+
+        self.combo_deck_archetype = QComboBox()
+        self.combo_deck_archetype.setObjectName("combo_deck_archetype")
+        self.combo_deck_archetype.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_deck_archetype.addItem("Авто-определение", "AUTO")
+        self.combo_deck_archetype.addItem("Культист (Кресты)", "CULTIST")
+        self.combo_deck_archetype.addItem("Танцовщица (Сетка)", "BLADE_DANCER")
+        self.combo_deck_archetype.addItem("Инквизитор (1/4/7/9)", "INQUISITOR")
+        self.combo_deck_archetype.addItem("Монах (Линии)", "MONK")
+        self.combo_deck_archetype.addItem("ДХ (Сумма 40)", "DEMON_HUNTER")
+        self.combo_deck_archetype.addItem("Универсал", "GENERAL")
+
+        cur_arch = getattr(self.config, "deck_archetype", "AUTO") or "AUTO"
+        arch_idx = self.combo_deck_archetype.findData(cur_arch)
+        if arch_idx >= 0:
+            self.combo_deck_archetype.setCurrentIndex(arch_idx)
+        self.combo_deck_archetype.currentIndexChanged.connect(self._on_deck_archetype_changed)
+        rd_layout.addWidget(self.combo_deck_archetype)
+        rm_layout.addWidget(self.row_deck_preset)
+
         ctrl_layout.addWidget(self.row_merge_mode)
 
         # Row 6: ACTION BUTTONS (Single Merge + Auto Toggle)
@@ -3149,7 +3234,7 @@ class MainWindow(QMainWindow):
             for i, det in enumerate(detections[: self.table_unit_inspect.rowCount()]):
                 self.table_unit_inspect.setItem(i, 0, QTableWidgetItem(det.cell or "?"))
                 self.table_unit_inspect.setItem(i, 1, QTableWidgetItem(det.unit))
-                self.table_unit_inspect.setItem(i, 2, QTableWidgetItem(f"★{det.rank}" if det.rank > 0 else "-"))
+                self.table_unit_inspect.setItem(i, 2, QTableWidgetItem(f"R{det.rank}" if det.rank > 0 else "-"))
                 self.table_unit_inspect.setItem(i, 3, QTableWidgetItem(f"U{det.upgrade}"))
                 self.table_unit_inspect.setItem(i, 4, QTableWidgetItem(f"{int(det.confidence * 100)}%"))
                 asset_short = os.path.basename(det.reference_asset) if det.reference_asset else "None"
@@ -3173,8 +3258,7 @@ class MainWindow(QMainWindow):
 
         # Update in-game overlay with fresh live state on every frame
         if hasattr(self, "in_game_overlay"):
-            target_hwnd = getattr(getattr(self, "recorder", None), "capture", None)
-            target_hwnd = getattr(target_hwnd, "target_hwnd", 0)
+            target_hwnd = self._get_target_hwnd()
             calib = getattr(getattr(self, "recorder", None), "detector", None)
             calib = getattr(calib, "calib", None) or getattr(self.config, "calibration", None)
             viewport = getattr(getattr(getattr(self, "recorder", None), "detector", None), "last_viewport", None)
@@ -3267,8 +3351,7 @@ class MainWindow(QMainWindow):
 
         # Update in-game transparent HUD overlay directly over the game window
         if hasattr(self, "in_game_overlay"):
-            target_hwnd = getattr(getattr(self, "recorder", None), "capture", None)
-            target_hwnd = getattr(target_hwnd, "target_hwnd", 0)
+            target_hwnd = self._get_target_hwnd()
             calib = getattr(getattr(self, "recorder", None), "detector", None)
             calib = getattr(calib, "calib", None) or getattr(self.config, "calibration", None)
             viewport = getattr(getattr(getattr(self, "recorder", None), "detector", None), "last_viewport", None)
@@ -3291,10 +3374,7 @@ class MainWindow(QMainWindow):
             and not self.recorder.is_paused
             and getattr(self, "_stop_thread", None) is None
         ):
-            target_hwnd = getattr(self.recorder.capture, "target_hwnd", 0)
-            if not target_hwnd and hasattr(self.recorder.capture, "auto_bind_game_window"):
-                self.recorder.capture.auto_bind_game_window()
-                target_hwnd = getattr(self.recorder.capture, "target_hwnd", 0)
+            target_hwnd = self._get_target_hwnd()
             calib = getattr(self.recorder.detector, "calib", None) or getattr(self.config, "calibration", None)
             viewport_offset = getattr(self.recorder.detector, "last_viewport", None)
 
@@ -3536,6 +3616,7 @@ class MainWindow(QMainWindow):
                     )
                     if swapped:
                         self._last_dragon_swap_time = now_mono
+                        self._last_dragon_swap_pair = (src_lbl, tgt_lbl)
                         self.last_event_text = "Дракончик: перемещение Джинна..."
                         self.lbl_obs_last_event.setText("Свап...")
                         action_executed = True
@@ -3557,18 +3638,52 @@ class MainWindow(QMainWindow):
                 if scrapper_recs:
                     s_rec, s_reason = self._first_legal_merge(scrapper_recs, target_hwnd)
                     if s_rec:
+                        src_c = s_rec.source_cell
+                        tgt_c = s_rec.target_cell
+                        u_src = unit_slug(self._get_unit_at_cell(src_c))
+                        u_tgt = unit_slug(self._get_unit_at_cell(tgt_c))
+                        # For clearance, pawns are fed INTO scrapper/dragon (drag food -> scrapper)
+                        if u_src in ("scrapper", "herodragon", "dragon", "pawnherodragon") and u_tgt not in ("scrapper", "herodragon", "dragon", "pawnherodragon"):
+                            src_c, tgt_c = tgt_c, src_c
                         logger.info(
                             f"Auto-Merge executing Scrapper deadlock clearance (rec): "
-                            f"{s_rec.source_cell} -> {s_rec.target_cell}"
+                            f"{src_c} -> {tgt_c}"
                         )
+                        # Immediately update overlay so arrow points from food into scrapper/dragon
+                        if hasattr(self, "in_game_overlay"):
+                            from ai.recommendation_engine import ActionRecommendation
+                            s_overlay_rec = ActionRecommendation(
+                                rank_order=s_rec.rank_order,
+                                action_type=s_rec.action_type,
+                                unit_type=s_rec.unit_type,
+                                source_cell=src_c,
+                                target_cell=tgt_c,
+                                rank=s_rec.rank,
+                                reason=s_rec.reason,
+                                why_points=s_rec.why_points,
+                                confidence_pct=s_rec.confidence_pct,
+                                confidence_state=s_rec.confidence_state,
+                                merge_kind=getattr(s_rec, "merge_kind", "scrapper_consume"),
+                            )
+                            self.in_game_overlay.update_tactical(
+                                recommendation=s_overlay_rec,
+                                state=self.latest_game_state,
+                                calib=calib,
+                                target_hwnd=target_hwnd,
+                                viewport_offset=viewport_offset,
+                            )
+                        if hasattr(self, "preview_widget"):
+                            self.preview_widget.set_active_recommendation(s_rec)
                         merged = self.auto_controller.execute_merge_async(
-                            source_cell=s_rec.source_cell,
-                            target_cell=s_rec.target_cell,
+                            source_cell=src_c,
+                            target_cell=tgt_c,
                             target_hwnd=target_hwnd,
                             calib=calib,
                             viewport_offset=viewport_offset,
                         )
                         if merged:
+                            self._last_deadlock_pair = (src_c, tgt_c)
+                            self._last_deadlock_time = time.monotonic()
                             self.last_event_text = "Очистка поля (Утильщик)..."
                             self.lbl_obs_last_event.setText("Утильщик...")
                             action_executed = True
@@ -3592,8 +3707,20 @@ class MainWindow(QMainWindow):
                             why_points=["Emergency Scrapper board clearance"],
                             confidence_pct=max(80, self.auto_controller.min_confidence_pct),
                             confidence_state=None,
-                            merge_kind="scrapper_consume",
+                            merge_kind="dragon_consume" if "Dragon consume" in desc else "scrapper_consume",
                         )
+                        # Immediately update tactical overlay and preview so arrow shows food -> dragon
+                        if hasattr(self, "in_game_overlay"):
+                            self.in_game_overlay.update_tactical(
+                                recommendation=rec,
+                                state=self.latest_game_state,
+                                calib=calib,
+                                target_hwnd=target_hwnd,
+                                viewport_offset=viewport_offset,
+                            )
+                        if hasattr(self, "preview_widget"):
+                            self.preview_widget.set_active_recommendation(rec)
+
                         ok, why = self.auto_controller.can_merge(
                             state=self.latest_game_state,
                             recommendation=rec,
@@ -3611,6 +3738,8 @@ class MainWindow(QMainWindow):
                                 viewport_offset=viewport_offset,
                             )
                             if merged:
+                                self._last_deadlock_pair = (src_lbl, tgt_lbl)
+                                self._last_deadlock_time = time.monotonic()
                                 self.last_event_text = "Очистка поля (Утильщик)..."
                                 self.lbl_obs_last_event.setText("Утильщик...")
                                 action_executed = True
@@ -3653,11 +3782,11 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _is_scrapper_consume_rec(rec: Any) -> bool:
-        """True when the recommendation feeds a pawn into Scrapper (destructive consume)."""
-        if getattr(rec, "merge_kind", "") == "scrapper_consume":
+        """True when the recommendation feeds a pawn into Scrapper or Dragon (destructive consume)."""
+        if getattr(rec, "merge_kind", "") in ("scrapper_consume", "dragon_consume"):
             return True
         reason = str(getattr(rec, "reason", "") or "").lower()
-        return "scrapper consume" in reason or "утильщик" in reason
+        return "scrapper consume" in reason or "dragon consume" in reason or "утильщик" in reason or "дракон" in reason
 
     def _involves_scrapper(self, rec: Any) -> bool:
         """True when the recommendation touches Scrapper (consume, merge, source or target).
@@ -3779,14 +3908,22 @@ class MainWindow(QMainWindow):
 
         corner_genies.sort(key=lambda c: c.rank, reverse=True)
         target_genie = corner_genies[0]
+
+        # Prevent repeat ping-pong: do not swap the same pair within 15 seconds
+        last_pair = getattr(self, "_last_dragon_swap_pair", None)
+        last_time = getattr(self, "_last_dragon_swap_time", 0.0)
+        now = time.monotonic()
+        if last_pair and set(last_pair) == {dragon.label, target_genie.label} and (now - last_time) < 15.0:
+            return None
+
         desc = f"Flicker dragon corner swap: move Genie R{target_genie.rank} from {target_genie.label} to {dragon.label}"
         return dragon.label, target_genie.label, desc
 
     def _find_scrapper_deadlock_move(self, state: Any) -> Optional[Tuple[str, str, str]]:
         """Finds the best pawn to feed to Scrapper when the board is congested or deadlocked.
 
-        Returns (source_cell, target_cell, description) where source_cell is Scrapper
-        and target_cell is the sacrificial food pawn.
+        Returns (source_cell, target_cell, description) where source_cell is the sacrificial food pawn
+        and target_cell is Scrapper/dragon.
         """
         board = getattr(state, "board", None)
         if board is None or not getattr(board, "cells", None):
@@ -3865,11 +4002,31 @@ class MainWindow(QMainWindow):
                 rank_score = food.rank * 10
                 total_score = rank_score + role_score + corner_bonus
 
-                desc = (
-                    f"Scrapper consume: drag {scrapper.label} (Scrapper R{s_rank}) "
-                    f"onto {food.label} ({food.unit_type} R{food.rank}) to clear board deadlock"
+                # In Rush Royale, sacrificial food pawns are fed INTO the dragon / Scrapper
+                # (drag food -> scrapper/dragon), so the scrapper is not moved/swapped across the board.
+                src_cell_lbl = food.label
+                tgt_cell_lbl = scrapper.label
+                is_dragon_flicker = any(
+                    unit_slug(c.unit_type) == "genie" for c in board.cells if not c.is_empty
                 )
-                candidates.append((total_score, scrapper.label, food.label, desc))
+                if is_dragon_flicker:
+                    desc = (
+                        f"Dragon consume: drag {food.label} ({food.unit_type} R{food.rank}) "
+                        f"into {scrapper.label} (Flicker dragon) to clear board deadlock"
+                    )
+                else:
+                    desc = (
+                        f"Scrapper consume: drag {food.label} ({food.unit_type} R{food.rank}) "
+                        f"into {scrapper.label} (Scrapper R{s_rank}) to clear board deadlock"
+                    )
+                candidates.append((total_score, src_cell_lbl, tgt_cell_lbl, desc))
+
+        # Debounce: do not target the same deadlock pair within 15 seconds to prevent ping-pong
+        last_deadlock = getattr(self, "_last_deadlock_pair", None)
+        last_deadlock_time = getattr(self, "_last_deadlock_time", 0.0)
+        now = time.monotonic()
+        if last_deadlock and (now - last_deadlock_time) < 15.0:
+            candidates = [c for c in candidates if set(last_deadlock) != {c[1], c[2]}]
 
         if not candidates:
             return None
@@ -4018,11 +4175,15 @@ class MainWindow(QMainWindow):
                 if hasattr(self, "spin_farm_max_matches"):
                     max_matches = self.spin_farm_max_matches.value()
                 self.auto_farm.start(max_matches=max_matches)
+                if hasattr(self, "farm_timer") and not self.farm_timer.isActive():
+                    self.farm_timer.start()
                 # Ensure the recorder and vision pipeline are running so AutoFarm sees the screen
                 if hasattr(self, "recorder") and not self.recorder.is_running:
                     self._start_recording()
             else:
                 self.auto_farm.stop()
+                if hasattr(self, "farm_timer") and self.farm_timer.isActive():
+                    self.farm_timer.stop()
         if getattr(self.config, "save_on_close", True):
             try:
                 self.config.save()
@@ -4039,6 +4200,13 @@ class MainWindow(QMainWindow):
         mins = int(duration_sec // 60)
         secs = int(duration_sec % 60)
         logger.info(f"AutoFarm match #{match_num} completed in {mins}m {secs}s")
+        if hasattr(self, "telegram_bot") and getattr(self.telegram_bot, "is_configured", False):
+            if bool(getattr(self.config, "telegram_notify_victories", True)):
+                self.telegram_bot.send_message(
+                    f"<b>Матч #{match_num} завершён!</b>\n"
+                    f"Длительность: {mins}м {secs}с\n"
+                    f"Режим: {getattr(self.config, 'auto_farm_mode', 'DUNGEON')}"
+                )
 
     @pyqtSlot(str, str)
     def _on_farm_status_updated(self, state_val: str, msg: str) -> None:
@@ -4062,12 +4230,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "auto_farm") or not self.auto_farm.enabled:
             return
         try:
-            target_hwnd = getattr(getattr(self.recorder, "capture", None), "target_hwnd", 0) or 0
-            if not target_hwnd and hasattr(self, "recorder") and hasattr(self.recorder, "capture"):
-                target_hwnd = getattr(self.recorder.capture, "target_hwnd", 0) or 0
-            if not target_hwnd:
-                import win32gui
-                target_hwnd = win32gui.FindWindow(None, "Rush Royale") or 0
+            target_hwnd = self._get_target_hwnd()
             calib = getattr(self.recorder.detector, "calib", None) or getattr(self.config, "calibration", None)
             viewport_offset = getattr(self.recorder.detector, "last_viewport", None)
             state = self.latest_game_state if (
@@ -4198,6 +4361,23 @@ class MainWindow(QMainWindow):
     def _apply_customization(self) -> None:
         self.apply_appearance()
         self.apply_button_visibility()
+
+    def _on_deck_archetype_changed(self, index: int) -> None:
+        if not hasattr(self, "combo_deck_archetype"):
+            return
+        arch_val = str(self.combo_deck_archetype.itemData(index) or "AUTO")
+        self.config.deck_archetype = arch_val
+        if hasattr(self, "recorder") and hasattr(self.recorder, "shadow_ai"):
+            if hasattr(self.recorder.shadow_ai, "move_evaluator"):
+                self.recorder.shadow_ai.move_evaluator.config = self.config
+        logger.info(f"Deck archetype strategy set to: {arch_val}")
+        self.last_event_text = f"Колода: {arch_val}"
+        self.lbl_obs_last_event.setText(f"Колода: {arch_val[:10]}")
+        if getattr(self.config, "save_on_close", True):
+            try:
+                self.config.save()
+            except Exception:
+                pass
 
     def _on_merge_mode_combo_changed(self, index: int) -> None:
         if not hasattr(self, "combo_merge_mode"):
@@ -4335,7 +4515,7 @@ class MainWindow(QMainWindow):
             self.lbl_obs_last_event.setText("Нет ходов для слияния")
             return
 
-        target_hwnd = getattr(self.recorder.capture, "target_hwnd", 0)
+        target_hwnd = self._get_target_hwnd()
         calib = self._action_calibration()
         viewport_offset = getattr(self.recorder.detector, "last_viewport", None)
 
@@ -4414,7 +4594,7 @@ class MainWindow(QMainWindow):
             self.lbl_obs_last_event.setText("Нет состояния")
             return
 
-        target_hwnd = getattr(self.recorder.capture, "target_hwnd", 0)
+        target_hwnd = self._get_target_hwnd()
         calib = self._action_calibration()
         viewport_offset = getattr(self.recorder.detector, "last_viewport", None)
 
@@ -4524,6 +4704,63 @@ class MainWindow(QMainWindow):
         if hasattr(self, "auto_controller") and hasattr(self.auto_controller, "set_panic_key"):
             self.auto_controller.set_panic_key(emergency_key)
 
+    def update_deck_archetype(self, archetype_val: str) -> None:
+        """Synchronizes deck archetype selector across MainWindow, Settings and AI Engine."""
+        self.config.deck_archetype = archetype_val
+        if hasattr(self, "combo_deck_archetype"):
+            self.combo_deck_archetype.blockSignals(True)
+            idx = self.combo_deck_archetype.findData(archetype_val)
+            if idx >= 0:
+                self.combo_deck_archetype.setCurrentIndex(idx)
+            self.combo_deck_archetype.blockSignals(False)
+        if hasattr(self, "recorder") and hasattr(self.recorder, "shadow_ai"):
+            if hasattr(self.recorder.shadow_ai, "move_evaluator"):
+                self.recorder.shadow_ai.move_evaluator.config = self.config
+        if hasattr(self, "in_game_overlay") and self.in_game_overlay.isVisible():
+            self.in_game_overlay.update()
+
+    def _get_target_hwnd(self) -> int:
+        """Returns the target game HWND, trying capture engine first, then overlay, then auto-finding."""
+        capture = getattr(getattr(self, "recorder", None), "capture", None)
+        if capture and hasattr(capture, "auto_bind_game_window"):
+            try:
+                hwnd = getattr(capture, "target_hwnd", 0) or 0
+                if not hwnd or not _user32.IsWindow(hwnd):
+                    if capture.auto_bind_game_window():
+                        hwnd = getattr(capture, "target_hwnd", 0) or 0
+                if hwnd and IS_WINDOWS and _user32.IsWindow(hwnd):
+                    return hwnd
+            except Exception:
+                pass
+
+        if hasattr(self, "in_game_overlay"):
+            o_hwnd = getattr(self.in_game_overlay, "_target_hwnd", 0) or 0
+            if o_hwnd and IS_WINDOWS:
+                try:
+                    if _user32.IsWindow(o_hwnd):
+                        return o_hwnd
+                except Exception:
+                    pass
+            # Try overlay's own finder
+            try:
+                found = self.in_game_overlay._find_target_hwnd()
+                if found:
+                    self.in_game_overlay.set_target_hwnd(found)
+                    if capture and not getattr(capture, "target_hwnd", 0):
+                        capture.target_hwnd = found
+                    return found
+            except Exception:
+                pass
+        return 0
+
+    def update_in_game_overlay(self) -> None:
+        """Immediately updates in-game overlay state from live configuration."""
+        if hasattr(self, "in_game_overlay"):
+            if not bool(getattr(self.config, "in_game_overlay_enabled", True)):
+                self.in_game_overlay.hide()
+            else:
+                self.in_game_overlay._sync_geometry()
+
     @pyqtSlot()
     def _toggle_in_game_overlay(self) -> None:
         """Toggles the in-game transparent HUD overlay on or off."""
@@ -4531,6 +4768,11 @@ class MainWindow(QMainWindow):
         status = "ВКЛ" if self.config.in_game_overlay_enabled else "ВЫКЛ"
         self.last_event_text = f"Оверлей (ESP): {status}"
         self.lbl_obs_last_event.setText(f"ESP: {status}")
+        if hasattr(self, "in_game_overlay"):
+            if not self.config.in_game_overlay_enabled:
+                self.in_game_overlay.hide()
+            else:
+                self.in_game_overlay._sync_geometry()
         if getattr(self.config, "save_on_close", True):
             try:
                 self.config.save()
@@ -4553,7 +4795,7 @@ class MainWindow(QMainWindow):
             if not fg:
                 return
             capture = getattr(getattr(self, "recorder", None), "capture", None)
-            target_hwnd = getattr(capture, "target_hwnd", 0)
+            target_hwnd = self._get_target_hwnd()
             ast_hwnd = int(self.winId()) if hasattr(self, "winId") else 0
 
             # Match foreground window against assistant or game
@@ -4565,6 +4807,25 @@ class MainWindow(QMainWindow):
                 root_target = win32gui.GetAncestor(target_hwnd, win32con.GA_ROOT)
                 if root_fg == root_target:
                     is_game_or_ast = True
+
+            if not is_game_or_ast:
+                try:
+                    import psutil
+                    import ctypes
+                    from ctypes import wintypes
+                    pid = wintypes.DWORD()
+                    ctypes.windll.user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+                    pname = psutil.Process(pid.value).name().lower()
+                    target_proc_names = getattr(self.config, "target_process_names", ["winrr"]) or ["winrr"]
+                    if any(tp in pname for tp in target_proc_names) or "rush royale" in win32gui.GetWindowText(fg).lower():
+                        is_game_or_ast = True
+                        if capture and not getattr(capture, "target_hwnd", 0):
+                            capture.target_hwnd = fg
+                            capture.target_pid = pid.value
+                        if hasattr(self, "in_game_overlay") and not getattr(self.in_game_overlay, "_target_hwnd", 0):
+                            self.in_game_overlay.set_target_hwnd(fg)
+                except Exception:
+                    pass
 
             if not is_game_or_ast:
                 return

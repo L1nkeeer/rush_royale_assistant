@@ -8,9 +8,9 @@ Executes mouse drag-and-drop actions between board cells using:
 5. Comprehensive safety guardrails:
    - DPI-awareness (Per-Monitor V2) to prevent coordinate shifts at 125%/150% scaling.
    - Foreground and occlusion checks (GetForegroundWindow, WindowFromPoint).
-   - Panic key listener (F10 global, ESC in-game) with abort Event.
+   - Panic key listener (F10 global, ESC in-game) with abort latch and generation checks.
    - SendInput API with automatic mouse_event fallback and ctypes argtypes on 64-bit.
-   - Guaranteed mouse-release via global tracking and atexit handler.
+   - Guaranteed mouse-release via global tracking, worker join, and atexit handler.
    - Strict cell regex validation (re.fullmatch).
 """
 
@@ -31,6 +31,10 @@ from typing import Any, Callable, List, Optional, Tuple
 logger = logging.getLogger("AutoMergeController")
 
 IS_WINDOWS = os.name == "nt"
+
+_ULONG_PTR = (
+    ctypes.c_ulonglong if ctypes.sizeof(ctypes.c_void_p) == 8 else wintypes.DWORD
+)
 
 if IS_WINDOWS:
     import win32api
@@ -65,7 +69,7 @@ if IS_WINDOWS:
         return None
 
     def _ensure_desktop_attached() -> None:
-        """Attaches current thread to desktop window station at most once per thread."""
+        """Attaches a long-lived thread to the desktop window station at most once."""
         tid = threading.get_ident()
         if tid not in _desktop_attached_threads:
             with _attach_lock:
@@ -76,7 +80,9 @@ if IS_WINDOWS:
                         pass
                     _desktop_attached_threads.add(tid)
 
-    user32 = ctypes.windll.user32
+    # use_last_error=True is required for ctypes.get_last_error() to return real Win32 error codes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    winmm = ctypes.WinDLL("winmm", use_last_error=True)
 
     # Prevent 64-bit handle truncation by defining explicit ctypes argtypes/restype
     user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
@@ -93,6 +99,22 @@ if IS_WINDOWS:
     user32.GetWindowThreadProcessId.restype = wintypes.DWORD
     user32.SendInput.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
     user32.SendInput.restype = wintypes.UINT
+    user32.mouse_event.argtypes = [
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        _ULONG_PTR,
+    ]
+    user32.mouse_event.restype = None
+
+    try:
+        winmm.timeBeginPeriod.argtypes = [wintypes.UINT]
+        winmm.timeBeginPeriod.restype = wintypes.UINT
+        winmm.timeEndPeriod.argtypes = [wintypes.UINT]
+        winmm.timeEndPeriod.restype = wintypes.UINT
+    except Exception:
+        pass
 
     try:
         user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
@@ -121,7 +143,7 @@ if IS_WINDOWS:
 
         # Per-Monitor (Windows 8.1+)
         try:
-            shcore = ctypes.windll.shcore
+            shcore = ctypes.WinDLL("shcore", use_last_error=True)
             shcore.SetProcessDpiAwareness.argtypes = [ctypes.c_int]
             shcore.SetProcessDpiAwareness.restype = ctypes.c_long
             hr = shcore.SetProcessDpiAwareness(2)
@@ -152,20 +174,25 @@ else:
 class _TimerResolution:
     """Scoped 1ms timer resolution context manager on Windows."""
 
-    def __enter__(self):
+    def __init__(self) -> None:
+        self._active: bool = False
+
+    def __enter__(self) -> "_TimerResolution":
         if IS_WINDOWS:
             try:
-                ctypes.windll.winmm.timeBeginPeriod(1)
+                if winmm.timeBeginPeriod(1) == 0:
+                    self._active = True
             except Exception:
                 pass
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        if IS_WINDOWS:
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        if IS_WINDOWS and self._active:
             try:
-                ctypes.windll.winmm.timeEndPeriod(1)
+                winmm.timeEndPeriod(1)
             except Exception:
                 pass
+            self._active = False
 
 
 # Modern SendInput Win32 structures
@@ -176,7 +203,7 @@ class MOUSEINPUT(ctypes.Structure):
         ("mouseData", wintypes.DWORD),
         ("dwFlags", wintypes.DWORD),
         ("time", wintypes.DWORD),
-        ("dwExtraInfo", ctypes.c_ulonglong if ctypes.sizeof(ctypes.c_void_p) == 8 else wintypes.DWORD),
+        ("dwExtraInfo", _ULONG_PTR),
     ]
 
 
@@ -222,55 +249,63 @@ class HumanMouseController:
         return False
 
     @classmethod
-    def mouse_down(cls) -> None:
+    def mouse_down(cls) -> bool:
         with cls._btn_lock:
             if cls._shutting_down:
                 logger.warning("mouse_down rejected during application shutdown")
-                return
+                return False
             if cls._is_left_down:
-                return
+                return True
             if IS_WINDOWS:
                 inp = INPUT(type=INPUT_MOUSE)
                 inp.mi.dwFlags = MOUSEEVENTF_LEFTDOWN
                 res = user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-                if res != 1:
-                    err = ctypes.get_last_error()
-                    logger.warning(
-                        "SendInput MOUSEEVENTF_LEFTDOWN failed (res=%d, err=%d), attempting fallback",
-                        res,
-                        err,
-                    )
-                    try:
-                        user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-                    except Exception:
-                        logger.error("mouse_event fallback failed for LEFTDOWN", exc_info=True)
+                if res == 1:
+                    cls._is_left_down = True
+                    return True
+                err = ctypes.get_last_error()
+                logger.warning(
+                    "SendInput MOUSEEVENTF_LEFTDOWN failed (res=%d, err=%d), attempting fallback",
+                    res,
+                    err,
+                )
+                try:
+                    user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+                    cls._is_left_down = True
+                    return True
+                except Exception:
+                    logger.error("mouse_event fallback failed for LEFTDOWN", exc_info=True)
+                    return False
             cls._is_left_down = True
+            return True
 
     @classmethod
-    def mouse_up(cls) -> None:
+    def mouse_up(cls) -> bool:
         with cls._btn_lock:
             if not cls._is_left_down:
-                return
+                return True
             if IS_WINDOWS:
                 inp = INPUT(type=INPUT_MOUSE)
                 inp.mi.dwFlags = MOUSEEVENTF_LEFTUP
                 res = user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
                 if res == 1:
                     cls._is_left_down = False
-                else:
-                    err = ctypes.get_last_error()
-                    logger.warning(
-                        "SendInput MOUSEEVENTF_LEFTUP failed (res=%d, err=%d), attempting fallback",
-                        res,
-                        err,
-                    )
-                    try:
-                        user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
-                        cls._is_left_down = False
-                    except Exception:
-                        logger.error("mouse_event fallback failed for LEFTUP", exc_info=True)
-            else:
-                cls._is_left_down = False
+                    return True
+                err = ctypes.get_last_error()
+                logger.warning(
+                    "SendInput MOUSEEVENTF_LEFTUP failed (res=%d, err=%d), attempting fallback",
+                    res,
+                    err,
+                )
+                try:
+                    user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+                    cls._is_left_down = False
+                    return True
+                except Exception:
+                    logger.error("mouse_event fallback failed for LEFTUP", exc_info=True)
+                    return False
+            cls._is_left_down = False
+            return True
 
     @classmethod
     def release_if_pressed(cls) -> None:
@@ -364,7 +399,7 @@ class HumanMouseController:
     ) -> bool:
         """
         Moves cursor along human curve driven by continuous elapsed time (perf_counter).
-        Guarantees exact duration regardless of Windows timer resolution.
+        Guarantees smooth updates using scoped 1ms timer resolution on Windows.
         """
         dx = x2 - x1
         dy = y2 - y1
@@ -388,34 +423,35 @@ class HumanMouseController:
         c2x = x1 + dx * random.uniform(0.60, 0.75) + nx * curvature * random.uniform(0.6, 1.0)
         c2y = y1 + dy * random.uniform(0.60, 0.75) + ny * curvature * random.uniform(0.6, 1.0)
 
-        t0 = time.perf_counter()
-        last_check_t = 0.0
-        while True:
-            now = time.perf_counter()
-            # Throttle stop_check calls to at most once per 15ms to avoid Win32 message queue flooding
-            if stop_check and (now - last_check_t >= 0.015):
-                last_check_t = now
-                if stop_check():
-                    return False
+        with _TimerResolution():
+            t0 = time.perf_counter()
+            last_check_t = 0.0
+            while True:
+                now = time.perf_counter()
+                # Throttle stop_check calls to at most once per 15ms to avoid Win32 message queue flooding
+                if stop_check and (now - last_check_t >= 0.015):
+                    last_check_t = now
+                    if stop_check():
+                        return False
 
-            progress = (now - t0) / total_time
-            if progress >= 1.0:
-                break
+                progress = (now - t0) / total_time
+                if progress >= 1.0:
+                    break
 
-            # Smoothstep easing
-            te = 3.0 * (progress ** 2) - 2.0 * (progress ** 3)
-            u = 1.0 - te
+                # Smoothstep easing
+                te = 3.0 * (progress ** 2) - 2.0 * (progress ** 3)
+                u = 1.0 - te
 
-            px = (u ** 3) * x1 + 3.0 * (u ** 2) * te * c1x + 3.0 * u * (te ** 2) * c2x + (te ** 3) * x2
-            py = (u ** 3) * y1 + 3.0 * (u ** 2) * te * c1y + 3.0 * u * (te ** 2) * c2y + (te ** 3) * y2
+                px = (u ** 3) * x1 + 3.0 * (u ** 2) * te * c1x + 3.0 * u * (te ** 2) * c2x + (te ** 3) * x2
+                py = (u ** 3) * y1 + 3.0 * (u ** 2) * te * c1y + 3.0 * u * (te ** 2) * c2y + (te ** 3) * y2
 
-            # Micro-jitter peaks at midpoint, 0 at endpoints
-            jitter_env = 4.0 * progress * (1.0 - progress)
-            px += random.uniform(-0.8, 0.8) * jitter_env
-            py += random.uniform(-0.8, 0.8) * jitter_env
+                # Micro-jitter peaks at midpoint, 0 at endpoints
+                jitter_env = 4.0 * progress * (1.0 - progress)
+                px += random.uniform(-0.8, 0.8) * jitter_env
+                py += random.uniform(-0.8, 0.8) * jitter_env
 
-            cls.set_cursor_pos(int(round(px)), int(round(py)))
-            time.sleep(0.001)
+                cls.set_cursor_pos(int(round(px)), int(round(py)))
+                time.sleep(0.001)
 
         cls.set_cursor_pos(x2, y2)
         return True
@@ -437,61 +473,63 @@ class HumanMouseController:
             return False
 
         pressed = False
-        try:
-            cur_x, cur_y = cls.get_cursor_pos()
-            # 1. Smooth approach to source cell without jump
-            dist_to_src = math.hypot(x1 - cur_x, y1 - cur_y)
-            if dist_to_src > 3:
-                approach_dur = random.uniform(0.10, 0.18) if dist_to_src > 30 else 0.05
-                if not cls.move_smooth(cur_x, cur_y, x1, y1, duration=approach_dur, stop_check=stop_check):
-                    return False
-            else:
-                cls.set_cursor_pos(x1, y1)
-
-            if stop_check and stop_check():
-                return False
-
-            # 2. Brief human hesitation before pressing down
-            if not cls._interruptible_sleep(random.uniform(0.035, 0.075), stop_check=stop_check):
-                return False
-
-            # 3. Press left mouse button
-            cls.mouse_down()
-            pressed = True
-
-            # 4. Small drag-start hold delay (allows UI to register drag gesture)
-            if not cls._interruptible_sleep(random.uniform(0.05, 0.10), stop_check=stop_check):
-                return False
-
-            if stop_check and stop_check():
-                return False
-
-            # 5. Smooth drag along Bezier path from (x1, y1) to (x2, y2)
-            drag_duration = random.uniform(0.18, 0.32)
-            if not cls.move_smooth(x1, y1, x2, y2, duration=drag_duration, stop_check=stop_check):
-                return False
-
-            # 6. Settle pause over target cell before releasing
-            if not cls._interruptible_sleep(random.uniform(0.04, 0.08), stop_check=stop_check):
-                return False
-
-            # 7. Release left mouse button
-            cls.mouse_up()
-            pressed = False
-            return True
-
-        finally:
-            if pressed:
-                # The drag was interrupted mid-path.  Releasing right there can
-                # drop the pawn on whatever cell the cursor happens to be over -
-                # if it holds the same unit the game counts a merge nobody asked
-                # for.  Return to the source cell first: dropping a pawn on its
-                # own cell is a cancel, not a merge.
-                try:
+        with _TimerResolution():
+            try:
+                cur_x, cur_y = cls.get_cursor_pos()
+                # 1. Smooth approach to source cell without jump
+                dist_to_src = math.hypot(x1 - cur_x, y1 - cur_y)
+                if dist_to_src > 3:
+                    approach_dur = random.uniform(0.10, 0.18) if dist_to_src > 30 else 0.05
+                    if not cls.move_smooth(cur_x, cur_y, x1, y1, duration=approach_dur, stop_check=stop_check):
+                        return False
+                else:
                     cls.set_cursor_pos(x1, y1)
-                except Exception:
-                    logger.debug("Could not return the cursor to the drag source", exc_info=True)
-            cls.release_if_pressed()
+
+                if stop_check and stop_check():
+                    return False
+
+                # 2. Brief human hesitation before pressing down
+                if not cls._interruptible_sleep(random.uniform(0.035, 0.075), stop_check=stop_check):
+                    return False
+
+                # 3. Press left mouse button
+                down_res = cls.mouse_down()
+                if down_res is False:
+                    return False
+                pressed = True
+
+                # 4. Small drag-start hold delay (allows UI to register drag gesture)
+                if not cls._interruptible_sleep(random.uniform(0.05, 0.10), stop_check=stop_check):
+                    return False
+
+                if stop_check and stop_check():
+                    return False
+
+                # 5. Smooth drag along Bezier path from (x1, y1) to (x2, y2)
+                drag_duration = random.uniform(0.18, 0.32)
+                if not cls.move_smooth(x1, y1, x2, y2, duration=drag_duration, stop_check=stop_check):
+                    return False
+
+                # 6. Settle pause over target cell before releasing
+                if not cls._interruptible_sleep(random.uniform(0.04, 0.08), stop_check=stop_check):
+                    return False
+
+                # 7. Release left mouse button
+                cls.mouse_up()
+                pressed = False
+                return True
+
+            finally:
+                if pressed:
+                    # The drag was interrupted mid-path. Returning to the source
+                    # cell before releasing cancels the drag instead of dropping
+                    # the pawn onto an unintended cell.
+                    try:
+                        cls.set_cursor_pos(x1, y1)
+                        time.sleep(0.01)
+                    except Exception:
+                        logger.debug("Could not return the cursor to the drag source", exc_info=True)
+                cls.release_if_pressed()
 
     @classmethod
     def click_at(
@@ -507,37 +545,39 @@ class HumanMouseController:
         if not IS_WINDOWS:
             return False
 
-        try:
-            cur_x, cur_y = cls.get_cursor_pos()
-            dist = math.hypot(x - cur_x, y - cur_y)
-            if dist > 3:
-                approach_dur = random.uniform(0.12, 0.22) if dist > 30 else 0.06
-                if not cls.move_smooth(cur_x, cur_y, x, y, duration=approach_dur, stop_check=stop_check):
+        with _TimerResolution():
+            try:
+                cur_x, cur_y = cls.get_cursor_pos()
+                dist = math.hypot(x - cur_x, y - cur_y)
+                if dist > 3:
+                    approach_dur = random.uniform(0.12, 0.22) if dist > 30 else 0.06
+                    if not cls.move_smooth(cur_x, cur_y, x, y, duration=approach_dur, stop_check=stop_check):
+                        return False
+                else:
+                    cls.set_cursor_pos(x, y)
+
+                if stop_check and stop_check():
                     return False
-            else:
-                cls.set_cursor_pos(x, y)
 
-            if stop_check and stop_check():
-                return False
+                # Natural hesitation before pressing down
+                if not cls._interruptible_sleep(random.uniform(0.035, 0.070), stop_check=stop_check):
+                    return False
 
-            # Natural hesitation before pressing down
-            if not cls._interruptible_sleep(random.uniform(0.035, 0.070), stop_check=stop_check):
-                return False
+                if cls.mouse_down() is False:
+                    return False
 
-            cls.mouse_down()
+                # Click hold duration
+                if not cls._interruptible_sleep(random.uniform(0.045, 0.080), stop_check=stop_check):
+                    return False
 
-            # Click hold duration
-            if not cls._interruptible_sleep(random.uniform(0.045, 0.080), stop_check=stop_check):
-                return False
+                cls.mouse_up()
 
-            cls.mouse_up()
-
-            # Post-click settle pause
-            if not cls._interruptible_sleep(random.uniform(0.030, 0.060), stop_check=stop_check):
-                return False
-            return True
-        finally:
-            cls.release_if_pressed()
+                # Post-click settle pause
+                if not cls._interruptible_sleep(random.uniform(0.030, 0.060), stop_check=stop_check):
+                    return False
+                return True
+            finally:
+                cls.release_if_pressed()
 
 
 def _on_exit_cleanup() -> None:
@@ -562,39 +602,20 @@ class AutoMergeController:
         self.last_status: str = "IDLE"
         self._lock = threading.RLock()
         self._worker_thread: Optional[threading.Thread] = None
+        # Kept in sync for backward compatibility; actual abort control uses
+        # _abort_generation (one-shot) and _stop_latch (sticky until enable/clear).
         self._abort_event = threading.Event()
-        # Set by emergency_stop and cleared only by enable(): a panic must not
-        # be undone by the next queued action.
         self._stop_latch = threading.Event()
-        # One-shot abort generation.  `disable()` bumps it so the drag that is
-        # already running stops, but the *next* explicit action (F8/Space in
-        # SEMI-AUTO/MANUAL) captures the new value and runs normally.  A plain
-        # Event cannot express that: it stays set until enable(), which made
-        # manual actions die with "ABORTED" after any mode switch.
         self._abort_generation: int = 0
         self.is_executing_since: float = 0.0
         # (source, target, pair signature, stamp): the same pair may not be
         # dragged twice while its two cells still look unchanged.
         self._last_merge_signature: Optional[Tuple[str, str, str, float]] = None
         self._pending_merge_signature: Optional[Tuple[str, str, str, float]] = None
-        # How long an unchanged pair stays blocked.
-        #
-        # Measured on the live 2026-10-30 session.  The log stamps seconds, so
-        # a repeat logged as "2 s apart" really happened 2.0-2.9 s later; the
-        # same-pair cluster sits in that bucket (571 of 1066 repeats).
-        #
-        # That bucket is the board lag: the memory reader still shows the
-        # pre-merge board for ~2-3 s after the click.  A 1.2 s window expired
-        # *inside* the lag and the pair was dragged again the moment the
-        # recommendation was re-emitted - the "it merges the same thing twice"
-        # report.  Covering the whole bucket needs 3.0 s; 2.5 s only reaches
-        # the middle of it (43 % of repeats against 70 %).
-        #
-        # A longer window is safe because it only applies while the two cells'
-        # signature is unchanged: the moment a real merge lands, the signature
-        # differs and the pair is released immediately.  A drag that genuinely
-        # failed is retried after 3 s instead of 1.2 s, which is still far
-        # below the 10 Hz poll that would be needed to notice it sooner.
+        # Preserves corrected (src, tgt) direction when can_merge flips a
+        # dragon_consume / scrapper_consume pair so execute_merge_async uses it.
+        self._pending_merge_direction_override: Optional[Tuple[str, str]] = None
+        # How long an unchanged pair stays blocked (covers ~2-3 s memory reader lag).
         self.repeat_guard_seconds: float = 3.0
 
         self.summon_cooldown_seconds: float = 1.0
@@ -602,7 +623,7 @@ class AutoMergeController:
         self.total_summons_executed: int = 0
         self.auto_summon_enabled: bool = True
 
-        # Ability automation.  Readiness is exact (memory), the cooldown is a
+        # Ability automation. Readiness is exact (memory), the cooldown is a
         # floor between clicks so a missed click is retried, not spammed.
         self.hero_ability_cooldown_seconds: float = 1.0
         self.battle_spell_cooldown_seconds: float = 1.0
@@ -612,22 +633,11 @@ class AutoMergeController:
         self.total_battle_spells: int = 0
         self.auto_hero_ability_enabled: bool = True
         self.auto_battle_spell_enabled: bool = True
-        # A summon must cost mana.  If the source keeps reporting the same
-        # value across several clicks while the board has free space, the
-        # number is stale (a frozen memory field or an OCR value that stopped
-        # updating) and further clicks only spam the game.  This is the guard
-        # for the 2026-10-28 "summon click (repeated 64x)" loop.
+
+        # Guard against frozen memory / OCR mana values causing infinite summon clicks.
         self._summon_mana_probe: Optional[Tuple[float, int]] = None
         self._summon_mana_attempts: int = 0
-        # Number of *successful* clicks that may see the same mana value before
-        # the source is declared stale.  The memory reader lags 2-3 s behind the
-        # game and a summon costs ~1 s of cooldown, so three legitimate clicks
-        # can easily read one old value; four clicks span >= 4 s and clear the
-        # lag window.  Keep this >= (memory lag / summon_cooldown_seconds).
         self.max_summons_without_mana_change: int = 4
-        # After this much silence the guard lets one probe click through, so a
-        # transient OCR freeze does not end summoning for the whole match.  A
-        # genuinely frozen source then re-trips it on the next click pair.
         self.mana_probe_reset_seconds: float = 30.0
 
         # Callbacks
@@ -644,12 +654,18 @@ class AutoMergeController:
         self._panic_listener_thread: Optional[threading.Thread] = None
         self._start_panic_listener()
 
+    def _update_target_hwnd(self, target_hwnd: Optional[int]) -> None:
+        """Keeps target_hwnd fresh for the background PanicKeyPoller thread."""
+        if target_hwnd:
+            self.target_hwnd = int(target_hwnd)
+
     def _start_panic_listener(self) -> None:
         if not IS_WINDOWS:
             return
         self._panic_listener_running.set()
 
         def _loop():
+            _ensure_desktop_attached()
             while self._panic_listener_running.is_set():
                 try:
                     thwnd = getattr(self, "target_hwnd", 0)
@@ -665,7 +681,9 @@ class AutoMergeController:
         self._panic_listener_thread.start()
 
     def shutdown(self) -> None:
+        """Stops the panic listener, aborts any active action, and releases mouse safely."""
         self._panic_listener_running.clear()
+        self.disable()
         if self._panic_listener_thread and self._panic_listener_thread.is_alive():
             self._panic_listener_thread.join(timeout=0.2)
 
@@ -686,13 +704,20 @@ class AutoMergeController:
             self.last_status = "ACTIVE"
         logger.info("Auto-merge controller ENABLED")
 
+    def _join_and_release_worker(self, worker: Optional[threading.Thread]) -> None:
+        """Waits briefly for an active worker to return cursor and release mouse cleanly."""
+        cur_thread = threading.current_thread()
+        if worker is not None and worker.is_alive() and worker != cur_thread:
+            worker.join(timeout=0.25)
+
+        with self._lock:
+            still_executing = self.is_executing
+
+        if (still_executing or worker is None) and cur_thread != worker:
+            HumanMouseController.release_if_pressed()
+
     def disable(self) -> None:
-        # Stop an in-flight drag, but do not latch: switching to MANUAL must not
-        # require F9 before the next explicit F8/Space action works.
-        #
-        # The generation bump is what stops the drag: an action that started
-        # before this call sees a different generation and aborts, while an
-        # action started after it captures the new value and proceeds.
+        # Stop an in-flight drag without latching so manual actions still work.
         with self._lock:
             self._abort_generation += 1
             self._abort_event.set()
@@ -701,16 +726,7 @@ class AutoMergeController:
                 self.last_status = "DISABLED"
             worker = self._worker_thread
 
-        # If a worker thread is running, let it exit cleanly and return cursor to source.
-        # Only force-release from the caller thread if worker is dead or times out.
-        if worker is not None and worker.is_alive() and worker != threading.current_thread():
-            worker.join(timeout=0.25)
-
-        with self._lock:
-            still_executing = self.is_executing
-
-        if still_executing or worker is None:
-            HumanMouseController.release_if_pressed()
+        self._join_and_release_worker(worker)
         logger.info("Auto-merge controller DISABLED")
 
     def toggle(self) -> bool:
@@ -733,19 +749,9 @@ class AutoMergeController:
             worker = self._worker_thread
 
         if already:
-            # F10/ESC is polled every 50 ms from the GUI; a held key must not
-            # repeat the release + callback + warning 20 times per second.
             return
 
-        cur_thread = threading.current_thread()
-        if worker is not None and worker.is_alive() and worker != cur_thread:
-            worker.join(timeout=0.25)
-
-        with self._lock:
-            still_executing = self.is_executing
-
-        if (still_executing or worker is None) and cur_thread != worker:
-            HumanMouseController.release_if_pressed()
+        self._join_and_release_worker(worker)
 
         logger.warning("Auto-merge EMERGENCY STOP triggered!")
         if self.on_panic_stopped:
@@ -758,7 +764,8 @@ class AutoMergeController:
         """Polls emergency stop keys and triggers emergency_stop if active."""
         if IS_WINDOWS:
             _ensure_desktop_attached()
-        if self.is_panic_key_pressed(target_hwnd):
+        self._update_target_hwnd(target_hwnd)
+        if self.is_panic_key_pressed(target_hwnd or self.target_hwnd):
             self.emergency_stop()
             return True
         return False
@@ -803,7 +810,7 @@ class AutoMergeController:
                             with cls._panic_error_lock:
                                 cls._panic_consecutive_errors = 0
                             return True
-                    # Also match if foreground is any window of the current process (settings, calibration, etc.)
+                    # Also match if foreground is any window of the current process
                     try:
                         fg_pid = wintypes.DWORD()
                         user32.GetWindowThreadProcessId(fg, ctypes.byref(fg_pid))
@@ -860,17 +867,11 @@ class AutoMergeController:
                 max(1, rect.bottom - rect.top),
             )
         except Exception as e:
-            logger.error(f"Could not get window coordinates: {e}")
+            logger.error("Could not get window coordinates: %s", e)
             return None
 
-    def _client_origin(self, target_hwnd: int) -> Optional[Tuple[int, int]]:
-        rect = self._client_rect(target_hwnd)
-        if rect is not None:
-            return rect[0], rect[1]
-        return None
-
     def _is_action_in_progress(self) -> Tuple[bool, str]:
-        """Checks if an action is currently running; safely clears stuck flags only if thread is dead."""
+        """Checks if an action is running; safely clears stuck flags only if the worker thread is dead."""
         with self._lock:
             is_executing = self.is_executing
             executing_since = self.is_executing_since
@@ -888,20 +889,64 @@ class AutoMergeController:
                     now - executing_since,
                 )
                 return True, "Action currently in progress (worker busy)"
-            else:
-                with self._lock:
-                    if self.is_executing and self.is_executing_since == executing_since:
-                        self.is_executing = False
-                        self._worker_thread = None
-                        logger.warning(
-                            "Cleared a stuck is_executing flag after %.1f s (no active thread)",
-                            now - executing_since,
-                        )
-                with self._lock:
-                    if not self.is_executing:
-                        return False, ""
+            with self._lock:
+                if self.is_executing and self.is_executing_since == executing_since:
+                    self.is_executing = False
+                    self._worker_thread = None
+                    logger.warning(
+                        "Cleared a stuck is_executing flag after %.1f s (no active thread)",
+                        now - executing_since,
+                    )
+                if not self.is_executing:
+                    return False, ""
 
         return True, "Action currently in progress"
+
+    def _launch_worker(
+        self,
+        worker_fn: Callable[[], None],
+        thread_name: str,
+        on_start_error: Optional[Callable[[], None]] = None,
+    ) -> bool:
+        """Registers and starts a background worker thread safely under lock."""
+        worker_thread = threading.Thread(
+            target=worker_fn, daemon=True, name=thread_name
+        )
+        with self._lock:
+            self._worker_thread = worker_thread
+        try:
+            worker_thread.start()
+            return True
+        except Exception as e:
+            logger.error("Failed to start worker thread %s: %s", thread_name, e, exc_info=True)
+            with self._lock:
+                if self._worker_thread is worker_thread:
+                    self._worker_thread = None
+                self.is_executing = False
+                self.last_status = f"ERROR: {e}"
+                if on_start_error:
+                    on_start_error()
+            return False
+
+    def _finish_worker(self) -> None:
+        """Releases mouse and resets execution state at the end of a worker."""
+        HumanMouseController.release_if_pressed()
+        cur = threading.current_thread()
+        with self._lock:
+            if self._worker_thread is cur:
+                self._worker_thread = None
+            self.is_executing = False
+
+    def _make_stop_check(self, target_hwnd: int, generation: int) -> Callable[[], bool]:
+        def _stop_check() -> bool:
+            if self.is_panic_key_pressed(target_hwnd):
+                self.emergency_stop()
+                return True
+            return (
+                self._abort_generation != generation
+                or self._stop_latch.is_set()
+            )
+        return _stop_check
 
     def cell_to_screen_coords(
         self,
@@ -919,19 +964,17 @@ class AutoMergeController:
             return None
         row, col = parsed
 
-        # Get client rect in screen coordinates
         rect = self._client_rect(target_hwnd)
         if rect is None:
             return None
         client_x, client_y, client_w, client_h = rect
 
-        # Viewport inside client
         if viewport_offset and len(viewport_offset) == 4:
             vx, vy, vw, vh = viewport_offset
         else:
             vx, vy, vw, vh = 0, 0, client_w, client_h
 
-        # Board normalized coordinates from calibration (supports CalibrationSystem, CalibrationProfile, or BoardCalibration)
+        # Board normalized coordinates from calibration
         if hasattr(calib, "profile") and hasattr(calib.profile, "board"):
             b_obj = calib.profile.board
             bt_x = getattr(b_obj, "x", 0.178)
@@ -956,7 +999,6 @@ class AutoMergeController:
             bw_ratio = getattr(calib, "board_width", 0.651)
             bh_ratio = getattr(calib, "board_height", 0.230)
 
-        # Board pixel rect
         board_x = client_x + vx + int(bt_x * vw)
         board_y = client_y + vy + int(bt_y * vh)
         board_w = int(bw_ratio * vw)
@@ -1027,31 +1069,13 @@ class AutoMergeController:
 
     @staticmethod
     def pair_key(src: str, tgt: str) -> Tuple[str, str]:
-        """Direction-independent key of the two cells a merge touches.
-
-        Dragging A onto B and B onto A is the *same* merge: one pawn
-        disappears, the other ranks up.  The guard used to store the ordered
-        pair, so after `B4 -> C1` the reverse `C1 -> B4` was a different key
-        and fired immediately, giving the visible ping-pong
-        (`A2 -> A4`, `A4 -> A2`, `B3 -> B4`, `B4 -> B3`, ...) on stale board
-        snapshots.  Sorting the labels makes both directions one key.
-        """
+        """Direction-independent key of the two cells a merge touches."""
         a, b = str(src).strip().upper(), str(tgt).strip().upper()
         return (a, b) if a <= b else (b, a)
 
     @staticmethod
     def pair_signature(state: Any, src: str, tgt: str) -> str:
-        """Signature of the TWO cells a merge touches, and nothing else.
-
-        The repeat guard used the whole-board signature, so any unrelated
-        change (a summon landing on a freed cell, another merge elsewhere)
-        re-armed the same pair and the drag fired twice: 69 same-pair repeats
-        inside 3 s in the 2026-10-30 match.  Only the two cells involved can
-        tell us whether this specific merge has already been applied.
-
-        Cells are emitted in `pair_key` order, so the reverse drag produces
-        the identical signature and is caught by the same guard.
-        """
+        """Signature of the TWO cells a merge touches, emitted in pair_key order."""
         board = getattr(state, "board", None)
         if board is None:
             return ""
@@ -1070,20 +1094,11 @@ class AutoMergeController:
 
     @staticmethod
     def _merge_legality(state: Any, src: str, tgt: str, merge_kind: str) -> Tuple[bool, str]:
-        """Re-check the move on the board that is about to be clicked.
-
-        `can_merge` used to validate only the label syntax, so a recommendation
-        scored on an older snapshot could drag from an empty cell or merge two
-        units that no longer match.  Every legality question — direction, rank,
-        rank ceiling and the owner vetoes — is answered by the single source of
-        truth in ai.merge_policy, re-run here on the freshest board.
-        """
+        """Re-check the move on the freshest board via ai.merge_policy."""
         board = getattr(state, "board", None)
         if board is None:
             return False, "No board in state"
 
-        # Lazy import: merge_policy is a pure strategy module; deferring keeps
-        # this module importable without pulling in the whole ai package.
         from ai import merge_policy
 
         view = merge_policy.damage_view_from_state(state)
@@ -1099,11 +1114,15 @@ class AutoMergeController:
         ignore_enabled: bool = False,
         check_foreground: bool = True,
     ) -> Tuple[bool, str]:
-        """Validates all prerequisites before executing an auto-merge without mutating state."""
+        """
+        Validates all prerequisites before executing an auto-merge.
+        On approval, caches the pending pair signature (and any consume-direction
+        override) for the subsequent execute_merge_async call.
+        """
+        self._update_target_hwnd(target_hwnd)
+
         with self._lock:
             enabled = self.enabled
-            is_executing = self.is_executing
-            executing_since = self.is_executing_since
             last_merge_time = self.last_merge_time
             last_signature = self._last_merge_signature
 
@@ -1116,27 +1135,13 @@ class AutoMergeController:
         if self._stop_latch.is_set():
             return False, "Emergency stop latched (F9 to re-enable)"
 
-        # A worker that died before its `finally` (or a thread that never
-        # started) must not freeze automation forever.  The reset is re-checked
-        # under the lock: a new action may have started between the read above
-        # and this block, and clearing *its* flag would let a second drag run
-        # in parallel.
-        if is_executing and (time.monotonic() - executing_since) > 5.0:
-            with self._lock:
-                if self.is_executing and self.is_executing_since == executing_since:
-                    self.is_executing = False
-                    logger.warning(
-                        "Cleared a stuck is_executing flag after %.1f s",
-                        time.monotonic() - executing_since,
-                    )
-                is_executing = self.is_executing
-        if is_executing:
-            return False, "Action currently in progress"
+        in_progress, reason = self._is_action_in_progress()
+        if in_progress:
+            return False, reason
 
         if self.is_panic_key_pressed(target_hwnd):
             return False, "Emergency stop key active"
 
-        # Check recommendation
         if recommendation is None:
             return False, "No recommendation available"
 
@@ -1145,15 +1150,19 @@ class AutoMergeController:
         if action_val != "MERGE":
             return False, f"Recommendation is not MERGE ({action_val})"
 
+        merge_kind = str(getattr(recommendation, "merge_kind", "standard") or "standard")
+        is_consume = (
+            merge_kind in ("scrapper_consume", "dragon_consume")
+            or "consume" in str(getattr(recommendation, "reason", "")).lower()
+        )
+
         conf = getattr(recommendation, "confidence_pct", 0)
-        if conf < self.min_confidence_pct:
-            return False, f"Confidence too low ({conf}% < {self.min_confidence_pct}%)"
+        effective_min_conf = 20 if is_consume else self.min_confidence_pct
+        if conf < effective_min_conf:
+            return False, f"Confidence too low ({conf}% < {effective_min_conf}%)"
 
         src = getattr(recommendation, "source_cell", None)
         tgt = getattr(recommendation, "target_cell", None)
-        # Normalise once here: the guard keys, the legality check and the
-        # "same cell" test must all see the same spelling.  "a1" vs "A1 " used
-        # to be two different cells, up to dragging a cell onto itself.
         if isinstance(src, str):
             src = src.strip().upper()
         if isinstance(tgt, str):
@@ -1164,14 +1173,25 @@ class AutoMergeController:
         if not self.parse_cell(src) or not self.parse_cell(tgt):
             return False, f"Malformed cell coordinate ({src} -> {tgt})"
 
-        merge_kind = str(getattr(recommendation, "merge_kind", "standard") or "standard")
+        # For dragon/scrapper consume, ensure sacrificial food is dragged into dragon/scrapper
+        direction_override: Optional[Tuple[str, str]] = None
+        board = getattr(state, "board", None)
+        if is_consume and board:
+            c_s = board.get_cell_by_label(src)
+            c_t = board.get_cell_by_label(tgt)
+            u_s = str(getattr(c_s, "unit_type", "")).lower() if c_s else ""
+            u_t = str(getattr(c_t, "unit_type", "")).lower() if c_t else ""
+            if (
+                any(k in u_s for k in ("dragon", "herodragon", "scrapper"))
+                and not any(k in u_t for k in ("dragon", "herodragon", "scrapper"))
+            ):
+                src, tgt = tgt, src
+                direction_override = (src, tgt)
 
-        # Check screen state
         screen_state = getattr(state, "game_screen_state", "IN_MATCH")
         if screen_state != "IN_MATCH":
             return False, f"Not in active match ({screen_state})"
 
-        # Check state stability
         if not getattr(state, "is_stable", True):
             return False, "Board state is stabilizing"
 
@@ -1179,17 +1199,6 @@ class AutoMergeController:
         if not legal:
             return False, why
 
-        # Same pair, same two cells: the previous drag has not been confirmed
-        # yet (CV lags behind the animation, memory can miss one tick).  Drag
-        # it again and the second click lands on an empty cell.
-        #
-        # The signature is deliberately the PAIR, not the whole board: keying
-        # on the board meant an unrelated summon elsewhere re-armed the exact
-        # same merge, which is the "merges the same thing twice" report.
-        #
-        # The pair is direction-independent (`pair_key`): dragging B onto A
-        # after A onto B is the same merge, and treating it as a new key
-        # produced the visible ping-pong on stale snapshots.
         signature = self.pair_signature(state, src, tgt)
         now_mono = time.monotonic()
         pair = self.pair_key(src, tgt)
@@ -1201,7 +1210,6 @@ class AutoMergeController:
         ):
             return False, "Waiting for the board to confirm the previous merge"
 
-        # Monotonic: a system clock jump must not skip or freeze the cooldown.
         if (now_mono - last_merge_time) < self.cooldown_seconds:
             return False, "Cooldown in progress"
 
@@ -1215,6 +1223,7 @@ class AutoMergeController:
 
         with self._lock:
             self._pending_merge_signature = (src, tgt, signature, now_mono)
+            self._pending_merge_direction_override = direction_override
         return True, "READY"
 
     def execute_merge_async(
@@ -1230,11 +1239,14 @@ class AutoMergeController:
         Launches drag-and-drop in a background thread to prevent Qt UI freezes.
         Returns True if action was initiated.
         """
-        # Labels may arrive padded or lower-cased from OCR/UI; the guard keys,
-        # the screen lookup and the status text must all agree.
+        self._update_target_hwnd(target_hwnd)
         source_cell = str(source_cell).strip().upper()
         target_cell = str(target_cell).strip().upper()
         pair = self.pair_key(source_cell, target_cell)
+
+        in_progress, _ = self._is_action_in_progress()
+        if in_progress:
+            return False
 
         with self._lock:
             if self.is_executing:
@@ -1242,19 +1254,29 @@ class AutoMergeController:
             if self._stop_latch.is_set():
                 self.last_status = "ABORTED"
                 return False
-            # Capture the one-shot abort generation.  A disable()/mode switch
-            # that happened *before* this action is already spent; one that
-            # happens while it runs bumps the generation and stops the drag.
             generation = self._abort_generation
             self.is_executing = True
             self.is_executing_since = time.monotonic()
             pending = self._pending_merge_signature
             self._pending_merge_signature = None
-            # Only arm the repeat guard when the approval belongs to the exact
-            # pair being dragged.  A stale approval for A/B used to block A/B
-            # while C/D was dragged with no guard at all.
+            override = self._pending_merge_direction_override
+            self._pending_merge_direction_override = None
+
             if pending is not None and self.pair_key(pending[0], pending[1]) != pair:
                 pending = None
+            if (
+                override is not None
+                and self.pair_key(override[0], override[1]) == pair
+                and (source_cell, target_cell) != override
+            ):
+                logger.info(
+                    "Applying consume-direction override: %s -> %s (was %s -> %s)",
+                    override[0],
+                    override[1],
+                    source_cell,
+                    target_cell,
+                )
+                source_cell, target_cell = override
 
         try:
             src_coords = self.cell_to_screen_coords(source_cell, target_hwnd, calib, viewport_offset)
@@ -1272,42 +1294,43 @@ class AutoMergeController:
                 self.last_status = "COORDINATE_ERROR"
             return False
 
-        # Verify target cells are not covered by other windows
         if check_occlusion:
-            if not self.is_point_visible_on_window(src_coords[0], src_coords[1], target_hwnd) or \
-               not self.is_point_visible_on_window(tgt_coords[0], tgt_coords[1], target_hwnd):
+            if (
+                not self.is_point_visible_on_window(src_coords[0], src_coords[1], target_hwnd)
+                or not self.is_point_visible_on_window(tgt_coords[0], tgt_coords[1], target_hwnd)
+            ):
                 with self._lock:
                     self.is_executing = False
                     self.last_status = "WINDOW_OBSCURED"
                 logger.warning("Auto-merge aborted: target window is obscured by another application")
                 return False
 
-        # Arm the repeat guard only now, when the drag is actually about to be
-        # sent.  Arming it before the coordinate/occlusion checks blocked the
-        # pair for 3 s even though no click had happened.
         if pending is not None:
             with self._lock:
                 self._last_merge_signature = pending
 
-        def _stop_check() -> bool:
-            if self.is_panic_key_pressed(target_hwnd):
-                self.emergency_stop()
-                return True
-            return (
-                self._abort_generation != generation
-                or self._stop_latch.is_set()
-            )
+        stop_check = self._make_stop_check(target_hwnd, generation)
 
         def _worker():
             success = False
             try:
                 if IS_WINDOWS:
-                    attach_windows_desktop_station()
+                    try:
+                        attach_windows_desktop_station()
+                    except Exception:
+                        pass
                 if self._abort_generation != generation or self._stop_latch.is_set():
                     with self._lock:
                         self.last_status = "ABORTED"
+                        self._last_merge_signature = None
                     return
-                logger.info(f"Executing auto-merge: {source_cell} -> {target_cell} ({src_coords} -> {tgt_coords})")
+                logger.info(
+                    "Executing auto-merge: %s -> %s (%s -> %s)",
+                    source_cell,
+                    target_cell,
+                    src_coords,
+                    tgt_coords,
+                )
                 if self.on_merge_started:
                     try:
                         self.on_merge_started(source_cell, target_cell)
@@ -1319,7 +1342,7 @@ class AutoMergeController:
                     src_coords[1],
                     tgt_coords[0],
                     tgt_coords[1],
-                    stop_check=_stop_check,
+                    stop_check=stop_check,
                 )
 
                 if success:
@@ -1327,12 +1350,6 @@ class AutoMergeController:
                         self.total_merges_executed += 1
                         self.last_merge_time = time.monotonic()
                         self.last_status = f"MERGED {source_cell}->{target_cell}"
-                        # Restart the repeat-guard window when the DRAG ENDS,
-                        # not when `can_merge` approved it.  The stamp used to
-                        # be taken before the ~1 s drag, so with a 3.0 s window
-                        # the board only had ~2 s to show the merge and the same
-                        # pair fired again (measured: `A3 -> B1` at 22:59:37 and
-                        # 22:59:40, exactly on the boundary).
                         if self._last_merge_signature is not None:
                             self._last_merge_signature = (
                                 self._last_merge_signature[0],
@@ -1340,13 +1357,10 @@ class AutoMergeController:
                                 self._last_merge_signature[2],
                                 time.monotonic(),
                             )
-                    logger.info(f"Auto-merge succeeded: {source_cell} -> {target_cell}")
+                    logger.info("Auto-merge succeeded: %s -> %s", source_cell, target_cell)
                 else:
                     with self._lock:
                         self.last_status = "ABORTED"
-                        # Nothing moved: allow the same pair to be retried once
-                        # the cooldown expires instead of blocking it as if the
-                        # merge had already happened.
                         self._last_merge_signature = None
                     logger.warning("Auto-merge drag aborted")
 
@@ -1354,20 +1368,20 @@ class AutoMergeController:
                 with self._lock:
                     self.last_status = f"ERROR: {e}"
                     self._last_merge_signature = None
-                logger.error(f"Error during auto-merge: {e}", exc_info=True)
+                logger.error("Error during auto-merge: %s", e, exc_info=True)
             finally:
-                HumanMouseController.release_if_pressed()
-                with self._lock:
-                    self.is_executing = False
+                self._finish_worker()
                 if self.on_merge_completed:
                     try:
                         self.on_merge_completed(source_cell, target_cell, success)
                     except Exception:
                         logger.exception("Error in on_merge_completed callback")
 
-        worker_thread = threading.Thread(target=_worker, daemon=True, name="AutoMergeWorker")
-        worker_thread.start()
-        return True
+        return self._launch_worker(
+            _worker,
+            "AutoMergeWorker",
+            on_start_error=lambda: setattr(self, "_last_merge_signature", None),
+        )
 
     def summon_to_screen_coords(
         self,
@@ -1379,29 +1393,16 @@ class AutoMergeController:
         Translates summon button into absolute screen coordinates.
         Adds subtle intra-button randomization (never clicks exact pixel center).
         """
-        if not IS_WINDOWS or not target_hwnd or not win32gui.IsWindow(target_hwnd):
+        rect = self._client_rect(target_hwnd)
+        if rect is None:
             return None
-
-        try:
-            pt = wintypes.POINT(0, 0)
-            user32.ClientToScreen(target_hwnd, ctypes.byref(pt))
-            rect = wintypes.RECT()
-            user32.GetClientRect(target_hwnd, ctypes.byref(rect))
-            client_x = pt.x
-            client_y = pt.y
-            client_w = max(1, rect.right - rect.left)
-            client_h = max(1, rect.bottom - rect.top)
-        except Exception as e:
-            logger.error(f"Could not get window coordinates for summon: {e}")
-            return None
+        client_x, client_y, client_w, client_h = rect
 
         if viewport_offset and len(viewport_offset) == 4:
             vx, vy, vw, vh = viewport_offset
         else:
             vx, vy, vw, vh = 0, 0, client_w, client_h
 
-        # The summon button center is located at normalized (0.50, 0.855)
-        # calib.summon_roi / profile.summon is (0.525, 0.852, 0.110, 0.040)
         s_roi = None
         if hasattr(calib, "profile") and hasattr(calib.profile, "summon"):
             s_obj = calib.profile.summon
@@ -1423,7 +1424,6 @@ class AutoMergeController:
         target_x = int(round(btn_cx + random.uniform(-10.0, 10.0)))
         target_y = int(round(btn_cy + random.uniform(-5.0, 5.0)))
 
-        # Safety clamp strictly inside game client area bounds
         min_x = client_x + 5
         max_x = client_x + client_w - 5
         min_y = client_y + 5
@@ -1440,12 +1440,15 @@ class AutoMergeController:
         ignore_enabled: bool = False,
         check_foreground: bool = True,
     ) -> Tuple[bool, str]:
-        """Validates all prerequisites before executing an auto-summon without mutating state."""
+        """Validates all prerequisites before executing an auto-summon."""
+        self._update_target_hwnd(target_hwnd)
+
         with self._lock:
             enabled = self.enabled
-            is_executing = self.is_executing
-            executing_since = self.is_executing_since
             last_summon_time = self.last_summon_time
+
+        if state is None:
+            return False, "No game state"
 
         if not enabled and not ignore_enabled:
             return False, "Auto-summon disabled"
@@ -1453,31 +1456,20 @@ class AutoMergeController:
         if self._stop_latch.is_set():
             return False, "Emergency stop latched (F9 to re-enable)"
 
-        if is_executing and (time.monotonic() - executing_since) > 5.0:
-            with self._lock:
-                if self.is_executing and self.is_executing_since == executing_since:
-                    self.is_executing = False
-                    logger.warning(
-                        "Cleared a stuck is_executing flag after %.1f s",
-                        time.monotonic() - executing_since,
-                    )
-                is_executing = self.is_executing
-        if is_executing:
-            return False, "Action currently in progress"
+        in_progress, reason = self._is_action_in_progress()
+        if in_progress:
+            return False, reason
 
         if self.is_panic_key_pressed(target_hwnd):
             return False, "Emergency stop key active"
 
-        # Check screen state
         screen_state = getattr(state, "game_screen_state", "IN_MATCH")
         if screen_state != "IN_MATCH":
             return False, f"Not in active match ({screen_state})"
 
-        # Check state stability
         if not getattr(state, "is_stable", True):
             return False, "Board state is stabilizing"
 
-        # Check free board space
         board = getattr(state, "board", None)
         cells = getattr(board, "cells", []) if board else []
         total_cells = int(getattr(board, "total_cells", 15) or 15) if board else 15
@@ -1485,22 +1477,14 @@ class AutoMergeController:
         if occupied >= total_cells:
             return False, f"Board is full ({occupied}/{total_cells} cells occupied)"
 
-        # The hand reader reports the spawn button's own state.  When it is
-        # explicitly disabled (full hand, freezes, a blocked spawn) a click does
-        # nothing, so spending a cooldown on it is pure noise.  `None` means
-        # "nobody looked", which must not block the old CV path.
         if getattr(state, "can_spawn", None) is False:
             return False, "Spawn button is disabled"
 
-        # Check mana
         mana = getattr(state, "mana", None)
         if mana is None:
             return False, "Mana unknown"
 
         summon_cost = getattr(state, "summon_cost", None)
-        # OCR can hand back "1 7 9", "n/a" or a float-ish string; int() on that
-        # used to raise straight out of can_summon.  Unparseable means "unknown"
-        # and falls through to the estimate below.
         cost_value: Optional[int] = None
         if summon_cost is not None:
             try:
@@ -1508,12 +1492,8 @@ class AutoMergeController:
             except (TypeError, ValueError):
                 cost_value = None
         if cost_value is not None and cost_value <= 0:
-            # A partially rendered "0" price must not turn into a free click.
             return False, f"Summon cost invalid ({summon_cost})"
         if cost_value is None:
-            # Fallback estimation when summon button OCR is temporarily obscured:
-            # Base summon cost is 100, + 10 per pawn (capped at ~250 on a 15-cell board).
-            # If the player has abundant mana (>= 250 or >= estimated_cost), proceed safely!
             estimated_cost = 100 + max(0, min(14, occupied)) * 10
             if mana >= max(250, estimated_cost):
                 cost_value = estimated_cost
@@ -1541,14 +1521,7 @@ class AutoMergeController:
         return True, "READY"
 
     def _mana_guard_blocked(self, mana: Optional[int]) -> Optional[str]:
-        """Single source of truth for the frozen-mana guard.
-
-        ``can_summon`` and ``execute_summon_async`` both ask here, and
-        ``_register_summon_mana`` trips it with the *same* comparison, so the
-        UI can actually see ``MANA_STALE`` before clicks start being refused.
-        The old pair used ``>= 3`` to block and ``> 3`` to mark stale, which
-        meant the status branch was unreachable.
-        """
+        """Single source of truth for the frozen-mana guard."""
         if mana is None:
             return None
         with self._lock:
@@ -1565,16 +1538,7 @@ class AutoMergeController:
         return None
 
     def _register_summon_mana(self, mana: Optional[int]) -> bool:
-        """Track whether the mana source still moves after a *successful* summon.
-
-        A successful summon always spends mana.  When the same value survives
-        ``max_summons_without_mana_change`` successful clicks in a row, the
-        source is frozen (memory field stuck, OCR buffer repeating) and clicking
-        again would only repeat an action the game is not accepting.
-
-        This used to run *before* the click, so aborted and failed clicks were
-        counted as evidence of a frozen source.
-        """
+        """Tracks whether the mana source still moves after a successful summon."""
         if mana is None:
             return True
         now = time.monotonic()
@@ -1592,8 +1556,6 @@ class AutoMergeController:
             if stale:
                 self.last_status = "MANA_STALE"
             elif changed and self.last_status == "MANA_STALE":
-                # The source started moving again: drop the stale marker so the
-                # UI does not keep showing a block that is already gone.
                 self.last_status = "ACTIVE" if self.enabled else "IDLE"
         if stale:
             logger.warning(
@@ -1617,14 +1579,18 @@ class AutoMergeController:
         Launches summon button click in a background thread.
         Returns True if action was initiated.
         """
+        self._update_target_hwnd(target_hwnd)
+
+        in_progress, _ = self._is_action_in_progress()
+        if in_progress:
+            return False
+
         with self._lock:
             if self.is_executing:
                 return False
             if self._stop_latch.is_set():
                 self.last_status = "ABORTED"
                 return False
-            # See execute_merge_async: a spent one-shot abort must not block a
-            # brand-new manual action.
             generation = self._abort_generation
             self.is_executing = True
             self.is_executing_since = time.monotonic()
@@ -1658,25 +1624,21 @@ class AutoMergeController:
             logger.warning("Auto-summon aborted: %s", mana_block)
             return False
 
-        def _stop_check() -> bool:
-            if self.is_panic_key_pressed(target_hwnd):
-                self.emergency_stop()
-                return True
-            return (
-                self._abort_generation != generation
-                or self._stop_latch.is_set()
-            )
+        stop_check = self._make_stop_check(target_hwnd, generation)
 
         def _worker():
             success = False
             try:
                 if IS_WINDOWS:
-                    attach_windows_desktop_station()
+                    try:
+                        attach_windows_desktop_station()
+                    except Exception:
+                        pass
                 if self._abort_generation != generation or self._stop_latch.is_set():
                     with self._lock:
                         self.last_status = "ABORTED"
                     return
-                logger.info(f"Executing auto-summon at screen coords {btn_coords}")
+                logger.info("Executing auto-summon at screen coords %s", btn_coords)
                 if self.on_summon_started:
                     try:
                         self.on_summon_started()
@@ -1686,12 +1648,10 @@ class AutoMergeController:
                 success = HumanMouseController.click_at(
                     btn_coords[0],
                     btn_coords[1],
-                    stop_check=_stop_check,
+                    stop_check=stop_check,
                 )
 
                 if success:
-                    # Only a click that actually landed is evidence about the
-                    # mana source; aborted/failed clicks used to be counted too.
                     fresh = self._register_summon_mana(mana)
                     with self._lock:
                         self.total_summons_executed += 1
@@ -1706,27 +1666,18 @@ class AutoMergeController:
             except Exception as e:
                 with self._lock:
                     self.last_status = f"ERROR: {e}"
-                logger.error(f"Error during auto-summon: {e}", exc_info=True)
+                logger.error("Error during auto-summon: %s", e, exc_info=True)
             finally:
-                HumanMouseController.release_if_pressed()
-                with self._lock:
-                    self.is_executing = False
+                self._finish_worker()
                 if self.on_summon_completed:
                     try:
                         self.on_summon_completed(success)
                     except Exception:
                         logger.exception("Error in on_summon_completed callback")
 
-        worker_thread = threading.Thread(target=_worker, daemon=True, name="AutoSummonWorker")
-        worker_thread.start()
-        return True
+        return self._launch_worker(_worker, "AutoSummonWorker")
 
     # ------------------------------------------------------------- abilities
-    # Both abilities are ordinary HUD buttons: readiness comes from memory
-    # (GameState.hero_ability_ready / battle_spell_ready) and the click goes
-    # through the same human-like mouse path as merges and summons.  The hero
-    # button has no UnityEngine.UI.Button on this build, so its centre comes
-    # from the calibrated hero ROI; the battle spell has a hexagon ROI.
     def _ability_settings(self, kind: str) -> Tuple[str, bool, float, float, str]:
         """(label, feature toggle, cooldown, last press, readiness field)."""
         if kind == "battle_spell":
@@ -1753,12 +1704,15 @@ class AutoMergeController:
         ignore_enabled: bool = False,
         check_foreground: bool = True,
     ) -> Tuple[bool, str]:
-        """Validates all prerequisites before pressing an ability, without mutating state."""
+        """Validates all prerequisites before pressing an ability."""
+        self._update_target_hwnd(target_hwnd)
+
         with self._lock:
             enabled = self.enabled
-            is_executing = self.is_executing
-            executing_since = self.is_executing_since
             label, feature, cooldown, last_press, ready_field = self._ability_settings(kind)
+
+        if state is None:
+            return False, "No game state"
 
         if not feature:
             return False, f"{label} automation disabled"
@@ -1769,17 +1723,9 @@ class AutoMergeController:
         if self._stop_latch.is_set():
             return False, "Emergency stop latched (F9 to re-enable)"
 
-        if is_executing and (time.monotonic() - executing_since) > 5.0:
-            with self._lock:
-                if self.is_executing and self.is_executing_since == executing_since:
-                    self.is_executing = False
-                    logger.warning(
-                        "Cleared a stuck is_executing flag after %.1f s",
-                        time.monotonic() - executing_since,
-                    )
-                is_executing = self.is_executing
-        if is_executing:
-            return False, "Action currently in progress"
+        in_progress, reason = self._is_action_in_progress()
+        if in_progress:
+            return False, reason
 
         if self.is_panic_key_pressed(target_hwnd):
             return False, "Emergency stop key active"
@@ -1791,8 +1737,6 @@ class AutoMergeController:
         if not getattr(state, "is_stable", True):
             return False, "Board state is stabilizing"
 
-        # `None` means "not measured"; only an explicit True is safe to press.
-        # A blind click would spend the ability on a guess.
         if getattr(state, ready_field, None) is not True:
             return False, f"{label} not ready"
 
@@ -1858,24 +1802,6 @@ class AutoMergeController:
             return roi
         return self._roi_tuple(getattr(calib, profile_name, None))
 
-    def _client_rect(self, target_hwnd: int) -> Optional[Tuple[int, int, int, int]]:
-        if not IS_WINDOWS or not target_hwnd or not win32gui.IsWindow(target_hwnd):
-            return None
-        try:
-            pt = wintypes.POINT(0, 0)
-            user32.ClientToScreen(target_hwnd, ctypes.byref(pt))
-            rect = wintypes.RECT()
-            user32.GetClientRect(target_hwnd, ctypes.byref(rect))
-            return (
-                pt.x,
-                pt.y,
-                max(1, rect.right - rect.left),
-                max(1, rect.bottom - rect.top),
-            )
-        except Exception as e:
-            logger.error(f"Could not get window coordinates: {e}")
-            return None
-
     def _roi_to_screen_coords(
         self,
         target_hwnd: int,
@@ -1934,7 +1860,13 @@ class AutoMergeController:
         check_occlusion: bool = True,
     ) -> bool:
         """Launches an ability click in a background thread."""
+        self._update_target_hwnd(target_hwnd)
         label = "battle spell" if kind == "battle_spell" else "hero ability"
+
+        in_progress, _ = self._is_action_in_progress()
+        if in_progress:
+            return False
+
         with self._lock:
             if self.is_executing:
                 return False
@@ -1968,25 +1900,21 @@ class AutoMergeController:
             logger.warning("Auto-%s aborted: target window is obscured", label)
             return False
 
-        def _stop_check() -> bool:
-            if self.is_panic_key_pressed(target_hwnd):
-                self.emergency_stop()
-                return True
-            return (
-                self._abort_generation != generation
-                or self._stop_latch.is_set()
-            )
+        stop_check = self._make_stop_check(target_hwnd, generation)
 
         def _worker():
             success = False
             try:
                 if IS_WINDOWS:
-                    attach_windows_desktop_station()
+                    try:
+                        attach_windows_desktop_station()
+                    except Exception:
+                        pass
                 if self._abort_generation != generation or self._stop_latch.is_set():
                     with self._lock:
                         self.last_status = "ABORTED"
                     return
-                logger.info(f"Executing auto-{label} at screen coords {coords}")
+                logger.info("Executing auto-%s at screen coords %s", label, coords)
                 if self.on_ability_started:
                     try:
                         self.on_ability_started(kind)
@@ -1996,7 +1924,7 @@ class AutoMergeController:
                 success = HumanMouseController.click_at(
                     coords[0],
                     coords[1],
-                    stop_check=_stop_check,
+                    stop_check=stop_check,
                 )
 
                 if success:
@@ -2017,22 +1945,16 @@ class AutoMergeController:
             except Exception as e:
                 with self._lock:
                     self.last_status = f"ERROR: {e}"
-                logger.error(f"Error during auto-{label}: {e}", exc_info=True)
+                logger.error("Error during auto-%s: %s", label, e, exc_info=True)
             finally:
-                HumanMouseController.release_if_pressed()
-                with self._lock:
-                    self.is_executing = False
+                self._finish_worker()
                 if self.on_ability_completed:
                     try:
                         self.on_ability_completed(kind, success)
                     except Exception:
                         logger.exception("Error in on_ability_completed callback")
 
-        worker_thread = threading.Thread(
-            target=_worker, daemon=True, name="AutoAbilityWorker"
-        )
-        worker_thread.start()
-        return True
+        return self._launch_worker(_worker, "AutoAbilityWorker")
 
     def execute_hero_ability_async(
         self,
@@ -2066,6 +1988,12 @@ class AutoMergeController:
         on_completed: Optional[Callable[[bool], None]] = None,
     ) -> bool:
         """Executes a human-like mouse click inside a normalized ROI in a background thread."""
+        self._update_target_hwnd(target_hwnd)
+
+        in_progress, _ = self._is_action_in_progress()
+        if in_progress:
+            return False
+
         with self._lock:
             if self.is_executing:
                 return False
@@ -2076,7 +2004,15 @@ class AutoMergeController:
             self.is_executing = True
             self.is_executing_since = time.monotonic()
 
-        coords = self._roi_to_screen_coords(target_hwnd, roi, viewport_offset)
+        try:
+            coords = self._roi_to_screen_coords(target_hwnd, roi, viewport_offset)
+        except Exception:
+            logger.exception("Failed to translate ROI for %s to screen coordinates", action_name)
+            with self._lock:
+                self.is_executing = False
+                self.last_status = "COORDINATE_ERROR"
+            return False
+
         if not coords:
             with self._lock:
                 self.is_executing = False
@@ -2092,20 +2028,16 @@ class AutoMergeController:
             logger.warning("Auto-%s aborted: target window is obscured", action_name)
             return False
 
-        def _stop_check() -> bool:
-            if self.is_panic_key_pressed(target_hwnd):
-                self.emergency_stop()
-                return True
-            return (
-                self._abort_generation != generation
-                or self._stop_latch.is_set()
-            )
+        stop_check = self._make_stop_check(target_hwnd, generation)
 
         def _worker():
             success = False
             try:
                 if IS_WINDOWS:
-                    attach_windows_desktop_station()
+                    try:
+                        attach_windows_desktop_station()
+                    except Exception:
+                        pass
                 if self._abort_generation != generation or self._stop_latch.is_set():
                     with self._lock:
                         self.last_status = "ABORTED"
@@ -2114,7 +2046,7 @@ class AutoMergeController:
                 success = HumanMouseController.click_at(
                     coords[0],
                     coords[1],
-                    stop_check=_stop_check,
+                    stop_check=stop_check,
                 )
                 with self._lock:
                     self.last_status = f"{action_name.upper()}_COMPLETED" if success else "ABORTED"
@@ -2123,17 +2055,11 @@ class AutoMergeController:
                     self.last_status = f"ERROR: {e}"
                 logger.error("Error during auto-%s: %s", action_name, e, exc_info=True)
             finally:
-                HumanMouseController.release_if_pressed()
-                with self._lock:
-                    self.is_executing = False
+                self._finish_worker()
                 if on_completed:
                     try:
                         on_completed(success)
                     except Exception:
                         logger.exception("Error in on_completed callback for %s", action_name)
 
-        worker_thread = threading.Thread(
-            target=_worker, daemon=True, name=f"AutoClickWorker_{action_name}"
-        )
-        worker_thread.start()
-        return True
+        return self._launch_worker(_worker, f"AutoClickWorker_{action_name}")

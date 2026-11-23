@@ -189,7 +189,7 @@ class Board:
             rank_strs = []
             for c in row_cells:
                 if c and not c.is_empty:
-                    rank_str = f"★{c.rank} {int(c.confidence*100)}%"
+                    rank_str = f"R{c.rank} {int(c.confidence*100)}%"
                     rank_strs.append(f"{rank_str:^8}")
                 else:
                     rank_strs.append("        ")

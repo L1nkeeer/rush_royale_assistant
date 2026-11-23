@@ -158,3 +158,144 @@ def test_in_game_overlay_dodge_and_stacks(tmp_path):
     finally:
         overlay.close()
 
+
+def test_in_game_overlay_comprehensive_render(tmp_path):
+    from PyQt6.QtGui import QImage
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(
+        base_dir=tmp_path,
+        data_dir=tmp_path / "data",
+        in_game_overlay_enabled=True,
+        in_game_overlay_animated_pulse=True,
+        in_game_overlay_keystone_aura=True,
+        in_game_overlay_rank_preview=True,
+        in_game_overlay_dps_enabled=True,
+        in_game_overlay_summon_counter=True,
+        in_game_overlay_dodge_helper=True,
+        in_game_overlay_stacks_enabled=True,
+        in_game_overlay_armor_shred=True,
+        in_game_overlay_line_width=3,
+        in_game_overlay_opacity=0.85,
+    )
+    overlay = InGameTacticalOverlay(config=cfg)
+    overlay.resize(1280, 720)
+
+    board = Board(rows=3, cols=5)
+    c1 = board.get_cell_by_label("A1")
+    c1.unit_type = "cultist"
+    c1.rank = 3
+    c1.occupied = True
+
+    c2 = board.get_cell_by_label("A2")
+    c2.unit_type = "cultist"
+    c2.rank = 1
+    c2.occupied = True
+    c2.is_targeted = True
+
+    c3 = board.get_cell_by_label("A3")
+    c3.unit_type = "cultist"
+    c3.rank = 1
+    c3.occupied = True
+
+    c4 = board.get_cell_by_label("B1")
+    c4.unit_type = "scrapper"
+    c4.rank = 2
+    c4.occupied = True
+    c4.stacks = 3
+
+    c5 = board.get_cell_by_label("B2")
+    c5.unit_type = "sword"
+    c5.rank = 1
+    c5.occupied = True
+    c5.stacks = 7
+
+    c6 = board.get_cell_by_label("C1")
+    c6.unit_type = "chemist"
+    c6.rank = 2
+    c6.occupied = True
+    c6.armor_shred = 45.0
+
+    class DummyRec:
+        action_type = "MERGE"
+        source_cell = "A2"
+        target_cell = "A3"
+        unit_type = "cultist"
+        merge_kind = "standard"
+
+    state = GameState(
+        game_screen_state="IN_MATCH",
+        board=board,
+        mana=450,
+        summon_cost=100,
+        upcoming_boss="WARLOCK",
+        boss_timer_sec=6.0,
+        boss_armor_broken_pct=45.0,
+        pawn_damage={"A1": 1500000.0, "B1": 50000.0},
+        pawn_stacks={"B1": 3, "B2": 7},
+        targeted_cells={"A2": "warlock"},
+        pawn_shred_output={"C1": 45.0},
+        pawn_armor_debuff={"A2": -40.0},
+        opponent_mana=320,
+        opponent_hero_ready=True,
+        hero_ability_ready=True,
+    )
+
+    overlay.update_tactical(
+        recommendation=DummyRec(),
+        state=state,
+        target_hwnd=12345,
+    )
+
+    img = QImage(1280, 720, QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(0)
+    overlay.render(img)
+    assert not img.isNull()
+    overlay.close()
+
+
+def test_in_game_overlay_scrapper_clearance_arrow_direction(tmp_path):
+    """Clearance consume recommendations strictly point from sacrificial food pawn INTO dragon/scrapper."""
+    from PyQt6.QtGui import QImage
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(
+        base_dir=tmp_path,
+        data_dir=tmp_path / "data",
+        in_game_overlay_enabled=True,
+        in_game_overlay_rank_preview=True,
+    )
+    overlay = InGameTacticalOverlay(config=cfg)
+
+    board = Board(rows=3, cols=5)
+    c_scrapper = board.get_cell_by_label("A1")
+    c_scrapper.unit_type = "scrapper"
+    c_scrapper.rank = 2
+    c_scrapper.occupied = True
+
+    c_food = board.get_cell_by_label("A5")
+    c_food.unit_type = "cultist"
+    c_food.rank = 1
+    c_food.occupied = True
+
+    state = GameState(game_screen_state="IN_MATCH", board=board)
+
+    # Legacy recommendation formatted as scrapper -> food
+    class ClearanceRec:
+        action_type = "MERGE"
+        source_cell = "A1"  # Scrapper
+        target_cell = "A5"  # Food
+        unit_type = "scrapper"
+        merge_kind = "scrapper_consume"
+        reason = "Emergency Scrapper board clearance"
+
+    overlay.update_tactical(
+        recommendation=ClearanceRec(),
+        state=state,
+        target_hwnd=12345,
+    )
+
+    img = QImage(1280, 720, QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(0)
+    overlay.render(img)
+    assert not img.isNull()
+    overlay.close()
+

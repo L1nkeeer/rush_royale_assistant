@@ -40,3 +40,11 @@ models/backup_*/
 
 # --- local safety archive ---------------------------------------------------
 _archive/
+
+fast-anything/
+
+
+.sharrowkin/
+graphify-out/
+debug/*.txt
+

@@ -8,16 +8,16 @@ import argparse
 import faulthandler
 import logging
 import logging.handlers
+import os
 import sys
+import threading
 import time
 from pathlib import Path
 
-import os
-import threading
-
-# Add project root to sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-APPLICATION_ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else PROJECT_ROOT
+APPLICATION_ROOT = (
+    Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else PROJECT_ROOT
+)
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -27,12 +27,9 @@ from app.config import AssistantConfig, CaptureSource
 from ui.main_window import MainWindow
 from ui.theme import DARK_STYLESHEET
 
-
 _fault_log_handle = None
 
-# Rotating diagnostics: 10 MB x 5 keeps recent history without letting a single
-# session produce a 100 MB text file.
-LOG_MAX_BYTES = 10 * 1024 * 1024
+LOG_MAX_BYTES = 10485760  # 10 MB
 LOG_BACKUP_COUNT = 5
 
 
@@ -51,14 +48,10 @@ class RepeatCollapseFilter(logging.Filter):
         super().__init__()
         self.reset_after_seconds = reset_after_seconds
         self.max_keys = max_keys
-        self._counts: dict[tuple[str, int, str], int] = {}
+        self._counts = {}
         self._last_reset = time.monotonic()
 
     def filter(self, record: logging.LogRecord) -> bool:
-        # The same filter instance sits on every handler, and logging calls
-        # filters once per handler.  Without this marker a brand-new record
-        # was counted twice, so the file log labelled every first occurrence
-        # "(repeated 2x)" and genuine repeats were halved (2 -> 4).
         decision = getattr(record, "_repeat_decision", None)
         if decision is not None:
             return decision
@@ -81,10 +74,11 @@ class RepeatCollapseFilter(logging.Filter):
             self._counts.clear()
             self._counts[key] = count
 
-        decision = (count & (count - 1)) == 0  # emit on 1, 2, 4, 8...
+        decision = (count & (count - 1)) == 0
         if decision and count > 1:
             record.msg = f"{record.getMessage()} (repeated {count}x)"
             record.args = ()
+
         record._repeat_decision = decision
         return decision
 
@@ -97,34 +91,28 @@ def setup_logging(level: int = logging.INFO) -> None:
         debug_dir.mkdir(parents=True, exist_ok=True)
     except (PermissionError, OSError):
         import tempfile
+
         debug_dir = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "RushRoyaleAI" / "debug"
-        try:
-            debug_dir.mkdir(parents=True, exist_ok=True)
-        except Exception:
-            debug_dir = Path(tempfile.gettempdir())
+        debug_dir.mkdir(parents=True, exist_ok=True)
+
     log_path = debug_dir / "assistant.log"
-    # A legacy log from before rotation can be 100+ MB.  Rotating it would just
-    # rename it to assistant.log.1 and keep the bytes, so drop oversized files
-    # once at startup instead.
+
     try:
         if log_path.is_file() and log_path.stat().st_size > LOG_MAX_BYTES * 2:
             log_path.unlink()
     except OSError:
         pass
+
     repeat_filter = RepeatCollapseFilter()
-    # A long session used to grow this file past 100 MB: every frame loop line
-    # was appended and nothing ever trimmed it.  Rotate instead.
+
     file_handler = logging.handlers.RotatingFileHandler(
-        log_path,
-        maxBytes=LOG_MAX_BYTES,
-        backupCount=LOG_BACKUP_COUNT,
-        encoding="utf-8",
+        log_path, maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUP_COUNT, encoding="utf-8"
     )
     stream_handler = logging.StreamHandler()
-    # Handler-level filters see every record, including records propagated from
-    # module loggers, which logger-level filters would not.
+
     file_handler.addFilter(repeat_filter)
     stream_handler.addFilter(repeat_filter)
+
     logging.basicConfig(
         level=level,
         format="%(asctime)s [%(levelname)s] [%(name)s] %(message)s",
@@ -132,9 +120,7 @@ def setup_logging(level: int = logging.INFO) -> None:
         handlers=[stream_handler, file_handler],
         force=True,
     )
-    # Native capture/Qt faults cannot be caught by a Python try/except. Keep a
-    # small faulthandler trail so the next restart identifies the failing
-    # thread instead of looking like a silent crash.
+
     if _fault_log_handle is None:
         try:
             _fault_log_handle = open(debug_dir / "assistant_crash.log", "a", encoding="utf-8")
@@ -145,17 +131,23 @@ def setup_logging(level: int = logging.INFO) -> None:
 
 def setup_exception_hook() -> None:
     """Installs global exception hook so uncaught PyQt/thread exceptions are logged to assistant.log."""
+
     def handle_exception(exc_type, exc_value, exc_traceback):
         if issubclass(exc_type, KeyboardInterrupt):
             sys.__excepthook__(exc_type, exc_value, exc_traceback)
             return
         logger = logging.getLogger("CrashHandler")
         logger.critical("Uncaught top-level exception:", exc_info=(exc_type, exc_value, exc_traceback))
+
     sys.excepthook = handle_exception
 
     def handle_thread_exception(args):
         logger = logging.getLogger("CrashHandler")
-        logger.critical(f"Uncaught exception in thread {args.thread.name}:", exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+        logger.critical(
+            f"Uncaught exception in thread {args.thread.name}:",
+            exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+        )
+
     threading.excepthook = handle_thread_exception
 
 
@@ -204,45 +196,32 @@ def main() -> int:
     args = parse_args()
     setup_logging(level=logging.DEBUG if args.debug else logging.INFO)
     setup_exception_hook()
+
     logger = logging.getLogger("Main")
     logger.info("Initializing Rush Royale AI Game Assistant...")
 
-    # Load configuration
     config = AssistantConfig.load()
     if args.mock:
         config.capture_source = CaptureSource.MOCK_SIMULATOR
-        # A simulated run must not overwrite the persisted real-game capture
-        # source: closing the window after `--mock` used to leave config.json
-        # pointing at the simulator, so the next plain launch captured nothing.
         config.save_on_close = False
     if args.window:
         config.target_window_title = args.window
     if args.interval:
-        # `capture_interval_ms` used to absorb this flag and was never read, so
-        # the option silently did nothing.  The vision loop is the one that
-        # samples frames for the detector, so the interval drives its rate.
         config.vision_fps = interval_to_vision_fps(args.interval)
 
-    # Set AppUserModelID on Windows so taskbar groups under the application
-    # and displays the application icon instead of python.exe.
     if sys.platform.startswith("win"):
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                "rushroyale.ai.assistant.v1"
-            )
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("rushroyale.ai.assistant.v1")
         except Exception:
             pass
 
-    # Start Qt Application
     app = QApplication(sys.argv)
     app.setApplicationName("Rush Royale AI Assistant")
     app.setOrganizationName("Antigravity")
     app.setStyleSheet(DARK_STYLESHEET)
-    # Dark title bars are installed per dialog (`install_dark_titlebar`), not as
-    # an application-wide event filter: see `ui/theme.py` for the reason.
 
-    # Generated window icon (silently skipped if the asset is missing).
     from PyQt6.QtGui import QIcon
 
     icon_candidates = (
@@ -269,6 +248,7 @@ def main() -> int:
 
     if args.auto_start:
         from PyQt6.QtCore import QTimer
+
         QTimer.singleShot(600, window._start_recording)
 
     logger.info("Application started successfully in OBSERVE mode.")

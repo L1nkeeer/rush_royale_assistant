@@ -333,6 +333,12 @@ class GameState:
             "overall_confidence": round(self.overall_confidence, 4),
             "available_merges": self.available_merges,
             "available_upgrades": self.available_upgrades,
+            "pawn_stacks": dict(self.pawn_stacks),
+            "targeted_cells": dict(self.targeted_cells),
+            "boss_armor_broken_pct": round(self.boss_armor_broken_pct, 1),
+            "pawn_armor_debuff": dict(self.pawn_armor_debuff),
+            "pawn_shred_output": dict(self.pawn_shred_output),
+            "pawn_damage": dict(self.pawn_damage),
         }
 
     @classmethod
@@ -372,4 +378,10 @@ class GameState:
             cooldowns=data.get("cooldowns", {}),
             upgrade_levels=data.get("upgrade_levels", {}),
             overall_confidence=data.get("overall_confidence", 0.0),
+            pawn_stacks=data.get("pawn_stacks", {}),
+            targeted_cells=data.get("targeted_cells", {}),
+            boss_armor_broken_pct=float(data.get("boss_armor_broken_pct", 0.0)),
+            pawn_armor_debuff=data.get("pawn_armor_debuff", {}),
+            pawn_shred_output=data.get("pawn_shred_output", {}),
+            pawn_damage=data.get("pawn_damage", {}),
         )

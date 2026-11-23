@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QKeySequenceEdit,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -587,7 +588,7 @@ class SettingsDialog(QDialog):
         self.chk_overlay_keystone.toggled.connect(self._on_overlay_keystone_changed)
         box2.addWidget(self.chk_overlay_keystone)
 
-        self.chk_overlay_rank = QCheckBox("Индикатор будущего ранга на клетке слияния (★)")
+        self.chk_overlay_rank = QCheckBox("Индикатор будущего ранга на клетке слияния (R)")
         self.chk_overlay_rank.toggled.connect(self._on_overlay_rank_changed)
         box2.addWidget(self.chk_overlay_rank)
 
@@ -615,6 +616,22 @@ class SettingsDialog(QDialog):
         self.chk_overlay_armor.setToolTip("Отображает % среза брони на боссе сверху экрана и точный срез/ослабление на пешках")
         self.chk_overlay_armor.toggled.connect(self._on_overlay_armor_changed)
         box2.addWidget(self.chk_overlay_armor)
+
+        # Deck Archetype Strategy Preset
+        row_arch = QHBoxLayout()
+        row_arch.addWidget(QLabel("Стратегия колоды:"))
+        self.combo_overlay_archetype = QComboBox()
+        self.combo_overlay_archetype.addItem("Авто-определение", "AUTO")
+        self.combo_overlay_archetype.addItem("Культист (Кресты)", "CULTIST")
+        self.combo_overlay_archetype.addItem("Танцовщица (Сетка)", "BLADE_DANCER")
+        self.combo_overlay_archetype.addItem("Инквизитор (1/4/7/9)", "INQUISITOR")
+        self.combo_overlay_archetype.addItem("Монах (Линии)", "MONK")
+        self.combo_overlay_archetype.addItem("ДХ (Сумма 40)", "DEMON_HUNTER")
+        self.combo_overlay_archetype.addItem("Универсал", "GENERAL")
+        self.combo_overlay_archetype.currentIndexChanged.connect(self._on_overlay_archetype_changed)
+        row_arch.addWidget(self.combo_overlay_archetype, 1)
+        box2.addLayout(row_arch)
+
         layout.addWidget(card2)
 
         card3, box3 = _card(
@@ -649,6 +666,7 @@ class SettingsDialog(QDialog):
 
     def _on_overlay_enabled_changed(self, checked: bool) -> None:
         self.config.in_game_overlay_enabled = bool(checked)
+        self._call_main("update_in_game_overlay")
         self._persist()
 
     def _on_overlay_hotkey_changed(self) -> None:
@@ -688,6 +706,13 @@ class SettingsDialog(QDialog):
     def _on_overlay_armor_changed(self, checked: bool) -> None:
         self.config.in_game_overlay_armor_shred = bool(checked)
         self._persist()
+
+    def _on_overlay_archetype_changed(self, index: int) -> None:
+        if hasattr(self, "combo_overlay_archetype"):
+            val = str(self.combo_overlay_archetype.itemData(index) or "AUTO")
+            self.config.deck_archetype = val
+            self._call_main("update_deck_archetype", val)
+            self._persist()
 
     def _on_overlay_width_changed(self, val: int) -> None:
         self.config.in_game_overlay_line_width = val
@@ -750,6 +775,31 @@ class SettingsDialog(QDialog):
         box.addWidget(self.lbl_live_status)
         layout.addWidget(card)
 
+        card, box = _card(
+            "TELEGRAM БОТ (УДАЛЁННЫЙ КОНТРОЛЬ)",
+            "Уведомления о победах, скриншоты матча и удалённая остановка/запуск фарма с телефона.",
+        )
+        row_tok = QHBoxLayout()
+        row_tok.addWidget(QLabel("Bot Token:"))
+        self.edit_tg_token = QLineEdit()
+        self.edit_tg_token.setPlaceholderText("123456789:ABCdefGhIJKlmNoPQRstuVWXyz")
+        self.edit_tg_token.setText(getattr(self.config, "telegram_bot_token", ""))
+        self.edit_tg_token.textChanged.connect(self._on_tg_token_changed)
+        row_tok.addWidget(self.edit_tg_token, 1)
+        box.addLayout(row_tok)
+
+        row_chat = QHBoxLayout()
+        row_chat.addWidget(QLabel("Chat ID:"))
+        self.edit_tg_chat = QLineEdit()
+        self.edit_tg_chat.setPlaceholderText("987654321")
+        self.edit_tg_chat.setText(getattr(self.config, "telegram_chat_id", ""))
+        self.edit_tg_chat.textChanged.connect(self._on_tg_chat_changed)
+        row_chat.addWidget(self.edit_tg_chat, 1)
+        box.addLayout(row_chat)
+
+        box.addWidget(_hint("Команды в Telegram: /status, /screen, /stop, /resume"))
+        layout.addWidget(card)
+
         card, box = _card("РАСПОЗНАВАНИЕ ЮНИТОВ", "Модель классификатора клеток.")
         row = QHBoxLayout()
         row.addWidget(QLabel("Модель:"))
@@ -794,6 +844,22 @@ class SettingsDialog(QDialog):
             self.config.classifier_model = str(value)
         self._persist()
 
+    def _on_tg_token_changed(self, text: str) -> None:
+        self.config.telegram_bot_token = text.strip()
+        self._persist()
+        if hasattr(self.main, "telegram_bot"):
+            self.main.telegram_bot.bot_token = text.strip()
+            if self.main.telegram_bot.is_configured and not self.main.telegram_bot._running:
+                self.main.telegram_bot.start()
+
+    def _on_tg_chat_changed(self, text: str) -> None:
+        self.config.telegram_chat_id = text.strip()
+        self._persist()
+        if hasattr(self.main, "telegram_bot"):
+            self.main.telegram_bot.chat_id = text.strip()
+            if self.main.telegram_bot.is_configured and not self.main.telegram_bot._running:
+                self.main.telegram_bot.start()
+
     # --------------------------------------------------------------------- misc
     def _build_misc_tab(self) -> QWidget:
         page = QWidget()
@@ -802,6 +868,14 @@ class SettingsDialog(QDialog):
         layout.setSpacing(8)
 
         card, box = _card("ЗАПИСЬ", "Параметры сохраняемых повторов.")
+        self.chk_save_buffer = QCheckBox("Запись видеоповторов действий (Replay Buffer)")
+        self.chk_save_buffer.setToolTip(
+            "При выключении отключается запись видеоклипов каждого действия, "
+            "что исключает спам в логах и экономит ресурсы процессора и диска."
+        )
+        self.chk_save_buffer.toggled.connect(self._on_save_buffer_changed)
+        box.addWidget(self.chk_save_buffer)
+
         self.chk_replay_full = QCheckBox("Повторы в полном разрешении (рекомендуется)")
         self.chk_replay_full.setToolTip(
             "Полное разрешение даёт читаемые клетки в датасете. Выключение "
@@ -847,6 +921,9 @@ class SettingsDialog(QDialog):
             os.startfile(str(path))  # noqa: S606 - Windows shell open
         except Exception:
             logger.exception("Could not open folder %s", path)
+
+    def _on_save_buffer_changed(self, enabled: bool) -> None:
+        self.config.save_rolling_buffer = bool(enabled)
 
     def _on_replay_changed(self, enabled: bool) -> None:
         self.config.replay_full_resolution = bool(enabled)
@@ -918,6 +995,11 @@ class SettingsDialog(QDialog):
         self.combo_classifier.setCurrentIndex(index if index >= 0 else 0)
         self.combo_classifier.blockSignals(False)
 
+        if hasattr(self, "chk_save_buffer"):
+            self.chk_save_buffer.blockSignals(True)
+            self.chk_save_buffer.setChecked(bool(getattr(cfg, "save_rolling_buffer", False)))
+            self.chk_save_buffer.blockSignals(False)
+
         self.chk_replay_full.blockSignals(True)
         self.chk_replay_full.setChecked(bool(getattr(cfg, "replay_full_resolution", True)))
         self.chk_replay_full.blockSignals(False)
@@ -977,6 +1059,14 @@ class SettingsDialog(QDialog):
             self.chk_overlay_armor.blockSignals(True)
             self.chk_overlay_armor.setChecked(bool(getattr(cfg, "in_game_overlay_armor_shred", True)))
             self.chk_overlay_armor.blockSignals(False)
+
+        if hasattr(self, "combo_overlay_archetype"):
+            self.combo_overlay_archetype.blockSignals(True)
+            cur_a = str(getattr(cfg, "deck_archetype", "AUTO") or "AUTO").upper()
+            idx = self.combo_overlay_archetype.findData(cur_a)
+            if idx >= 0:
+                self.combo_overlay_archetype.setCurrentIndex(idx)
+            self.combo_overlay_archetype.blockSignals(False)
 
         if hasattr(self, "slider_overlay_width"):
             w_val = int(getattr(cfg, "in_game_overlay_line_width", 3) or 3)

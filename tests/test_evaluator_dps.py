@@ -117,10 +117,10 @@ def test_garbage_values_are_ignored_instead_of_raising():
     assert isinstance(score, float)
 
 
-def test_unknown_source_cell_reads_as_zero_damage():
+def test_missing_damage_label_is_not_assumed_to_be_zero():
     state = _state(pawn_damage={"A5": 48000.0})
 
     score, _factors, _reason, why = _score(state, source="A1")
 
-    assert score > _score(_state())[0]
-    assert any("deals no damage" in w for w in why)
+    assert score == pytest.approx(_score(_state())[0])
+    assert not any("deals no damage" in w for w in why)

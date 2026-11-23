@@ -120,3 +120,60 @@ def test_move_evaluator_genie_and_harlequin_priorities():
     )
     score_hq, factors_hq, reason_hq, why_points_hq = evaluator.evaluate(cand_hq, state)
     assert any("Harlequin copy Summoner" in w for w in why_points_hq)
+
+
+def test_dragon_consume_direction_policy():
+    board = Board(rows=3, cols=5)
+    view = merge_policy.DamageView()
+
+    # Food (Summoner R1 on A1) dragged into Dragon (HeroDragon R1 on B3) -> allowed!
+    board.set_cell(0, "summoner", rank=1)
+    board.set_cell(7, "herodragon", rank=1)
+
+    v_consume = merge_policy.check_merge(board, "A1", "B3", "dragon_consume", view)
+    assert v_consume.allowed is True
+    assert "dragon consume" in v_consume.reason
+
+    # Trying to feed wildcard (Dryad) into Dragon -> blocked!
+    board.set_cell(0, "dryad", rank=1)
+    v_wildcard = merge_policy.check_merge(board, "A1", "B3", "dragon_consume", view)
+    assert v_wildcard.allowed is False
+    assert "wildcard" in v_wildcard.reason.lower()
+
+    # Trying to feed R4 Genie into Dragon -> blocked!
+    board.set_cell(0, "genie", rank=4)
+    v_high_genie = merge_policy.check_merge(board, "A1", "B3", "dragon_consume", view)
+    assert v_high_genie.allowed is False
+    assert "genie" in v_high_genie.reason.lower()
+
+
+def test_mainwindow_find_scrapper_deadlock_move_with_dragon():
+    class DummyWindow:
+        pass
+    dummy = DummyWindow()
+    dummy._find_scrapper_deadlock_move = MainWindow._find_scrapper_deadlock_move.__get__(dummy, DummyWindow)
+
+    state = GameState()
+    # 15 cells full
+    for idx, label in enumerate(["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3", "B4", "B5", "C1", "C2", "C3", "C4", "C5"]):
+        state.board.set_cell(idx, "genie", rank=3)
+
+    # Put Flicker dragon on B3 (center)
+    c_b3 = state.board.get_cell_by_label("B3")
+    c_b3.unit_type = "herodragon"
+    c_b3.rank = 1
+
+    # Put a low-priority food (Summoner R1) in corner A5
+    c_a5 = state.board.get_cell_by_label("A5")
+    c_a5.unit_type = "summoner"
+    c_a5.rank = 1
+
+    move = dummy._find_scrapper_deadlock_move(state)
+    assert move is not None
+    src_lbl, tgt_lbl, desc = move
+    # Crucial check: food is the drag SOURCE, and dragon is the drag TARGET!
+    assert src_lbl == "A5"
+    assert tgt_lbl == "B3"
+    assert "Dragon consume" in desc
+
+

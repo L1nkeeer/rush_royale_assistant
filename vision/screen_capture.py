@@ -284,10 +284,18 @@ if IS_WINDOWS:
     import win32api
     import psutil
 
-from app.config import CaptureSource
+from enum import Enum
+
+class CaptureSource(str, Enum):
+    REAL_GAME = "REAL_GAME"
+    SCREEN_REGION = "SCREEN_REGION"
+    MOCK = "MOCK"
+    MOCK_SIMULATOR = "MOCK_SIMULATOR"
+    IMAGE_STREAM = "IMAGE_STREAM"
+    REPLAY = "REPLAY"
+    SYNTHETIC = "SYNTHETIC"
 from vision.frame_validator import FrameValidator, ValidationResult
 from vision.mock_generator import MockMatchSimulator
-from vision.recursion_detector import RecursionDetector
 from vision.self_capture_detector import SelfCaptureDetector
 
 
@@ -330,7 +338,6 @@ class ScreenCaptureEngine:
 
         # Validators & Self-Capture Prevention
         self.frame_validator = FrameValidator(min_width=320, min_height=320, assistant_hwnd=assistant_hwnd)
-        self.recursion_detector = RecursionDetector(assistant_hwnd)
         self.self_capture_detector = SelfCaptureDetector(
             assistant_hwnd, target_process_names=self.target_process_names
         )
@@ -629,7 +636,6 @@ class ScreenCaptureEngine:
     def set_assistant_hwnd(self, hwnd: int) -> None:
         self.assistant_hwnd = hwnd
         self.frame_validator.set_assistant_hwnd(hwnd)
-        self.recursion_detector.set_assistant_hwnd(hwnd)
         self.self_capture_detector.set_assistant_hwnd(hwnd)
         self._check_state.pop("identity", None)
         self._obstruction_next_check = 0.0
@@ -1503,8 +1509,8 @@ class ScreenCaptureEngine:
             "last_frame_hash": self.frame_validator.last_frame_hash or "N/A",
             "validator_status": val_status,
             "validator_failed_checks": val_failed_checks,
-            "is_recursive": self.recursion_detector.is_recursive_detected,
-            "is_black_frame": self.recursion_detector.is_black_frame,
+            "is_recursive": self.self_capture_detector.is_recursion_detected,
+            "is_black_frame": getattr(self.frame_validator, "is_black_frame", False),
             "backend_benchmarks": self.backend_benchmarks,
             "last_error": self.last_error_message or "None",
         }

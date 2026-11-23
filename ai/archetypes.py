@@ -1,21 +1,15 @@
 """
-Archetype Knowledge Engine for Rush Royale.
-Implements expert tactical models for the top meta decks:
-1. Cultist: Cross formation (Center + 4 wings), sacrifice peripheral units, protect center.
-2. Blade Dancer: Checkerboard positioning, anti-collision orthogonal rules, Knight Statue synergy.
-3. Inquisitor: Threshold activation rule (1, 4, 7 for Light; solo 1 for Dark Inquisitor).
-4. Monk: Column/Row intersection harmonics and sphere protection.
-5. Demon Hunter: Total board rank aggregation toward 10, 20, and 40 milestones.
+Rush Royale AI Game Assistant - Archetypes Strategy Engine.
+Detects player deck archetypes (Cultist, Blade Dancer, Inquisitor, Monk, Demon Hunter)
+and protects keystone formations from destructive merges.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, Optional, Set, Tuple
+from typing import List, Optional, Set
 
-from game.board import Board
-from game.cell import Cell
 from game.game_state import GameState
 
 
@@ -26,6 +20,7 @@ class DeckArchetype(str, Enum):
     MONK = "MONK"
     DEMON_HUNTER = "DEMON_HUNTER"
     GENERAL = "GENERAL"
+    AUTO = "AUTO"
 
 
 @dataclass
@@ -34,7 +29,6 @@ class ArchetypeEvaluation:
     synergy_score_delta: float = 0.0
     why_reasons: List[str] = field(default_factory=list)
     critical_warning: Optional[str] = None
-    protected_cells: Set[str] = field(default_factory=set)
 
 
 class ArchetypeEngine:
@@ -43,259 +37,209 @@ class ArchetypeEngine:
 
     @staticmethod
     def _norm(unit_type: Optional[str]) -> str:
-        return (unit_type or "").strip().lower().replace("_", "").replace("-", "")
+        if not unit_type:
+            return ""
+        return unit_type.strip().lower().replace("_", "").replace("-", "")
 
-    def detect_archetype(self, state: GameState) -> DeckArchetype:
-        """Identifies dominant deck archetype based on highest total rank/count of core DPS units."""
-        scores: Dict[DeckArchetype, float] = {
+    def detect_archetype(self, state: GameState, override: Optional[str] = None) -> DeckArchetype:
+        if override:
+            clean = override.strip().upper()
+            if clean and clean != "AUTO":
+                try:
+                    return DeckArchetype[clean]
+                except KeyError:
+                    pass
+
+        scores = {
             DeckArchetype.CULTIST: 0.0,
             DeckArchetype.BLADE_DANCER: 0.0,
             DeckArchetype.INQUISITOR: 0.0,
             DeckArchetype.MONK: 0.0,
             DeckArchetype.DEMON_HUNTER: 0.0,
         }
-        for c in state.board.cells:
-            if c.is_empty:
+
+        board = getattr(state, "board", None)
+        if not board or not getattr(board, "cells", None):
+            return DeckArchetype.GENERAL
+
+        for c in board.cells:
+            if getattr(c, "is_empty", True):
                 continue
-            u = self._norm(c.unit_type)
-            weight = c.rank * 1.5 + 1.0
-            if u == "cultist":
-                scores[DeckArchetype.CULTIST] += weight
-            elif u == "bladedancer":
-                scores[DeckArchetype.BLADE_DANCER] += weight
-            elif u == "inquisitor":
-                scores[DeckArchetype.INQUISITOR] += weight
-            elif u == "monk":
-                scores[DeckArchetype.MONK] += weight
-            elif u == "demonhunter":
-                scores[DeckArchetype.DEMON_HUNTER] += weight
+            u = self._norm(getattr(c, "unit_type", ""))
+            r = getattr(c, "rank", 1) or 1
+            weight = float(r)
+
+            if "cultist" in u:
+                scores[DeckArchetype.CULTIST] += weight * 3.0
+            elif "dancer" in u or "bladedancer" in u:
+                scores[DeckArchetype.BLADE_DANCER] += weight * 3.0
+            elif "inquisitor" in u or "inq" in u:
+                scores[DeckArchetype.INQUISITOR] += weight * 3.0
+            elif "monk" in u:
+                scores[DeckArchetype.MONK] += weight * 3.0
+            elif "demonhunter" in u or u == "dh":
+                scores[DeckArchetype.DEMON_HUNTER] += weight * 3.0
 
         best_arch, best_score = max(scores.items(), key=lambda item: item[1])
-        if best_score > 0.0:
+        if best_score >= 1.0:
             return best_arch
-
         return DeckArchetype.GENERAL
 
     def find_protected_cells(self, state: GameState, archetype: DeckArchetype) -> Set[str]:
-        """Identifies cells that should NEVER be merged away or replaced."""
         protected: Set[str] = set()
-        board = state.board
+        board = getattr(state, "board", None)
+        if not board or not getattr(board, "cells", None):
+            return protected
 
         if archetype == DeckArchetype.CULTIST:
+            # Cultist cross: center at row r, col c has cultists at (r-1, c), (r+1, c), (r, c-1), (r, c+1)
+            # Both the center and the 4 wings must be protected!
             for c in board.cells:
-                if self._norm(c.unit_type) == "cultist" and board.is_center_cross_candidate(c):
-                    adj_cultists = [
-                        n for n in board.get_adjacent_cells(c)
-                        if self._norm(n.unit_type) == "cultist"
-                    ]
-                    if len(adj_cultists) >= 2:
-                        protected.add(c.label)
+                if getattr(c, "is_empty", True):
+                    continue
+                if self._norm(getattr(c, "unit_type", "")) == "cultist":
+                    r, col = c.row, c.column
+                    top = board.get_cell(r - 1, col)
+                    bot = board.get_cell(r + 1, col)
+                    left = board.get_cell(r, col - 1)
+                    right = board.get_cell(r, col + 1)
 
-        elif archetype == DeckArchetype.BLADE_DANCER:
-            for c in board.cells:
-                u = self._norm(c.unit_type)
-                if u in ("knightstatue", "grindstone"):
-                    adj_bd = [
-                        n for n in board.get_adjacent_cells(c)
-                        if self._norm(n.unit_type) == "bladedancer"
-                    ]
-                    if len(adj_bd) >= 2:
-                        protected.add(c.label)
+                    def _is_c(cell) -> bool:
+                        return bool(
+                            cell and not cell.is_empty and self._norm(getattr(cell, "unit_type", "")) == "cultist"
+                        )
 
-        elif archetype == DeckArchetype.INQUISITOR:
-            inq_cells = [c for c in board.cells if self._norm(c.unit_type) == "inquisitor"]
-            # If exactly 1 (Solo Dark Inquisitor or single active Light Inquisitor)
-            if len(inq_cells) == 1:
-                protected.add(inq_cells[0].label)
-            elif len(inq_cells) in (4, 7):
-                # Highest rank Inquisitors are protected
-                max_rank = max(c.rank for c in inq_cells)
-                for c in inq_cells:
-                    if c.rank == max_rank:
+                    # Check for partial or full cross
+                    is_full_cross = _is_c(top) and _is_c(bot) and _is_c(left) and _is_c(right)
+                    if is_full_cross:
                         protected.add(c.label)
+                        protected.add(top.label)
+                        protected.add(bot.label)
+                        protected.add(left.label)
+                        protected.add(right.label)
+                    elif (r, col) in ((1, 1), (1, 2), (1, 3)):  # center candidates B2, B3, B4
+                        # If center has at least 2 wings, protect them as emerging cross
+                        wings = [_c for _c in (top, bot, left, right) if _is_c(_c)]
+                        if len(wings) >= 2:
+                            protected.add(c.label)
+                            for w in wings:
+                                protected.add(w.label)
 
         elif archetype == DeckArchetype.MONK:
-            # Monks at column and row intersections
-            for c in board.cells:
-                if self._norm(c.unit_type) == "monk":
-                    row_monks = sum(1 for col in range(board.cols) if (board.get_cell(c.row, col) and self._norm(board.get_cell(c.row, col).unit_type) == "monk"))
-                    col_monks = sum(1 for r in range(board.rows) if (board.get_cell(r, c.column) and self._norm(board.get_cell(r, c.column).unit_type) == "monk"))
-                    if row_monks == board.cols and col_monks == board.rows:  # Active intersection!
+            # Protect Monks in full rows or full columns (intersections)
+            monk_cells = [
+                c for c in board.cells if not c.is_empty and self._norm(getattr(c, "unit_type", "")) == "monk"
+            ]
+            rows_count = {}
+            cols_count = {}
+            for c in monk_cells:
+                rows_count[c.row] = rows_count.get(c.row, 0) + 1
+                cols_count[c.column] = cols_count.get(c.column, 0) + 1
+
+            for c in monk_cells:
+                # Full row (5) or full col (3)
+                if rows_count.get(c.row, 0) == board.cols or cols_count.get(c.column, 0) == board.rows:
+                    protected.add(c.label)
+
+        elif archetype == DeckArchetype.BLADE_DANCER:
+            # Protect Blade Dancers positioned in checkered/flower formation
+            bd_cells = [
+                c
+                for c in board.cells
+                if not c.is_empty and ("dancer" in self._norm(getattr(c, "unit_type", "")))
+            ]
+            for c in bd_cells:
+                # Solitary BDs with adjacent statue
+                if getattr(c, "rank", 1) >= 2:
+                    protected.add(c.label)
+
+        elif archetype == DeckArchetype.INQUISITOR:
+            # Active counts are 1, 4, 7, 9
+            inq_cells = [
+                c for c in board.cells if not c.is_empty and "inq" in self._norm(getattr(c, "unit_type", ""))
+            ]
+            if len(inq_cells) in (1, 4, 7, 9):
+                for c in inq_cells:
+                    if getattr(c, "rank", 1) >= 2:
                         protected.add(c.label)
 
         elif archetype == DeckArchetype.DEMON_HUNTER:
-            dh_cells = [c for c in board.cells if self._norm(c.unit_type) == "demonhunter"]
-            for c in dh_cells:
-                if c.rank >= 4:  # High rank DHs provide core DPS
-                    protected.add(c.label)
+            # Protect high-rank DHs
+            for c in board.cells:
+                if not c.is_empty and ("demonhunter" in self._norm(c.unit_type) or self._norm(c.unit_type) == "dh"):
+                    if getattr(c, "rank", 1) >= 3:
+                        protected.add(c.label)
 
         return protected
 
     def evaluate_action_synergy(
         self,
-        src_label: Optional[str],
-        tgt_label: Optional[str],
-        unit_type: Optional[str],
+        src_label: str,
+        tgt_label: str,
+        unit_type: str,
         rank: int,
         merge_kind: str,
         state: GameState,
-        simulated_board: Optional[Board] = None,
+        override_archetype: Optional[str] = None,
     ) -> ArchetypeEvaluation:
-        """
-        Evaluates how a proposed action impacts the archetype's core formation.
-        """
-        board = state.board
-        archetype = self.detect_archetype(state)
+        board = getattr(state, "board", None)
+        archetype = self.detect_archetype(state, override=override_archetype)
         protected = self.find_protected_cells(state, archetype)
-        c_src = board.get_cell_by_label(src_label or "") if src_label else None
-        c_tgt = board.get_cell_by_label(tgt_label or "") if tgt_label else None
-        unit = self._norm(unit_type)
-        if unit == "mime" and c_tgt and c_tgt.unit_type:
-            tgt_norm = self._norm(c_tgt.unit_type)
-            if tgt_norm != "mime":
-                unit = tgt_norm
 
-        eval_res = ArchetypeEvaluation(archetype=archetype, protected_cells=protected)
+        c_src = board.get_cell_by_label(src_label) if (board and src_label) else None
+        c_tgt = board.get_cell_by_label(tgt_label) if (board and tgt_label) else None
 
-        is_dryad_upgrade = (
-            merge_kind == "dryad_upgrade"
-            or unit == "dryad"
-            or bool(c_src and self._norm(c_src.unit_type) == "dryad")
+        why = []
+        warning = None
+        delta = 0.0
+
+        if src_label in protected:
+            warning = f"FATAL: destroys protected {archetype.value} keystone at {src_label} (BREAKS PROTECTED)"
+            why.append(warning)
+            delta -= 25.0
+
+        if tgt_label in protected and merge_kind not in ("dryad_upgrade",):
+            warning = f"FATAL: destroys protected {archetype.value} keystone at {tgt_label} (BREAKS PROTECTED)"
+            why.append(warning)
+            delta -= 25.0
+
+        if merge_kind == "dryad_upgrade" and c_tgt and not getattr(c_tgt, "is_empty", True):
+            tgt_norm = self._norm(getattr(c_tgt, "unit_type", ""))
+            if tgt_norm in ("inquisitor", "cultist", "monk", "bladedancer", "demonhunter", "genie", "witch", "boreas", "bruiser"):
+                why.append(f"+ guaranteed core DPS promotion: upgrades {c_tgt.unit_type} at {tgt_label} to rank {c_tgt.rank + 1}")
+                delta += 8.0
+
+        # Inquisitor threshold synergy
+        if archetype == DeckArchetype.INQUISITOR and board:
+            inq_count = sum(1 for _c in board.cells if not _c.is_empty and "inq" in self._norm(getattr(_c, "unit_type", "")))
+            if inq_count == 2:
+                if merge_kind == "mime_merge":
+                    delta += 15.0
+                    why.append("+ ACTIVATES Inquisitors threshold (2 -> 1)")
+                elif merge_kind == "standard":
+                    delta -= 12.0
+                    why.append("- high risk: standard merge risks dropping Inquisitor count to 0")
+            elif inq_count in (1, 4, 7, 9):
+                delta -= 15.0
+                why.append(f"- deactivates Inquisitor bonus (drops from active threshold {inq_count})")
+
+        # Monk horizontal / vertical line protection
+        if archetype == DeckArchetype.MONK and board:
+            src_c = board.get_cell_by_label(src_label)
+            if src_c and "monk" in self._norm(getattr(src_c, "unit_type", "")):
+                r, col = src_c.row, src_c.column
+                row_monks = sum(1 for _c in board.cells if not _c.is_empty and _c.row == r and "monk" in self._norm(getattr(_c, "unit_type", "")))
+                col_monks = sum(1 for _c in board.cells if not _c.is_empty and _c.column == col and "monk" in self._norm(getattr(_c, "unit_type", "")))
+                if row_monks >= board.cols:
+                    why.append("- breaks completed Monk horizontal line")
+                    delta -= 20.0
+                if col_monks >= board.rows:
+                    why.append("- breaks completed Monk vertical line")
+                    delta -= 20.0
+
+        return ArchetypeEvaluation(
+            archetype=archetype,
+            synergy_score_delta=delta,
+            why_reasons=why,
+            critical_warning=warning,
         )
-        breaks_src = bool(src_label and src_label in protected)
-        breaks_tgt = bool(tgt_label and (tgt_label in protected) and not is_dryad_upgrade)
-        if breaks_src or breaks_tgt:
-            broken_cell = src_label if breaks_src else tgt_label
-            eval_res.synergy_score_delta -= 14.0
-            eval_res.critical_warning = f"BREAKS PROTECTED {archetype.value} KEYSTONE AT {broken_cell}"
-            eval_res.why_reasons.append(f"- FATAL: destroys protected {archetype.value} keystone at {broken_cell}")
-            if archetype == DeckArchetype.CULTIST:
-                eval_res.why_reasons.append("- caution: breaks Cultist cross center")
-            elif archetype == DeckArchetype.INQUISITOR:
-                inq_cells = [c for c in board.cells if self._norm(c.unit_type) == "inquisitor"]
-                eval_res.why_reasons.append(f"- FATAL: deactivates Inquisitor bonus (count drops to {len(inq_cells)-1})")
-            return eval_res
-
-        # --- CULTIST EVALUATION ---
-        if archetype == DeckArchetype.CULTIST:
-            if unit == "cultist":
-                if c_src is not None and board.is_center_cross_candidate(c_src):
-                    adj_c = [n for n in board.get_adjacent_cells(c_src) if self._norm(n.unit_type) == "cultist"]
-                    if len(adj_c) >= 2:
-                        eval_res.synergy_score_delta -= 10.0
-                        eval_res.why_reasons.append("- caution: breaks Cultist cross center")
-                elif c_src is not None and board.is_corner(c_src):
-                    # Corners cannot be wings of central cross, good to merge/sacrifice!
-                    eval_res.synergy_score_delta += 2.5
-                    eval_res.why_reasons.append("+ merges peripheral corner Cultist")
-
-                if c_tgt is not None and not board.is_corner(c_tgt):
-                    eval_res.synergy_score_delta += 1.5
-                    eval_res.why_reasons.append("+ builds Cultist synergy")
-
-        # --- BLADE DANCER EVALUATION ---
-        elif archetype == DeckArchetype.BLADE_DANCER:
-            if unit == "bladedancer":
-                if c_src is not None:
-                    # Check if src was currently in an illegal orthogonal collision
-                    adj_bd_src = [n for n in board.get_adjacent_cells(c_src) if self._norm(n.unit_type) == "bladedancer"]
-                    if adj_bd_src:
-                        eval_res.synergy_score_delta += 5.5
-                        eval_res.why_reasons.append("+ resolves Blade Dancer collision")
-
-                if c_tgt is not None:
-                    adj_bd_tgt = [
-                        n for n in board.get_adjacent_cells(c_tgt)
-                        if n.label != (c_src.label if c_src else "") and self._norm(n.unit_type) == "bladedancer"
-                    ]
-                    if adj_bd_tgt:
-                        eval_res.synergy_score_delta -= 7.0
-                        eval_res.why_reasons.append("- caution: causes Blade Dancer collision")
-                    else:
-                        eval_res.synergy_score_delta += 2.0
-                        eval_res.why_reasons.append("+ maintains Blade Dancer checkerboard")
-
-            # Knight Statue aura preservation
-            if unit in ("knightstatue", "grindstone") and c_src is not None:
-                adj_bd = [n for n in board.get_adjacent_cells(c_src) if self._norm(n.unit_type) == "bladedancer"]
-                if len(adj_bd) >= 2:
-                    eval_res.synergy_score_delta -= 8.0
-                    eval_res.why_reasons.append("- caution: breaks active Statue aura")
-
-        # --- INQUISITOR EVALUATION ---
-        elif archetype == DeckArchetype.INQUISITOR:
-            current_inq_count = sum(1 for c in board.cells if self._norm(c.unit_type) == "inquisitor")
-            if unit == "inquisitor":
-                # Inquisitor active threshold rules: 1, 4, 7
-                is_scrapper = merge_kind == "scrapper_consume"
-                is_mime = merge_kind == "mime_merge"
-                is_guaranteed = is_scrapper or is_mime
-
-                if current_inq_count in (4, 7):
-                    # Drops down to 3 or 6 -> DEACTIVATION!
-                    eval_res.synergy_score_delta -= 12.0
-                    eval_res.critical_warning = f"DEACTIVATES INQUISITOR (current count {current_inq_count})"
-                    eval_res.why_reasons.append(f"- FATAL: deactivates Inquisitor bonus (current count {current_inq_count})")
-                elif current_inq_count in (2, 5, 8):
-                    if is_guaranteed:
-                        eval_res.synergy_score_delta += 10.0
-                        eval_res.why_reasons.append(f"+ ACTIVATES Inquisitors! (fixes count from {current_inq_count} -> {current_inq_count - 1})")
-                    else:
-                        # Merging two Inquisitors has 80% risk of losing both into a random unit,
-                        # and 20% chance to roll an Inquisitor.
-                        eval_res.synergy_score_delta -= 4.0
-                        eval_res.why_reasons.append(
-                            f"- high risk: standard merge has 80% chance to drop {current_inq_count} to {current_inq_count - 2} (losing Inquisitors), 20% to reach {current_inq_count - 1}"
-                        )
-                elif current_inq_count == 3:
-                    if not is_guaranteed:
-                        # Merging two Inquisitors: 80% chance drops count 3 -> 1 (ACTIVATES solo Inquisitor!)
-                        eval_res.synergy_score_delta += 8.0
-                        eval_res.why_reasons.append("+ 80% chance to reach solo Inquisitor (3 -> 1 via standard merge)")
-                    else:
-                        eval_res.synergy_score_delta -= 2.0
-                        eval_res.why_reasons.append("- Inquisitor count drops to 2 (inactive)")
-
-        # --- MONK EVALUATION ---
-        elif archetype == DeckArchetype.MONK:
-            if unit == "monk" and c_src is not None:
-                # Check if src is in a complete column or row
-                col_monks = sum(1 for r in range(board.rows) if (board.get_cell(r, c_src.column) and self._norm(board.get_cell(r, c_src.column).unit_type) == "monk"))
-                row_monks = sum(1 for col in range(board.cols) if (board.get_cell(c_src.row, col) and self._norm(board.get_cell(c_src.row, col).unit_type) == "monk"))
-                if col_monks == board.rows:
-                    eval_res.synergy_score_delta -= 6.0
-                    eval_res.why_reasons.append("- breaks completed Monk vertical line")
-                if row_monks == board.cols:
-                    eval_res.synergy_score_delta -= 5.0
-                    eval_res.why_reasons.append("- breaks completed Monk horizontal line")
-
-        # --- DEMON HUNTER EVALUATION ---
-        elif archetype == DeckArchetype.DEMON_HUNTER:
-            dh_cells = [c for c in board.cells if self._norm(c.unit_type) == "demonhunter"]
-            total_rank = sum(c.rank for c in dh_cells)
-            if unit == "demonhunter":
-                # Merging rank R + rank R produces 1 unit of rank R+1 (net loss of R-1 total rank)
-                # E.g. Rank 1 + Rank 1 -> Rank 2 (net rank stays 2)
-                # Rank 2 + Rank 2 -> Rank 3 (net rank drops from 4 to 3!)
-                if rank >= 2:
-                    eval_res.synergy_score_delta -= 2.5
-                    eval_res.why_reasons.append(f"- decreases Demon Hunter total rank sum ({total_rank} -> {total_rank - (rank - 1)})")
-                else:
-                    eval_res.synergy_score_delta += 1.0
-                    eval_res.why_reasons.append("+ consolidates Demon Hunter power")
-
-        # --- SPECIAL MERGE UNITS (DRYAD & HARLEQUIN) ---
-        if merge_kind == "dryad_upgrade" or unit == "dryad":
-            if tgt_label is not None:
-                tgt_cell = board.get_cell_by_label(tgt_label)
-                if tgt_cell and self._norm(tgt_cell.unit_type) in ("cultist", "bladedancer", "inquisitor", "monk", "demonhunter", "boreas"):
-                    eval_res.synergy_score_delta += 6.5
-                    eval_res.why_reasons.append(f"+ guaranteed core DPS promotion")
-        elif merge_kind == "harlequin_copy" or unit == "harlequin":
-            if tgt_label is not None:
-                tgt_cell = board.get_cell_by_label(tgt_label)
-                if tgt_cell and self._norm(tgt_cell.unit_type) in ("dryad", "summoner", "priestess"):
-                    eval_res.synergy_score_delta += 4.5
-                    eval_res.why_reasons.append(f"+ Harlequin duplicates high-value utility {tgt_cell.unit_type}")
-
-        return eval_res

@@ -265,9 +265,11 @@ def test_damage_signature_distinguishes_known_from_unknown():
     u = merge_policy.damage_signature(GameState())
     assert u[1] == "unknown"
     state = GameState()
-    state.pawn_damage = {"A1": 100.0}
-    k = merge_policy.damage_signature(state)
-    assert k[1] == "known"
+    state.pawn_damage = {"A1": 0.0, "A2": 100.0}
+    view = merge_policy.damage_view_from_state(state)
+    assert view.known
+    assert view.share_of("A1") == 0.0
+    assert merge_policy.damage_signature(state)[1] == "known"
 
 
 # --------------------------------------------------------------------------

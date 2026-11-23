@@ -64,12 +64,13 @@ class CalibrationProfile:
     track: ViewportROI = field(default_factory=lambda: ViewportROI(0.15, 0.38, 0.70, 0.15))
     summon: ViewportROI = field(default_factory=lambda: ViewportROI(0.46, 0.82, 0.16, 0.06))
     battle_button: ViewportROI = field(default_factory=lambda: ViewportROI(0.32, 0.78, 0.40, 0.09))
-    results_continue: ViewportROI = field(default_factory=lambda: ViewportROI(0.30, 0.86, 0.40, 0.08))
-    coop_tab: ViewportROI = field(default_factory=lambda: ViewportROI(0.75, 0.75, 0.20, 0.11))
+    results_continue: ViewportROI = field(default_factory=lambda: ViewportROI(0.35, 0.91, 0.30, 0.06))
+    coop_tab: ViewportROI = field(default_factory=lambda: ViewportROI(0.60, 0.73, 0.28, 0.08))
     coop_chapter6: ViewportROI = field(default_factory=lambda: ViewportROI(0.20, 0.39, 0.60, 0.08))
-    coop_endless: ViewportROI = field(default_factory=lambda: ViewportROI(0.20, 0.50, 0.60, 0.08))
-    coop_battle: ViewportROI = field(default_factory=lambda: ViewportROI(0.36, 0.66, 0.30, 0.06))
-    coop_random_partner: ViewportROI = field(default_factory=lambda: ViewportROI(0.52, 0.37, 0.36, 0.06))
+    coop_endless: ViewportROI = field(default_factory=lambda: ViewportROI(0.35, 0.62, 0.30, 0.08))
+    coop_battle: ViewportROI = field(default_factory=lambda: ViewportROI(0.35, 0.62, 0.30, 0.08))
+    coop_random_partner: ViewportROI = field(default_factory=lambda: ViewportROI(0.55, 0.35, 0.25, 0.08))
+    results_popup_continue: ViewportROI = field(default_factory=lambda: ViewportROI(0.55, 0.54, 0.22, 0.07))
     rows: int = 3
     cols: int = 5
 
@@ -108,19 +109,22 @@ class CalibrationProfile:
             getattr(calib, "results_continue_roi", None), (0.30, 0.86, 0.40, 0.08)
         )
         coop_tab = to_roi(
-            getattr(calib, "coop_tab_roi", None), (0.75, 0.75, 0.20, 0.11)
+            getattr(calib, "coop_tab_roi", None), (0.60, 0.73, 0.28, 0.08)
         )
         coop_chapter6 = to_roi(
             getattr(calib, "coop_chapter6_roi", None), (0.20, 0.39, 0.60, 0.08)
         )
         coop_endless = to_roi(
-            getattr(calib, "coop_endless_roi", None), (0.20, 0.50, 0.60, 0.08)
+            getattr(calib, "coop_endless_roi", None), (0.35, 0.62, 0.30, 0.08)
         )
         coop_battle = to_roi(
-            getattr(calib, "coop_battle_roi", None), (0.36, 0.66, 0.30, 0.06)
+            getattr(calib, "coop_battle_roi", None), (0.35, 0.62, 0.30, 0.08)
         )
         coop_random_partner = to_roi(
-            getattr(calib, "coop_random_partner_roi", None), (0.52, 0.37, 0.36, 0.06)
+            getattr(calib, "coop_random_partner_roi", None), (0.55, 0.35, 0.25, 0.08)
+        )
+        results_popup_continue = to_roi(
+            getattr(calib, "results_popup_continue_roi", None), (0.55, 0.54, 0.22, 0.07)
         )
 
         return cls(
@@ -140,6 +144,7 @@ class CalibrationProfile:
             coop_endless=coop_endless,
             coop_battle=coop_battle,
             coop_random_partner=coop_random_partner,
+            results_popup_continue=results_popup_continue,
             rows=_grid_size(getattr(calib, "rows", 3), 3),
             cols=_grid_size(getattr(calib, "cols", 5), 5),
         )

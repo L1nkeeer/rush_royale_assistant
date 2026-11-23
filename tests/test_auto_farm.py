@@ -281,6 +281,20 @@ def test_auto_farm_full_cycle_to_next_match(mock_controller):
     assert farm.state == FarmState.LEAVING_RESULTS
     assert farm._results_clicks_done == 2
 
+    # Clicks continue #3 (popup continue)
+    farm._action_in_flight = False
+    farm._state_entered_time = time.monotonic() - 1.0
+    farm.tick(state_ended, target_hwnd=1234, calib=calib)
+    assert farm.state == FarmState.LEAVING_RESULTS
+    assert farm._results_clicks_done == 3
+
+    # Clicks continue #4
+    farm._action_in_flight = False
+    farm._state_entered_time = time.monotonic() - 1.0
+    farm.tick(state_ended, target_hwnd=1234, calib=calib)
+    assert farm.state == FarmState.LEAVING_RESULTS
+    assert farm._results_clicks_done == 4
+
     # 5. Results clicks complete -> Cooldown
     farm._action_in_flight = False
     farm._state_entered_time = time.monotonic() - 1.0

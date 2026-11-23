@@ -87,6 +87,7 @@ class MemoryBoardSource:
         self.mode = "CV"
         self.state = "off"  # off | connecting | ready | error
         self.error = ""
+        self._running = False
         self.units = 0
         self.read_ms = 0.0
         self._board: Optional[Board] = None
@@ -194,6 +195,7 @@ class MemoryBoardSource:
 
     # ------------------------------------------------------------------- loop
     def _run(self, stop_evt: threading.Event) -> None:
+        self._running = True
         # The game may start after the assistant (or restart mid-session), so a
         # failed connect is retried with backoff instead of leaving the feature
         # dead until the user toggles the mode by hand.
@@ -389,6 +391,7 @@ class MemoryBoardSource:
                 if stop_evt.wait(RETRY_AFTER_SEC):
                     return
             finally:
+                self._running = False
                 # Each reconnect opens a new read handle; without this the old
                 # OpenProcess handle stayed open until the app exited.
                 #
@@ -1002,7 +1005,7 @@ class MemoryBoardSource:
             if s["spawn_cost"] is not None:
                 text += f", спавн {s['spawn_cost']}"
                 if s["can_spawn"] is False:
-                    text += " ✕"
+                    text += " X"
             if s["damage_cells"]:
                 best = max(s["damage"].values()) if s["damage"] else 0.0
                 text += f", урон {s['damage_cells']} пешек (макс {best:.0f})"

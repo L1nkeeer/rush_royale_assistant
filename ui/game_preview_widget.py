@@ -1087,7 +1087,23 @@ class GamePreviewWidget(QWidget):
 
         src_lbl = getattr(rec, "source_cell", "")
         tgt_lbl = getattr(rec, "target_cell", "")
-        accent, glow = _MERGE_PALETTE.get(getattr(rec, "merge_kind", "standard"), _MERGE_DEFAULT)
+        palette_kind = getattr(rec, "merge_kind", "standard")
+        accent, glow = _MERGE_PALETTE.get(palette_kind, _MERGE_DEFAULT)
+
+        # For clearance (Scrapper / Dragon consume):
+        # Ensure arrow points from sacrificial food pawn INTO dragon/scrapper
+        is_clearance = (
+            palette_kind in ("scrapper_consume", "dragon_consume")
+            or "consume" in str(getattr(rec, "reason", "")).lower()
+            or "deadlock" in str(getattr(rec, "reason", "")).lower()
+        )
+        if is_clearance and self._current_state and hasattr(self._current_state, "board") and self._current_state.board:
+            c_src = self._current_state.board.get_cell_by_label(src_lbl)
+            c_tgt = self._current_state.board.get_cell_by_label(tgt_lbl)
+            u_src = str(getattr(c_src, "unit_type", "")).lower() if c_src else ""
+            u_tgt = str(getattr(c_tgt, "unit_type", "")).lower() if c_tgt else ""
+            if any(s in u_src for s in ("scrapper", "dragon", "herodragon")) and not any(s in u_tgt for s in ("scrapper", "dragon", "herodragon")):
+                src_lbl, tgt_lbl = tgt_lbl, src_lbl
 
         src_info = get_cell_coords(src_lbl) if src_lbl else None
         tgt_info = get_cell_coords(tgt_lbl) if tgt_lbl else None

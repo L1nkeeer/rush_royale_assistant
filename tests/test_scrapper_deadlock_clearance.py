@@ -72,11 +72,18 @@ class _StubController:
             src = board.get_cell_by_label(recommendation.source_cell)
             tgt = board.get_cell_by_label(recommendation.target_cell)
             if src and tgt and not src.is_empty and not tgt.is_empty:
-                if getattr(recommendation, "merge_kind", "") == "scrapper_consume":
-                    # Consumer (Scrapper src) dragged onto sacrificial food pawn (tgt)
-                    if src.rank >= tgt.rank:
-                        return True, "READY"
-                    return False, f"Food rank {tgt.rank} > Scrapper rank {src.rank}"
+                if getattr(recommendation, "merge_kind", "") in ("scrapper_consume", "dragon_consume"):
+                    u_src = str(getattr(src, "unit_type", "")).lower()
+                    u_tgt = str(getattr(tgt, "unit_type", "")).lower()
+                    if any(s in u_tgt for s in ("scrapper", "dragon")):
+                        # Food (src) dragged into Scrapper (tgt)
+                        if tgt.rank >= src.rank:
+                            return True, "READY"
+                        return False, f"Food rank {src.rank} > Scrapper rank {tgt.rank}"
+                    if any(s in u_src for s in ("scrapper", "dragon")):
+                        if src.rank >= tgt.rank:
+                            return True, "READY"
+                        return False, f"Food rank {tgt.rank} > Scrapper rank {src.rank}"
         return True, "READY"
 
     def execute_merge_async(self, source_cell, target_cell, target_hwnd, calib=None, viewport_offset=(0, 0)):
@@ -151,7 +158,7 @@ def test_find_scrapper_deadlock_move_rank_constraint():
     res2 = win2._find_scrapper_deadlock_move(state2)
     assert res2 is not None
     src, tgt, _ = res2
-    assert (src, tgt) == ("A1", "A2")
+    assert (src, tgt) == ("A2", "A1")
 
 
 def test_find_scrapper_deadlock_move_prefers_lower_rank_and_role():
@@ -167,8 +174,8 @@ def test_find_scrapper_deadlock_move_prefers_lower_rank_and_role():
     res = win._find_scrapper_deadlock_move(state)
     assert res is not None
     src, tgt, desc = res
-    assert src == "A1"  # Scrapper drags onto sacrificial food
-    assert tgt == "B2"  # Priestess R1 chosen as lowest total score
+    assert src == "B2"  # Priestess R1 sacrificial food dragged into Scrapper
+    assert tgt == "A1"  # Scrapper at A1
     assert "priestess" in desc.lower()
 
 
@@ -199,8 +206,8 @@ def test_find_scrapper_deadlock_scrapper_eats_lower_rank_scrapper():
     res = win._find_scrapper_deadlock_move(state)
     assert res is not None
     src, tgt, _ = res
-    assert src == "A2"  # Scrapper R2 drags onto Scrapper R1 food
-    assert tgt == "A1"
+    assert src == "A1"  # Scrapper R1 food dragged into Scrapper R2
+    assert tgt == "A2"
 
 
 def test_find_scrapper_deadlock_ignores_obstacles():
@@ -262,8 +269,8 @@ def test_priority_3_5_executes_scrapper_clearance_when_board_congested():
     deadlock_move = win._find_scrapper_deadlock_move(state)
     assert deadlock_move is not None
     src_lbl, tgt_lbl, desc = deadlock_move
-    assert src_lbl == "A1"  # Scrapper R2
-    assert tgt_lbl == "A2"  # Priestess R1
+    assert src_lbl == "A2"  # Priestess R1 sacrificial food
+    assert tgt_lbl == "A1"  # Scrapper R2 consumer
 
     rec = ActionRecommendation(
         rank_order=1,
@@ -286,7 +293,7 @@ def test_priority_3_5_executes_scrapper_clearance_when_board_congested():
         target_hwnd=12345,
     )
     assert merged is True
-    assert controller.executed_merges == [("A1", "A2")]
+    assert controller.executed_merges == [("A2", "A1")]
 
 
 def test_priority_3_5_skips_when_board_is_not_full():
@@ -376,8 +383,8 @@ def test_find_scrapper_deadlock_memory_fallback_confidence():
     move = win._find_scrapper_deadlock_move(state)
     assert move is not None
     src, tgt, desc = move
-    assert src == "A1"
-    assert tgt == "A2"
+    assert src == "A2"
+    assert tgt == "A1"
     assert "Scrapper consume" in desc
 
 

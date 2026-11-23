@@ -71,8 +71,9 @@ def test_dryad_promotion_onto_the_top_dealer_is_not_penalised():
 
     assert not any("top damage dealer" in w for w in why)
     assert factors.bad_merge == 0.0
-    # The Dryad itself dealt nothing, so this is a good merge.
-    assert score > base
+    # The Dryad's label is missing from a non-empty map, so its damage is
+    # unknown rather than assumed to be zero.
+    assert score == pytest.approx(base)
 
 
 def test_scrapper_eating_the_top_dealer_is_penalised():
@@ -86,6 +87,31 @@ def test_scrapper_eating_the_top_dealer_is_penalised():
 
     assert factors.bad_merge > 0.0
     assert any("top damage dealer" in w for w in why)
+
+
+def test_missing_damage_label_is_unknown_not_zero_damage_bonus():
+    """A non-empty damage map does not establish zero damage for omitted cells."""
+    state = _state(
+        [(0, "ColdMage", 2), (1, "ColdMage", 2), (2, "Cultist", 1)],
+        pawn_damage={"A3": 48000.0},
+    )
+
+    _score, factors, _reason, why = MoveEvaluator().evaluate(_merge(), state)
+
+    assert factors.merge_value == pytest.approx(2.5 + 2 * 0.8)
+    assert "+ its copy deals no damage" not in why
+
+
+def test_explicit_zero_damage_label_keeps_zero_damage_bonus():
+    state = _state(
+        [(0, "ColdMage", 2), (1, "ColdMage", 2), (2, "Cultist", 1)],
+        pawn_damage={"A1": 0.0, "A2": 0.0, "A3": 48000.0},
+    )
+
+    _score, factors, _reason, why = MoveEvaluator().evaluate(_merge(), state)
+
+    assert factors.merge_value > 2.5 + 2 * 0.8
+    assert "+ its copy deals no damage" in why
 
 
 # --------------------------------------------------------------- cold mage count

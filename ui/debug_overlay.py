@@ -62,7 +62,7 @@ class DebugOverlay(QWidget):
         banner_layout.addStretch()
 
         # Close button [X]
-        self.btn_close = QPushButton("✕", self.banner_widget)
+        self.btn_close = QPushButton("X", self.banner_widget)
         self.btn_close.setFixedSize(22, 22)
         self.btn_close.setToolTip("Close Overlay")
         self.btn_close.setStyleSheet("""
