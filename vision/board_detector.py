@@ -28,6 +28,16 @@ from vision.unit_detector import UnitDetector
 from vision.upgrade_detector import UpgradeDetector
 from vision.wave_detector import WaveDetectionResult, WaveDetector
 
+try:
+    import rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _HAVE_RR_CORE = False
+
 
 class BoardDetector:
     CELL_CHANGE_DIFF_THRESHOLD = 8.0
@@ -260,7 +270,10 @@ class BoardDetector:
                 # borders, and damage numbers change colour every frame but do
                 # not change the unit.  Ignoring those pixels prevents an
                 # expensive full template search on every animation frame.
-                diff = float(np.mean(cv2.absdiff(current_thumbnail, prev_crop)))
+                if _HAVE_RR_CORE:
+                    diff = float(rr_core.fast_thumbnail_l1_diff(bytes(prev_crop.data), bytes(current_thumbnail.data)))
+                else:
+                    diff = float(np.mean(cv2.absdiff(current_thumbnail, prev_crop)))
                 # If only the occupied tile's animation changed, the cheap
                 # occupancy pass is enough to decide that the same unit is
                 # still present.  Full multi-template matching is reserved for

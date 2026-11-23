@@ -432,6 +432,13 @@ class Il2Cpp:
         """il2cpp System.String: length @ +0x10, UTF-16 chars @ +0x14."""
         if not addr:
             return ""
+        if _HAVE_RR_CORE and self.p and getattr(self.p, "handle", None):
+            try:
+                s = rr_core.read_il2cpp_string_py(int(self.p.handle), addr)
+                if s is not None:
+                    return s[:limit]
+            except Exception:
+                pass
         n = self.p.i32(addr + 0x10)
         if n is None or n < 0 or n > limit:
             return ""

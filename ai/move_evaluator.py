@@ -17,6 +17,16 @@ from ai.move_generator import CandidateAction
 from game.action import PlayerActionType
 from game.game_state import GameState
 
+try:
+    import rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _HAVE_RR_CORE = False
+
 logger = logging.getLogger("MoveEvaluator")
 
 
@@ -325,8 +335,61 @@ class MoveEvaluator:
                 except Exception:
                     pass
 
+            # Fast Expectimax future tree bonus from Rust rr_core
+            if _HAVE_RR_CORE and hasattr(state, "board") and state.board:
+                try:
+                    best_moves = self.expectimax_tree_search(state, depth=2)
+                    if best_moves:
+                        top = best_moves[0]
+                        if src_label == top.source and tgt_label == top.target:
+                            f.future_merge_value += min(3.5, max(0.5, top.score * 0.05))
+                            why_points.append(f"+ Expectimax optimal path (depth 2 EV: {top.score:.1f})")
+                except Exception:
+                    pass
+
         elif action_val == "WAIT":
             why_points.append("neutral wait: board stable")
 
         reason = why_points[0] if why_points else "Standard merge evaluation"
         return f.total_score, f, reason, why_points
+
+    def expectimax_tree_search(
+        self,
+        state: GameState,
+        deck: Optional[List[str]] = None,
+        depth: int = 2,
+    ) -> List[Any]:
+        """Multi-step stochastic expectimax tree search via compiled Rust rr_core.
+
+        Evaluates permutations of future board states with unit drop probabilities.
+        """
+        if not _HAVE_RR_CORE or not getattr(state, "board", None):
+            return []
+        board = state.board
+        if not hasattr(board, "cells") or not board.cells:
+            return []
+
+        cells_data = []
+        for c in board.cells:
+            if c.occupied and not c.is_empty and c.rank > 0:
+                cells_data.append((c.label, c.unit_type, int(c.rank)))
+
+        if len(cells_data) < 2:
+            return []
+
+        active_deck = deck or []
+        if not active_deck:
+            active_deck = list({u for _, u, _ in cells_data if u})[:5]
+        if not active_deck:
+            active_deck = ["inquisitor", "knight_statue", "dryad", "harlequin", "scrapper"]
+
+        danger = getattr(state, "danger_level", 0.0) or 0.0
+        shares = getattr(getattr(state, "damage_view", None), "shares", None)
+
+        try:
+            return rr_core.expectimax_tree_search(
+                cells_data, active_deck, depth, danger, shares
+            )
+        except Exception as e:
+            logger.debug("Rust expectimax_tree_search failed: %s", e)
+            return []

@@ -30,6 +30,16 @@ from memory.il2cpp import Field, Il2Cpp, Klass
 from memory.winmem import Process, ProcessError
 from game.units import slug_from_animation
 
+try:
+    import rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _HAVE_RR_CORE = False
+
 DEFAULT_CONFIG = Path(__file__).with_name("offsets.json")
 
 logger = logging.getLogger("BoardMemory")
@@ -565,10 +575,25 @@ class BoardMemory:
         # the slot is always there, and a sweep inside the read loop would stall
         # the board for seconds without adding anything.
         sweep = self._pawn_index(force=True) if exhaustive else None
+
+        ranks_by_slot: Dict[int, Optional[int]] = {}
+        if _HAVE_RR_CORE and self.proc and getattr(self.proc, "handle", None) and self._rank_field and self._rank_member:
+            try:
+                h_val = int(self.proc.handle)
+                valid_slots = [s for idx, s in sorted(group.cells.items()) if (0 <= idx < rows * cols) and s]
+                if valid_slots:
+                    b_ranks = rr_core.batch_read_ranks_py(
+                        h_val, valid_slots, self._rank_field.offset, self._rank_member.offset
+                    )
+                    for s, r in zip(valid_slots, b_ranks):
+                        ranks_by_slot[s] = r
+            except Exception as e:
+                logger.debug("batch_read_ranks_py failed: %s", e)
+
         for index, slot in sorted(group.cells.items()):
             if not (0 <= index < rows * cols):
                 continue
-            rank = self._rank_of(slot)
+            rank = ranks_by_slot.get(slot) if slot in ranks_by_slot else self._rank_of(slot)
             # `read_field_ptr` returns 0 for an empty field; a bare `is None`
             # test then treated every empty cell as a live pawn ("UNKNOWN").
             pawn = self._pawn_of_slot(slot) or None

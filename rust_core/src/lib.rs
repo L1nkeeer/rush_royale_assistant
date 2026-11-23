@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::f64::consts::PI;
 
 // ============================================================================
-// 1. Fast PRNG for humanized jitter
+// 1. Fast PRNG
 // ============================================================================
 struct FastRng(u64);
 
@@ -79,7 +79,7 @@ fn generate_human_path(x1: i32, y1: i32, x2: i32, y2: i32, steps: usize) -> Vec<
 
     for i in 0..=steps {
         let t = i as f64 / steps as f64;
-        let te = 3.0 * t * t - 2.0 * t * t * t; // Smoothstep easing
+        let te = 3.0 * t * t - 2.0 * t * t * t;
         let u = 1.0 - te;
 
         let px = (u * u * u) * (x1 as f64)
@@ -110,7 +110,7 @@ fn generate_human_path(x1: i32, y1: i32, x2: i32, y2: i32, steps: usize) -> Vec<
 }
 
 // ============================================================================
-// 3. Fast AI Board Simulator & Move Evaluator
+// 3. Fast AI Board Simulator & Expectimax Tree Search
 // ============================================================================
 #[pyclass]
 #[derive(Clone, Debug)]
@@ -199,7 +199,7 @@ fn fast_get_policy(unit: &str) -> FastPolicy {
 #[pyfunction]
 #[pyo3(signature = (cells, danger = None, damage_shares = None))]
 fn evaluate_board_moves(
-    cells: Vec<(String, String, i64)>, // (label, unit_type, rank)
+    cells: Vec<(String, String, i64)>,
     danger: Option<f64>,
     damage_shares: Option<HashMap<String, f64>>,
 ) -> Vec<CandidateMove> {
@@ -362,13 +362,128 @@ fn evaluate_board_moves(
         }
     }
 
-    // Sort by score descending
     candidates.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
     candidates
 }
 
+#[pyfunction]
+#[pyo3(signature = (cells, deck, depth = 2, danger = None, damage_shares = None))]
+fn expectimax_tree_search(
+    cells: Vec<(String, String, i64)>,
+    deck: Vec<String>,
+    depth: usize,
+    danger: Option<f64>,
+    damage_shares: Option<HashMap<String, f64>>,
+) -> Vec<CandidateMove> {
+    let mut initial_moves = evaluate_board_moves(cells.clone(), danger, damage_shares.clone());
+    if depth <= 1 || initial_moves.is_empty() || deck.is_empty() {
+        return initial_moves;
+    }
+
+    let norm_deck: Vec<String> = deck.iter().map(|u| fast_norm_unit(u)).collect();
+    let deck_prob = 1.0 / norm_deck.len() as f64;
+
+    for mv in initial_moves.iter_mut() {
+        if !mv.allowed {
+            continue;
+        }
+
+        let mut expected_future_score = 0.0;
+
+        for spawned_unit in &norm_deck {
+            let mut next_cells = Vec::with_capacity(cells.len());
+            for (lbl, u, r) in &cells {
+                if lbl == &mv.source {
+                    continue;
+                }
+                if lbl == &mv.target {
+                    let next_rank = match mv.merge_kind.as_str() {
+                        "dryad_upgrade" | "standard" => r + 1,
+                        "harlequin_copy" | "mime_merge" => *r,
+                        "scrapper_consume" => *r,
+                        _ => *r,
+                    };
+                    let next_u = match mv.merge_kind.as_str() {
+                        "dryad_upgrade" => u.clone(),
+                        "harlequin_copy" => u.clone(),
+                        "standard" => spawned_unit.clone(),
+                        _ => u.clone(),
+                    };
+                    next_cells.push((lbl.clone(), next_u, next_rank));
+                } else {
+                    next_cells.push((lbl.clone(), u.clone(), *r));
+                }
+            }
+
+            let next_moves = evaluate_board_moves(next_cells, danger, damage_shares.clone());
+            let best_next = next_moves.iter().filter(|m| m.allowed).map(|m| m.score).fold(0.0, f64::max);
+            expected_future_score += deck_prob * best_next;
+        }
+
+        // EV = current move score + 0.5 * expected future best move score
+        mv.score += 0.5 * expected_future_score;
+    }
+
+    initial_moves.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    initial_moves
+}
+
 // ============================================================================
-// 4. Fast Memory Scanning
+// 4. Fast Vision SIMD Tile Evaluator
+// ============================================================================
+#[pyfunction]
+fn fast_thumbnail_l1_diff(prev: &[u8], curr: &[u8]) -> f32 {
+    if prev.is_empty() || prev.len() != curr.len() {
+        return 999.0;
+    }
+    let sum: u64 = prev
+        .iter()
+        .zip(curr.iter())
+        .map(|(&a, &b)| (a as i32 - b as i32).abs() as u64)
+        .sum();
+    (sum as f64 / prev.len() as f64) as f32
+}
+
+#[pyfunction]
+fn fast_cell_stats(center_bgr: &[u8]) -> (f32, f32, f32) {
+    let n_pixels = center_bgr.len() / 3;
+    if n_pixels == 0 {
+        return (0.0, 0.0, 0.0);
+    }
+
+    let mut sum_gray = 0.0;
+    let mut sum_gray_sq = 0.0;
+    let mut sum_sat = 0.0;
+
+    for chunk in center_bgr.chunks_exact(3) {
+        let b = chunk[0] as f64;
+        let g = chunk[1] as f64;
+        let r = chunk[2] as f64;
+
+        let gray = 0.114 * b + 0.587 * g + 0.299 * r;
+        sum_gray += gray;
+        sum_gray_sq += gray * gray;
+
+        let max_c = b.max(g).max(r);
+        let min_c = b.min(g).min(r);
+        let sat = if max_c > 0.0 {
+            (max_c - min_c) / max_c * 255.0
+        } else {
+            0.0
+        };
+        sum_sat += sat;
+    }
+
+    let mean_gray = (sum_gray / n_pixels as f64) as f32;
+    let variance = (sum_gray_sq / n_pixels as f64) - (mean_gray as f64 * mean_gray as f64);
+    let std_gray = (variance.max(0.0).sqrt()) as f32;
+    let mean_sat = (sum_sat / n_pixels as f64) as f32;
+
+    (mean_gray, std_gray, mean_sat)
+}
+
+// ============================================================================
+// 5. Fast Windows Process Memory Scanner & Batched Pointer Reader
 // ============================================================================
 #[inline(always)]
 fn is_id_char(b: u8) -> bool {
@@ -477,6 +592,94 @@ mod win_scanner {
     struct MemRegion {
         base: u64,
         size: usize,
+    }
+
+    #[inline(always)]
+    pub unsafe fn raw_read(handle: HANDLE, addr: u64, buf: &mut [u8]) -> bool {
+        if addr == 0 || buf.is_empty() {
+            return false;
+        }
+        let mut read = 0;
+        unsafe {
+            ReadProcessMemory(
+                handle,
+                addr as *const c_void,
+                buf.as_mut_ptr() as *mut c_void,
+                buf.len(),
+                &mut read,
+            ) != 0
+                && read == buf.len()
+        }
+    }
+
+    #[inline(always)]
+    pub unsafe fn read_u64(handle: HANDLE, addr: u64) -> Option<u64> {
+        let mut buf = [0u8; 8];
+        if unsafe { raw_read(handle, addr, &mut buf) } {
+            Some(u64::from_le_bytes(buf))
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub unsafe fn read_i32(handle: HANDLE, addr: u64) -> Option<i32> {
+        let mut buf = [0u8; 4];
+        if unsafe { raw_read(handle, addr, &mut buf) } {
+            Some(i32::from_le_bytes(buf))
+        } else {
+            None
+        }
+    }
+
+    pub fn read_il2cpp_string(handle_val: usize, str_ptr: u64) -> Option<String> {
+        if str_ptr == 0 {
+            return None;
+        }
+        let handle = handle_val as HANDLE;
+        let len = unsafe { read_i32(handle, str_ptr + 0x10)? };
+        if len <= 0 || len > 256 {
+            return None;
+        }
+        let byte_len = (len as usize) * 2;
+        let mut buf = vec![0u8; byte_len];
+        if unsafe { raw_read(handle, str_ptr + 0x14, &mut buf) } {
+            let u16s: Vec<u16> = buf
+                .chunks_exact(2)
+                .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+                .collect();
+            String::from_utf16(&u16s).ok()
+        } else {
+            None
+        }
+    }
+
+    pub fn batch_read_ranks(
+        handle_val: usize,
+        slot_addrs: Vec<u64>,
+        rank_field_off: u64,
+        text_member_off: u64,
+    ) -> Vec<Option<i64>> {
+        let handle = handle_val as HANDLE;
+        slot_addrs
+            .iter()
+            .map(|&slot| {
+                if slot == 0 {
+                    return None;
+                }
+                let text_obj = unsafe { read_u64(handle, slot + rank_field_off)? };
+                if text_obj == 0 {
+                    return None;
+                }
+                let str_ptr = unsafe { read_u64(handle, text_obj + text_member_off)? };
+                if str_ptr == 0 {
+                    return None;
+                }
+                let s = read_il2cpp_string(handle_val, str_ptr)?;
+                let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+                digits.parse::<i64>().ok()
+            })
+            .collect()
     }
 
     fn collect_regions(handle: HANDLE, writable_only: bool) -> Vec<MemRegion> {
@@ -611,6 +814,35 @@ mod win_scanner {
 }
 
 #[pyfunction]
+fn batch_read_ranks_py(
+    handle: usize,
+    slot_addrs: Vec<u64>,
+    rank_field_off: u64,
+    text_member_off: u64,
+) -> Vec<Option<i64>> {
+    #[cfg(windows)]
+    {
+        win_scanner::batch_read_ranks(handle, slot_addrs, rank_field_off, text_member_off)
+    }
+    #[cfg(not(windows))]
+    {
+        vec![None; slot_addrs.len()]
+    }
+}
+
+#[pyfunction]
+fn read_il2cpp_string_py(handle: usize, str_ptr: u64) -> Option<String> {
+    #[cfg(windows)]
+    {
+        win_scanner::read_il2cpp_string(handle, str_ptr)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+#[pyfunction]
 fn scan_process_strings_py(handle: usize, keywords: Vec<String>) -> Vec<(u64, String)> {
     #[cfg(windows)]
     {
@@ -639,6 +871,11 @@ fn rr_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<CandidateMove>()?;
     m.add_function(wrap_pyfunction!(generate_human_path, m)?)?;
     m.add_function(wrap_pyfunction!(evaluate_board_moves, m)?)?;
+    m.add_function(wrap_pyfunction!(expectimax_tree_search, m)?)?;
+    m.add_function(wrap_pyfunction!(fast_thumbnail_l1_diff, m)?)?;
+    m.add_function(wrap_pyfunction!(fast_cell_stats, m)?)?;
+    m.add_function(wrap_pyfunction!(batch_read_ranks_py, m)?)?;
+    m.add_function(wrap_pyfunction!(read_il2cpp_string_py, m)?)?;
     m.add_function(wrap_pyfunction!(scan_buffer_strings, m)?)?;
     m.add_function(wrap_pyfunction!(scan_buffer_pointers, m)?)?;
     m.add_function(wrap_pyfunction!(scan_process_strings_py, m)?)?;
