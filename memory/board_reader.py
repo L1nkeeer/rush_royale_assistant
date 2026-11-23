@@ -656,8 +656,8 @@ class BoardMemory:
                     if rank is None or cached[0] == rank or cached[0] is None:
                         label, rank = cached[1], rank or cached[0]
                         held = True
-            if not label and pawn is None and not rank:
-                # No pawn, no rank, and nothing we saw here before: the cell is empty.
+            if pawn is None:
+                # No pawn sitting on this slot: the cell is empty regardless of stale rank UI text.
                 self._cell_names.pop(index, None)
                 continue
             if not label:

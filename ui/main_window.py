@@ -3657,7 +3657,13 @@ class MainWindow(QMainWindow):
             # sustained for at least 3.0s, with a 10.0s global cooldown between consume actions.
             now_mono = time.monotonic()
             free_cells = getattr(self.latest_game_state, "free_cells_count", 15 - occupied_count)
-            is_full_board = (occupied_count >= 15) and (free_cells <= 0)
+            board = getattr(self.latest_game_state, "board", None)
+            cells = getattr(board, "cells", []) if board else []
+            known_occupied = sum(
+                1 for c in cells
+                if not getattr(c, "is_empty", True) and str(getattr(c, "unit_type", "")).upper() not in ("", "EMPTY", "NONE", "UNKNOWN", "?")
+            )
+            is_full_board = (occupied_count >= 15) and (free_cells <= 0) and (known_occupied >= 14)
 
             if is_full_board:
                 if getattr(self, "_board_full_since", None) is None:
