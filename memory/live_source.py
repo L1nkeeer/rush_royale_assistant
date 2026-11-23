@@ -247,10 +247,9 @@ class MemoryBoardSource:
                         ).start()
                     except Exception:
                         logger.debug("damage stats unavailable", exc_info=True)
-                    # Board-wide damage rate from the floating numbers.  Disabled by default:
-                    # the pool sweep is ~6 s with 8 threads and slams the target process's memory bus.
+                    # Board-wide damage rate from the floating numbers.
                     self._feed = None
-                    if bool((cfg or {}).get("enable_damage_feed", False)):
+                    if bool((cfg or {}).get("enable_damage_feed", True)):
                         try:
                             from memory.damage_feed import PopupFeed
 
@@ -320,7 +319,14 @@ class MemoryBoardSource:
                             return
                     t0 = time.perf_counter()
                     try:
-                        units = reader.read_units()
+                        active_opp = ""
+                        with self._lock:
+                            if self._signals_snapshot and self._signals_snapshot.opponent:
+                                active_opp = self._signals_snapshot.opponent
+                        try:
+                            units = reader.read_units(opponent=active_opp)
+                        except TypeError:
+                            units = reader.read_units()
                         # The board must use the same grid as offsets.json:
                         # Board() defaults to 3x5, so a 4-row board silently
                         # dropped its last row (set_cell ignores bad indexes).
@@ -711,25 +717,28 @@ class MemoryBoardSource:
     def apply_to(self, state) -> bool:
         """Replace the CV board with the memory board when it is usable."""
         board = self.latest()
-        if board is None:
+        applied_board = False
+        if board is not None:
+            state.board = board
+            state.game_screen_state = "IN_MATCH"
+            # The DEBUG panel and the preview overlay are fed from
+            # `unit_detections`, which the vision pipeline fills with CV guesses.
+            # Once memory is in charge, showing CV values there looks like the
+            # memory reader is wrong, so the table is rebuilt from the board the
+            # assistant actually uses.
+            detections = self._detections(board)
+            # Assign unconditionally: keeping the previous frame's CV rows on an
+            # empty memory board made the DEBUG panel describe pawns that are gone.
+            state.unit_detections = detections
+            applied_board = True
+        else:
             with self._lock:
                 self._last_effective = "cv"
-            return False
-        state.board = board
-        state.game_screen_state = "IN_MATCH"
-        # The DEBUG panel and the preview overlay are fed from
-        # `unit_detections`, which the vision pipeline fills with CV guesses.
-        # Once memory is in charge, showing CV values there looks like the
-        # memory reader is wrong, so the table is rebuilt from the board the
-        # assistant actually uses.
-        detections = self._detections(board)
-        # Assign unconditionally: keeping the previous frame's CV rows on an
-        # empty memory board made the DEBUG panel describe pawns that are gone.
-        state.unit_detections = detections
         with self._lock:
             snapshot = self._signals_snapshot
             hand = self._hand_snapshot
-            self._last_effective = "memory"
+            if applied_board:
+                self._last_effective = "memory"
             fresh_damage = (
                 dict(self._damage)
                 if self._damage and (time.monotonic() - self._damage_stamp) <= DAMAGE_STALE_SEC
@@ -752,14 +761,15 @@ class MemoryBoardSource:
             enemy_rows = [dict(row) for row in self._enemy_hp] if enemy_fresh else []
             enemy_total = self._enemy_hp_total if enemy_fresh else None
             enemy_damage = self._enemy_hp_damage if enemy_fresh else 0.0
+        target_board = board or getattr(state, "board", None)
         quality = getattr(state, "state_quality", None)
-        if quality is not None:
+        if quality is not None and target_board is not None:
             # Memory says nothing about the upgrade panel and only the cells it
             # actually read are exact: an UNKNOWN unit is not a perfect read,
             # and upgrade_quality=1.0 was a plain lie (the reader has no
             # upgrade field at all).  The weighted overall has to be recomputed
             # too, otherwise the old CV value kept describing the replaced board.
-            cells = [c for c in board.cells if getattr(c, "occupied", False)]
+            cells = [c for c in target_board.cells if getattr(c, "occupied", False)]
             if cells:
                 known = sum(
                     1
@@ -863,7 +873,7 @@ class MemoryBoardSource:
             state.can_spawn = hand.can_spawn
             if hand.spawn_cost is not None:
                 state.summon_cost = int(hand.spawn_cost)
-        return True
+        return applied_board
 
     @staticmethod
     def _detections(board: Board) -> list:

@@ -11,7 +11,7 @@
   "auto_farm_mode": "COOP_CHAPTER_6",
   "auto_farm_delay_sec": 4.0,
   "auto_farm_max_matches": 0,
-  "merge_mode": "MANUAL",
+  "merge_mode": "AUTO",
   "deck_archetype": "AUTO",
   "target_window_title": "Rush Royale",
   "target_process_names": [

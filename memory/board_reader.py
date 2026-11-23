@@ -329,19 +329,28 @@ class BoardMemory:
         self._picked = None
         self._cell_names = {}
 
-    def pick_board(self, groups: Optional[List[BoardGroup]] = None) -> Optional[BoardGroup]:
+    def pick_board(
+        self, groups: Optional[List[BoardGroup]] = None, opponent: Optional[str] = None
+    ) -> Optional[BoardGroup]:
         if groups is not None:
-            return self._pick_from(groups)
-        # Steady state: keep the board we already settled on and re-read only its
-        # 15 cells. Rebuilding every board in the heap costs ~15 ms and buys
-        # nothing while ours still has live pawns.
+            return self._pick_from(groups, opponent=opponent)
+        if opponent:
+            self._current_opponent = opponent.strip().lower()
+        active_opp = opponent or getattr(self, "_current_opponent", "")
+        # Steady state: keep the board we already settled on if it matches the current opponent and has live pawns
         if self._picked is not None:
-            self._fill_group(self._picked)
-            if self._live_cells(self._picked):
-                return self._picked
-            self._picked = None
+            if active_opp:
+                all_g = self.groups()
+                opp_gids = {g.group_id for g in all_g if active_opp in g.player.lower()}
+                if opp_gids and self._picked.group_id not in opp_gids:
+                    self._picked = None
+            if self._picked is not None:
+                self._fill_group(self._picked)
+                if self._live_cells(self._picked):
+                    return self._picked
+                self._picked = None
         groups = self.groups()
-        chosen = self._pick_from(groups) if groups else None
+        chosen = self._pick_from(groups, opponent=active_opp) if groups else None
         if chosen is not None and (chosen.linked or self._live_cells(chosen)):
             self._picked = chosen
             return chosen
@@ -353,7 +362,7 @@ class BoardMemory:
             self.refresh_boards()
             fresh = self.groups()
             if fresh:
-                chosen = self._pick_from(fresh) or chosen
+                chosen = self._pick_from(fresh, opponent=active_opp) or chosen
                 self._picked = chosen
         return chosen
 
@@ -363,7 +372,9 @@ class BoardMemory:
         self._last_board_refresh = time.monotonic()
         return True
 
-    def _pick_from(self, groups: List[BoardGroup]) -> Optional[BoardGroup]:
+    def _pick_from(
+        self, groups: List[BoardGroup], opponent: Optional[str] = None
+    ) -> Optional[BoardGroup]:
         if not groups:
             return None
         wanted = str(self.cfg.get("player_name") or "").strip().lower()
@@ -387,16 +398,24 @@ class BoardMemory:
             pool = list(groups)
         if len(pool) == 1:
             return pool[0]
-        # Boards of finished matches stay alive in the heap and still show rank
-        # text. What separates a live board is the game's own `<HLMC>` link plus
-        # the readable prefab behind each pawn.
-        if self._pick_key is not None:
-            for g in pool:
-                if self._group_key(g) == self._pick_key and (g.linked or self._live_cells(g)):
-                    return g
-        scored = [(int(g.linked), self._live_cells(g), -i, g) for i, g in enumerate(pool)]
-        scored.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
-        return scored[0][3]
+
+        # 1. Exact match with current match's opponent group id:
+        target_opp = (opponent or getattr(self, "_current_opponent", "") or "").strip().lower()
+        if target_opp:
+            opp_gids = {g.group_id for g in groups if target_opp in g.player.lower()}
+            by_opp = [g for g in pool if g.group_id in opp_gids and (g.linked or self._live_cells(g))]
+            if by_opp:
+                return by_opp[0]
+
+        # 2. Boards of finished matches stay alive in the heap and still show rank text.
+        # Prefer linked boards, active opponent match, live cells, and NEWEST groups in heap (+i):
+        all_opp_gids = {g.group_id for g in groups if g.player.strip() and wanted not in g.player.lower()}
+        scored = []
+        for i, g in enumerate(pool):
+            has_paired_opp = int(g.group_id in all_opp_gids)
+            scored.append((int(g.linked), has_paired_opp, self._live_cells(g), i, g))
+        scored.sort(key=lambda item: (item[0], item[1], item[2], item[3]), reverse=True)
+        return scored[0][4]
 
     def _group_key(self, group: BoardGroup) -> Tuple[int, ...]:
         return tuple(sorted(group.cells.values()))
@@ -408,15 +427,13 @@ class BoardMemory:
         return _plausible_ptr(self.ic.p.u64(pawn + 0x10))
 
     def _live_cells(self, group: BoardGroup) -> int:
-        """Cells whose pawn is still a real, instantiated view.
-
-        A finished match leaves the `BoardSlotController`s and their rank text
-        behind; what it does not leave is a live prefab behind each pawn, so the
-        native pointer is the cheapest honest liveness test.
-        """
+        """Cells whose pawn is still a real view or whose rank is readable."""
         live = 0
         for slot in group.cells.values():
-            if self._pawn_alive(self._pawn_of_slot(slot)):
+            pawn = self._pawn_of_slot(slot)
+            if pawn and self._pawn_alive(pawn):
+                live += 1
+            elif self._rank_of(slot) is not None and (self._rank_of(slot) or 0) > 0:
                 live += 1
         return live
 
@@ -453,9 +470,9 @@ class BoardMemory:
             klass = self.ic.class_of(slot)
             if klass is None:
                 return None
-            low = str(name).lower()
+            candidates = [c.strip().lower() for c in str(name).split(",") if c.strip()]
             for _owner, f in self.ic.all_fields(klass):
-                if f.name.lower() == low:
+                if f.name.lower() in candidates:
                     self._pawn_field = f
                     break
             if self._pawn_field is None:
@@ -538,7 +555,9 @@ class BoardMemory:
         short = short.replace("(Clone)", "").strip()
         return short or None
 
-    def read_units(self, exhaustive: bool = False) -> List[MemUnit]:
+    def read_units(
+        self, exhaustive: bool = False, opponent: Optional[str] = None
+    ) -> List[MemUnit]:
         """Units on the player's board.
 
         Steady state costs ~2 ms: every cell is resolved through
@@ -549,7 +568,7 @@ class BoardMemory:
         """
         if self.ic is None:
             self.connect()
-        group = self.pick_board()
+        group = self.pick_board(opponent=opponent)
         self.last_ok = bool(group is not None and self._live_cells(group))
         if group is None:
             return []
@@ -636,8 +655,8 @@ class BoardMemory:
                     elif cached[0] is None or cached[0] == rank:
                         label, rank = cached[1], rank
                         held = True
-            if not label and pawn is None:
-                # No pawn and nothing we saw here before: the cell is empty.
+            if not label and pawn is None and not rank:
+                # No pawn, no rank, and nothing we saw here before: the cell is empty.
                 self._cell_names.pop(index, None)
                 continue
             if not label:

@@ -80,7 +80,7 @@ logger = logging.getLogger(__name__)
 POOL_CLASS = "DamageController"
 TEXT_CLASS = "LettersText"
 TEXT_FIELD = "Text"
-TICK_FIELD = "HCCD"
+TICK_FIELD = "HNGD, HCCD"
 TEXT_PTR_FIELD = "_text"
 
 # `DamageController._text` on build 2026-10.  The live value is always taken
@@ -367,7 +367,12 @@ def collection(
     text_field = ic.field(text_klass, TEXT_FIELD)
     if text_field is None:
         raise LookupError(f"{TEXT_CLASS}.{TEXT_FIELD} not found")
-    tick_field = ic.field(text_klass, TICK_FIELD)
+    tick_field = None
+    for cand in [c.strip() for c in TICK_FIELD.split(",") if c.strip()]:
+        tf = ic.field(text_klass, cand)
+        if tf is not None:
+            tick_field = tf
+            break
 
     items: List[Item] = []
     seen = set()

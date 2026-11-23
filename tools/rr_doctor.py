@@ -166,10 +166,12 @@ def contract(cfg: Dict[str, Any], slot_class: Optional[str] = None) -> List[Spec
             pick("board_class") or "",
             pick("board_namespace"),
             tuple(
-                str(cfg[k])
+                item.strip()
                 for k in ("board_index_field", "board_group_field", "board_slot_field",
                           "board_link_field")
                 if cfg.get(k)
+                for item in str(cfg[k]).split(",")
+                if item.strip()
             ),
         ),
         Spec(
@@ -177,9 +179,11 @@ def contract(cfg: Dict[str, Any], slot_class: Optional[str] = None) -> List[Spec
             pick("unit_class") or "",
             pick("unit_namespace"),
             tuple(
-                str(cfg[k])
+                item.strip()
                 for k in ("unit_slot_field", "unit_id_field")
                 if cfg.get(k)
+                for item in str(cfg[k]).split(",")
+                if item.strip()
             ),
         ),
         # The pawn link and the rank label live on the *slot*, not on the pawn:
@@ -195,9 +199,11 @@ def contract(cfg: Dict[str, Any], slot_class: Optional[str] = None) -> List[Spec
             str(slot_class or ""),
             pick("board_namespace"),
             tuple(
-                str(cfg[k])
+                item.strip()
                 for k in ("unit_pawn_field", "rank_text_field")
                 if cfg.get(k)
+                for item in str(cfg[k]).split(",")
+                if item.strip()
             ),
         ),
         # Mana and nickname are PlayerView fields reached through GameScreen,

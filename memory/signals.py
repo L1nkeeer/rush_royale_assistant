@@ -554,7 +554,11 @@ class SignalReader:
             if klass is None:
                 self.error = "GameScreen not found"
                 return 0
-            for addr in self.ic.instances(klass, limit=4096):
+            # Reverse instances to test newest instantiated GameScreen first.
+            # In long sessions, 1400+ destroyed wrappers precede the active screen;
+            # reversed order finds the live match in <5 ms instead of 30+ seconds.
+            instances = list(self.ic.instances(klass, limit=4096))
+            for addr in reversed(instances):
                 k = self.ic.class_of(addr)
                 if k is None or k.name != klass.name:
                     continue

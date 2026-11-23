@@ -3123,6 +3123,18 @@ class MainWindow(QMainWindow):
             else:
                 dps_str = f"{dr:.0f}"
             self._set_metric(self.lbl_dps, dps_str, known=True)
+        elif getattr(state, "pawn_damage", None):
+            tot = sum(float(v) for v in state.pawn_damage.values())
+            if tot > 0:
+                if tot >= 1_000_000:
+                    dps_str = f"{tot / 1_000_000:.1f}M"
+                elif tot >= 1_000:
+                    dps_str = f"{tot / 1_000:.0f}K"
+                else:
+                    dps_str = f"{tot:.0f}"
+                self._set_metric(self.lbl_dps, dps_str, known=True)
+            else:
+                self._set_metric(self.lbl_dps, "0", known=True)
         else:
             self._set_metric(self.lbl_dps, "UNKNOWN", known=False)
 

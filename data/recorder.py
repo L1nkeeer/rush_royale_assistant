@@ -668,9 +668,10 @@ class MatchRecorder:
                 # Direct Memory is the sole source of truth for the board, units, ranks,
                 # mana, and HUD.  Heavy CV cell classification, pip detection, and OCR
                 # are completely disabled in the live capture loop to maximize FPS and CPU headroom.
+                use_memory = bool(self.board_source and self.board_source.is_active())
                 try:
                     state, debug_frame = self.detector.process_frame(
-                        frame, frame_id=current_frame_id, skip_cells=True
+                        frame, frame_id=current_frame_id, skip_cells=use_memory
                     )
                 except TypeError:
                     state, debug_frame = self.detector.process_frame(
