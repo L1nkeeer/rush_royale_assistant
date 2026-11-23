@@ -216,7 +216,12 @@ class BoardMemory:
                 off = fname if isinstance(fname, int) else int(fname, 16)
                 out[key] = Field(f"0x{off:X}", int(off), 0)
                 continue
-            f = self.ic.field(klass, str(fname))
+            candidates = [c.strip() for c in str(fname).split(",") if c.strip()]
+            f = None
+            for cand in candidates:
+                f = self.ic.field(klass, cand)
+                if f is not None:
+                    break
             if f is None:
                 available = ", ".join(x.name for x in self.ic.fields(klass))
                 raise RuntimeError(f"{klass.name}: no field {fname!r} (have: {available})")

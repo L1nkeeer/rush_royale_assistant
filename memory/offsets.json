@@ -4,16 +4,16 @@
 
   "board_class": "BoardSlotController",
   "board_namespace": "Random.Game.Controllers",
-  "board_index_field": "HLMZ",
-  "board_group_field": "HLMX",
+  "board_index_field": "HCLN, HLMZ",
+  "board_group_field": "HCLM, HLMX",
   "board_slot_field": "_slotController",
-  "board_link_field": "<HLMC>k__BackingField",
+  "board_link_field": "<HCZQ>k__BackingField, <HLMC>k__BackingField",
 
   "unit_class": "PawnController",
   "unit_namespace": "Random.Game.Controllers.Pawns",
-  "unit_slot_field": "<HZHM>k__BackingField",
-  "unit_id_field": "HZHB",
-  "unit_pawn_field": "<HZSJ>k__BackingField",
+  "unit_slot_field": "<HVTS>k__BackingField, <HZHM>k__BackingField",
+  "unit_id_field": "HVTT, HZHB",
+  "unit_pawn_field": "<HCNV>k__BackingField, <HZSJ>k__BackingField",
 
   "rank_text_field": "_mergeText",
   "rank_text_member": "m_text",
