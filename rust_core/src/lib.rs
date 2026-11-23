@@ -1,8 +1,375 @@
 use pyo3::prelude::*;
 use rayon::prelude::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
+use std::f64::consts::PI;
 
+// ============================================================================
+// 1. Fast PRNG for humanized jitter
+// ============================================================================
+struct FastRng(u64);
+
+impl FastRng {
+    fn new() -> Self {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x853c49e6748fea9b);
+        Self(seed ^ 0x9e3779b97f4a7c15)
+    }
+
+    #[inline(always)]
+    fn next_u64(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    #[inline(always)]
+    fn gen_f64(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 * (1.0 / 9007199254740992.0)
+    }
+
+    #[inline(always)]
+    fn gen_range(&mut self, min: f64, max: f64) -> f64 {
+        min + self.gen_f64() * (max - min)
+    }
+
+    #[inline(always)]
+    fn choice_sign(&mut self) -> f64 {
+        if (self.next_u64() & 1) == 0 {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+}
+
+// ============================================================================
+// 2. Humanized Mouse Trajectory Generator (Cubic Bezier + Smoothstep)
+// ============================================================================
+#[pyfunction]
+#[pyo3(signature = (x1, y1, x2, y2, steps = 20))]
+fn generate_human_path(x1: i32, y1: i32, x2: i32, y2: i32, steps: usize) -> Vec<(i32, i32)> {
+    let dx = (x2 - x1) as f64;
+    let dy = (y2 - y1) as f64;
+    let dist = (dx * dx + dy * dy).sqrt();
+
+    if dist < 2.0 || steps < 1 {
+        return vec![(x1, y1), (x2, y2)];
+    }
+
+    let mut rng = FastRng::new();
+
+    let nx = -dy / dist;
+    let ny = dx / dist;
+
+    let side = rng.choice_sign();
+    let curvature = rng.gen_range(0.06, 0.14) * dist * side;
+
+    let c1x = x1 as f64 + dx * rng.gen_range(0.25, 0.40) + nx * curvature * rng.gen_range(0.8, 1.2);
+    let c1y = y1 as f64 + dy * rng.gen_range(0.25, 0.40) + ny * curvature * rng.gen_range(0.8, 1.2);
+
+    let c2x = x1 as f64 + dx * rng.gen_range(0.60, 0.75) + nx * curvature * rng.gen_range(0.6, 1.0);
+    let c2y = y1 as f64 + dy * rng.gen_range(0.60, 0.75) + ny * curvature * rng.gen_range(0.6, 1.0);
+
+    let mut points = Vec::with_capacity(steps + 1);
+
+    for i in 0..=steps {
+        let t = i as f64 / steps as f64;
+        let te = 3.0 * t * t - 2.0 * t * t * t; // Smoothstep easing
+        let u = 1.0 - te;
+
+        let px = (u * u * u) * (x1 as f64)
+            + 3.0 * (u * u) * te * c1x
+            + 3.0 * u * (te * te) * c2x
+            + (te * te * te) * (x2 as f64);
+
+        let py = (u * u * u) * (y1 as f64)
+            + 3.0 * (u * u) * te * c1y
+            + 3.0 * u * (te * te) * c2y
+            + (te * te * te) * (y2 as f64);
+
+        let jitter_scale = (t * PI).sin() * 1.5;
+        let jx = rng.gen_range(-jitter_scale, jitter_scale);
+        let jy = rng.gen_range(-jitter_scale, jitter_scale);
+
+        points.push(((px + jx).round() as i32, (py + jy).round() as i32));
+    }
+
+    if let Some(first) = points.first_mut() {
+        *first = (x1, y1);
+    }
+    if let Some(last) = points.last_mut() {
+        *last = (x2, y2);
+    }
+
+    points
+}
+
+// ============================================================================
+// 3. Fast AI Board Simulator & Move Evaluator
+// ============================================================================
+#[pyclass]
+#[derive(Clone, Debug)]
+pub struct CandidateMove {
+    #[pyo3(get)]
+    pub source: String,
+    #[pyo3(get)]
+    pub target: String,
+    #[pyo3(get)]
+    pub merge_kind: String,
+    #[pyo3(get)]
+    pub score: f64,
+    #[pyo3(get)]
+    pub allowed: bool,
+    #[pyo3(get)]
+    pub reason: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnitRole {
+    Dps,
+    Support,
+    Control,
+    Economy,
+    Special,
+}
+
+struct FastPolicy {
+    role: UnitRole,
+    guard_rank: Option<i64>,
+    guard_veto: bool,
+    dryad_priority: i32,
+}
+
+fn fast_norm_unit(name: &str) -> String {
+    let mut clean = String::with_capacity(name.len());
+    for c in name.chars() {
+        if !c.is_whitespace() && c != '_' && c != '-' {
+            for lc in c.to_lowercase() {
+                clean.push(lc);
+            }
+        }
+    }
+
+    match clean.as_str() {
+        "clockofpower" => "clock".to_string(),
+        "witchdoctor" => "shaman".to_string(),
+        "magecold" => "coldmage".to_string(),
+        "herodragon" | "dragon" | "pawnherodragon" | "дракончик" | "дракон" | "утильщик" | "скраппер" => "scrapper".to_string(),
+        "dance" | "blade_dancer" | "танцовщица" | "танец" => "bladedancer".to_string(),
+        "культист" => "cultist".to_string(),
+        "монах" => "monk".to_string(),
+        "инквизитор" | "инк" => "inquisitor".to_string(),
+        "дх" | "охотник" | "demon_hunter" => "demonhunter".to_string(),
+        "дриада" => "dryad".to_string(),
+        "арлекин" => "harlequin".to_string(),
+        "мим" => "mime".to_string(),
+        "джин" | "джинн" => "genie".to_string(),
+        _ => clean,
+    }
+}
+
+fn fast_get_policy(unit: &str) -> FastPolicy {
+    match unit {
+        "witch" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 1 },
+        "clock" => FastPolicy { role: UnitRole::Support, guard_rank: Some(2), guard_veto: false, dryad_priority: 0 },
+        "coldmage" => FastPolicy { role: UnitRole::Control, guard_rank: None, guard_veto: false, dryad_priority: 0 },
+        "priestess" => FastPolicy { role: UnitRole::Economy, guard_rank: None, guard_veto: false, dryad_priority: 0 },
+        "shaman" => FastPolicy { role: UnitRole::Support, guard_rank: None, guard_veto: false, dryad_priority: 0 },
+        "dryad" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 1 },
+        "harlequin" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 0 },
+        "mime" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 0 },
+        "scrapper" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 0 },
+        "sword" | "mysticalsword" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 0 },
+        "demonhunter" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
+        "inquisitor" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
+        "cultist" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
+        "monk" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
+        "bladedancer" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
+        "genie" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(3), guard_veto: true, dryad_priority: 1 },
+        "boreas" | "bruiser" | "engineer" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
+        _ => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (cells, danger = None, damage_shares = None))]
+fn evaluate_board_moves(
+    cells: Vec<(String, String, i64)>, // (label, unit_type, rank)
+    danger: Option<f64>,
+    damage_shares: Option<HashMap<String, f64>>,
+) -> Vec<CandidateMove> {
+    let mut valid_cells = Vec::new();
+    for (label, unit_raw, rank) in cells {
+        let norm = fast_norm_unit(&unit_raw);
+        if !norm.is_empty() && norm != "empty" && norm != "unknown" && rank > 0 && rank < 7 {
+            valid_cells.push((label, norm, rank));
+        }
+    }
+
+    let shares = damage_shares.unwrap_or_default();
+    let d_val = danger.unwrap_or(0.0);
+    let mut candidates = Vec::new();
+
+    for i in 0..valid_cells.len() {
+        for j in 0..valid_cells.len() {
+            if i == j {
+                continue;
+            }
+            let (src_lbl, src_unit, src_rank) = &valid_cells[i];
+            let (tgt_lbl, tgt_unit, tgt_rank) = &valid_cells[j];
+
+            // 1. Dryad upgrade
+            if src_unit == "dryad" && tgt_unit != "dryad" {
+                if src_rank == tgt_rank {
+                    let tgt_pol = fast_get_policy(tgt_unit);
+                    let mut score = 50.0 + (*tgt_rank as f64) * 10.0;
+                    if tgt_pol.role == UnitRole::Dps || tgt_pol.dryad_priority > 0 {
+                        score += 30.0;
+                    }
+                    if let Some(&sh) = shares.get(tgt_lbl) {
+                        if sh >= 0.20 {
+                            score += 25.0;
+                        }
+                    }
+                    candidates.push(CandidateMove {
+                        source: src_lbl.clone(),
+                        target: tgt_lbl.clone(),
+                        merge_kind: "dryad_upgrade".to_string(),
+                        score,
+                        allowed: true,
+                        reason: "dryad upgrade".to_string(),
+                    });
+                }
+                continue;
+            }
+
+            // 2. Harlequin copy
+            if src_unit == "harlequin" && tgt_unit != "harlequin" {
+                if src_rank == tgt_rank {
+                    let tgt_pol = fast_get_policy(tgt_unit);
+                    let mut score = 45.0 + (*tgt_rank as f64) * 8.0;
+                    if tgt_pol.role == UnitRole::Dps {
+                        score += 20.0;
+                    }
+                    candidates.push(CandidateMove {
+                        source: src_lbl.clone(),
+                        target: tgt_lbl.clone(),
+                        merge_kind: "harlequin_copy".to_string(),
+                        score,
+                        allowed: true,
+                        reason: "harlequin copy".to_string(),
+                    });
+                }
+                continue;
+            }
+
+            // 3. Scrapper consume
+            let s_is_scrapper = src_unit == "scrapper";
+            let t_is_scrapper = tgt_unit == "scrapper";
+            if s_is_scrapper || t_is_scrapper {
+                let (scrapper_rank, food_rank, food_lbl, food_unit) = if s_is_scrapper && t_is_scrapper {
+                    if src_rank > tgt_rank {
+                        (*src_rank, *tgt_rank, tgt_lbl, tgt_unit)
+                    } else {
+                        (*tgt_rank, *src_rank, src_lbl, src_unit)
+                    }
+                } else if s_is_scrapper {
+                    (*src_rank, *tgt_rank, tgt_lbl, tgt_unit)
+                } else {
+                    (*tgt_rank, *src_rank, src_lbl, src_unit)
+                };
+
+                if food_rank <= scrapper_rank && food_unit != "dryad" && food_unit != "harlequin" {
+                    let food_pol = fast_get_policy(food_unit);
+                    let mut allowed = true;
+                    let mut reason = "scrapper consume".to_string();
+
+                    if food_pol.guard_veto && food_pol.guard_rank.is_some() && food_rank >= food_pol.guard_rank.unwrap() {
+                        allowed = false;
+                        reason = format!("cannot consume guarded {} at rank {}", food_unit, food_rank);
+                    }
+                    if let Some(&sh) = shares.get(food_lbl) {
+                        if sh >= 0.50 {
+                            allowed = false;
+                            reason = format!("attacking {} deals {:.0}% damage", food_lbl, sh * 100.0);
+                        }
+                    }
+
+                    if allowed {
+                        let score = 40.0 + (scrapper_rank - food_rank) as f64 * 5.0;
+                        candidates.push(CandidateMove {
+                            source: src_lbl.clone(),
+                            target: tgt_lbl.clone(),
+                            merge_kind: "scrapper_consume".to_string(),
+                            score,
+                            allowed: true,
+                            reason,
+                        });
+                    }
+                }
+                continue;
+            }
+
+            // 4. Mime wildcard
+            if (src_unit == "mime" || tgt_unit == "mime") && src_rank == tgt_rank {
+                candidates.push(CandidateMove {
+                    source: src_lbl.clone(),
+                    target: tgt_lbl.clone(),
+                    merge_kind: "mime_merge".to_string(),
+                    score: 35.0 + (*src_rank as f64) * 5.0,
+                    allowed: true,
+                    reason: "mime merge".to_string(),
+                });
+                continue;
+            }
+
+            // 5. Standard merge
+            if src_unit == tgt_unit && src_rank == tgt_rank {
+                let pol = fast_get_policy(src_unit);
+                let mut allowed = true;
+                let mut reason = "standard merge".to_string();
+
+                if pol.guard_veto && pol.guard_rank.is_some() && *src_rank >= pol.guard_rank.unwrap() {
+                    allowed = false;
+                    reason = format!("guard rank {} reached for {}", pol.guard_rank.unwrap(), src_unit);
+                }
+
+                if allowed && d_val >= 0.80 && (pol.role == UnitRole::Dps || pol.role == UnitRole::Control) {
+                    allowed = false;
+                    reason = format!("danger too high ({:.2}) to merge DPS", d_val);
+                }
+
+                if allowed {
+                    let mut score = 30.0 + (*src_rank as f64) * 6.0;
+                    if pol.role == UnitRole::Economy || pol.role == UnitRole::Support {
+                        score += 15.0;
+                    }
+                    candidates.push(CandidateMove {
+                        source: src_lbl.clone(),
+                        target: tgt_lbl.clone(),
+                        merge_kind: "standard".to_string(),
+                        score,
+                        allowed: true,
+                        reason,
+                    });
+                }
+            }
+        }
+    }
+
+    // Sort by score descending
+    candidates.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    candidates
+}
+
+// ============================================================================
+// 4. Fast Memory Scanning
+// ============================================================================
 #[inline(always)]
 fn is_id_char(b: u8) -> bool {
     matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'<' | b'>' | b'`' | b'$' | b'[' | b']')
@@ -162,7 +529,7 @@ mod win_scanner {
         let handle = handle_val as HANDLE;
         let send_handle = SendHandle(handle_val);
         let regions = collect_regions(handle, false);
-        const CHUNK_SIZE: usize = 4 * 1024 * 1024; // 4MB chunks
+        const CHUNK_SIZE: usize = 4 * 1024 * 1024;
 
         let mut spans = Vec::new();
         for r in &regions {
@@ -269,6 +636,9 @@ fn scan_process_pointers_py(handle: usize, targets: Vec<u64>, writable_only: boo
 
 #[pymodule]
 fn rr_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<CandidateMove>()?;
+    m.add_function(wrap_pyfunction!(generate_human_path, m)?)?;
+    m.add_function(wrap_pyfunction!(evaluate_board_moves, m)?)?;
     m.add_function(wrap_pyfunction!(scan_buffer_strings, m)?)?;
     m.add_function(wrap_pyfunction!(scan_buffer_pointers, m)?)?;
     m.add_function(wrap_pyfunction!(scan_process_strings_py, m)?)?;

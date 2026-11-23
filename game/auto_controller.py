@@ -28,6 +28,12 @@ import threading
 import time
 from typing import Any, Callable, List, Optional, Tuple
 
+try:
+    import rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    _HAVE_RR_CORE = False
+
 logger = logging.getLogger("AutoMergeController")
 
 IS_WINDOWS = os.name == "nt"
@@ -344,6 +350,12 @@ class HumanMouseController:
         Generates human-like trajectory using Cubic Bezier with slight lateral curvature,
         smooth acceleration/deceleration, and minor micro-jitter.
         """
+        if _HAVE_RR_CORE:
+            try:
+                return rr_core.generate_human_path(int(x1), int(y1), int(x2), int(y2), int(steps))
+            except Exception:
+                pass
+
         dx = x2 - x1
         dy = y2 - y1
         dist = math.hypot(dx, dy)
