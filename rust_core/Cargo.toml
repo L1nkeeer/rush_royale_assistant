@@ -1,0 +1,22 @@
+[package]
+name = "rr_core"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "rr_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
+rayon = "1.10"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Memory",
+    "Win32_System_Diagnostics_Debug"
+] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

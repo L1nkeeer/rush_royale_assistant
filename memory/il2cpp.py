@@ -26,6 +26,16 @@ import numpy as np
 
 from memory.winmem import MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE, Process
 
+try:
+    import rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _HAVE_RR_CORE = False
+
 CLASS_NAME_OFF = 0x10
 CLASS_NS_OFF = 0x18
 CLASS_BYVAL_OFF = 0x20
@@ -93,6 +103,15 @@ class Il2Cpp:
         Strings come from the mapped global-metadata; the class objects that point
         at them are found in the next pass.
         """
+        if _HAVE_RR_CORE and getattr(self.p, "handle", None):
+            try:
+                handle_val = int(self.p.handle)
+                if handle_val:
+                    with self._sweep_lock:
+                        return dict(rr_core.scan_process_strings_py(handle_val, list(keywords)))
+            except Exception:
+                pass
+
         words = [w.lower().encode("utf-8") for w in keywords]
         found: Dict[int, str] = {}
         with self._sweep_lock:
@@ -131,6 +150,17 @@ class Il2Cpp:
         hits: List[Tuple[int, int]] = []
         if len(targets) == 0:
             return hits
+
+        if _HAVE_RR_CORE and getattr(self.p, "handle", None):
+            try:
+                handle_val = int(self.p.handle)
+                if handle_val:
+                    tgt_list = [int(t) for t in targets]
+                    with self._sweep_lock:
+                        return rr_core.scan_process_pointers_py(handle_val, tgt_list, writable)
+            except Exception:
+                pass
+
         vals = [int(t) for t in targets[:64]]
         big = len(targets) > 64
         with self._sweep_lock:

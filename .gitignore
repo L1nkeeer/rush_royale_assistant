@@ -48,3 +48,8 @@ fast-anything/
 graphify-out/
 debug/*.txt
 
+
+.fast/
+rust_core/target/
+*.pyd
+
