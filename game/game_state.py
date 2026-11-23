@@ -61,22 +61,48 @@ class StateQuality:
 
     @property
     def screen(self) -> float: return self.screen_quality
+    @screen.setter
+    def screen(self, val: float) -> None: self.screen_quality = float(val)
+
     @property
     def board(self) -> float: return self.board_quality
+    @board.setter
+    def board(self, val: float) -> None: self.board_quality = float(val)
+
     @property
     def units(self) -> float: return self.unit_quality
+    @units.setter
+    def units(self, val: float) -> None: self.unit_quality = float(val)
+
     @property
     def rank(self) -> float: return self.rank_quality
+    @rank.setter
+    def rank(self, val: float) -> None: self.rank_quality = float(val)
+
     @property
     def upgrade(self) -> float: return self.upgrade_quality
+    @upgrade.setter
+    def upgrade(self, val: float) -> None: self.upgrade_quality = float(val)
+
     @property
     def mana(self) -> float: return self.mana_quality
+    @mana.setter
+    def mana(self, val: float) -> None: self.mana_quality = float(val)
+
     @property
     def wave(self) -> float: return self.wave_quality
+    @wave.setter
+    def wave(self, val: float) -> None: self.wave_quality = float(val)
+
     @property
     def hero(self) -> float: return self.hero_quality
+    @hero.setter
+    def hero(self, val: float) -> None: self.hero_quality = float(val)
+
     @property
     def overall(self) -> float: return self.overall_quality
+    @overall.setter
+    def overall(self, val: float) -> None: self.overall_quality = float(val)
 
     @property
     def is_valid(self) -> bool:

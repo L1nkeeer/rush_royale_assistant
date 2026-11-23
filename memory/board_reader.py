@@ -346,12 +346,12 @@ class BoardMemory:
                     self._picked = None
             if self._picked is not None:
                 self._fill_group(self._picked)
-                if self._live_cells(self._picked):
+                if self._live_cells(self._picked) > 0:
                     return self._picked
                 self._picked = None
         groups = self.groups()
         chosen = self._pick_from(groups, opponent=active_opp) if groups else None
-        if chosen is not None and (chosen.linked or self._live_cells(chosen)):
+        if chosen is not None and (chosen.linked or self._live_cells(chosen) > 0):
             self._picked = chosen
             return chosen
         # Nothing in the cached list looks alive. A match that started after our
@@ -363,8 +363,10 @@ class BoardMemory:
             fresh = self.groups()
             if fresh:
                 chosen = self._pick_from(fresh, opponent=active_opp) or chosen
-                self._picked = chosen
-        return chosen
+                if chosen and (chosen.linked or self._live_cells(chosen) > 0):
+                    self._picked = chosen
+                    return chosen
+        return None
 
     def _rescan_due(self) -> bool:
         if (time.monotonic() - self._last_board_refresh) < self._board_refresh_interval:
@@ -413,9 +415,13 @@ class BoardMemory:
         scored = []
         for i, g in enumerate(pool):
             has_paired_opp = int(g.group_id in all_opp_gids)
-            scored.append((int(g.linked), has_paired_opp, self._live_cells(g), i, g))
-        scored.sort(key=lambda item: (item[0], item[1], item[2], item[3]), reverse=True)
-        return scored[0][4]
+            live = self._live_cells(g)
+            scored.append((int(g.linked), int(live > 0), has_paired_opp, live, i, g))
+        scored.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[4]), reverse=True)
+        best = scored[0][5]
+        if not best.linked and self._live_cells(best) == 0:
+            return None
+        return best
 
     def _group_key(self, group: BoardGroup) -> Tuple[int, ...]:
         return tuple(sorted(group.cells.values()))
@@ -427,13 +433,11 @@ class BoardMemory:
         return _plausible_ptr(self.ic.p.u64(pawn + 0x10))
 
     def _live_cells(self, group: BoardGroup) -> int:
-        """Cells whose pawn is still a real view or whose rank is readable."""
+        """Cells whose pawn is still a real live view in the engine."""
         live = 0
         for slot in group.cells.values():
             pawn = self._pawn_of_slot(slot)
             if pawn and self._pawn_alive(pawn):
-                live += 1
-            elif self._rank_of(slot) is not None and (self._rank_of(slot) or 0) > 0:
                 live += 1
         return live
 
@@ -648,12 +652,9 @@ class BoardMemory:
                 # that was merged away must not sit on the board until something
                 # else spawns in its cell.
                 cached = self._cell_names.get(index)
-                if pawn is not None and cached and (self._read_tick - cached[2]) <= 1:
-                    if rank is None:
-                        label, rank = cached[1], cached[0]
-                        held = True
-                    elif cached[0] is None or cached[0] == rank:
-                        label, rank = cached[1], rank
+                if cached and (self._read_tick - cached[2]) <= 3:
+                    if rank is None or cached[0] == rank or cached[0] is None:
+                        label, rank = cached[1], rank or cached[0]
                         held = True
             if not label and pawn is None and not rank:
                 # No pawn, no rank, and nothing we saw here before: the cell is empty.
@@ -676,7 +677,7 @@ class BoardMemory:
                     rank=rank or 1,
                     address=pawn or 0,
                     slot=slot,
-                    rank_known=rank is not None,
+                    rank_known=bool(rank is not None or (pawn and label and label != "UNKNOWN")),
                 )
             )
         units.sort(key=lambda u: u.row * cols + u.column)

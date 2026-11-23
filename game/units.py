@@ -15,6 +15,17 @@ DISPLAY_NAMES = {
     "portalkeeper": "PortalKeeper", "tesla": "Tesla",
     "bruiser": "Bruiser", "corsair": "Corsair",
     "zealot": "Zealot", "engineer": "Engineer",
+    "twins": "Twins", "kobold": "Kobold", "bard": "Bard", "genie": "Genie",
+    "banshee": "Banshee", "robot": "Robot", "meteor": "Meteor", "minotaur": "Minotaur",
+    "riding_hood": "RidingHood", "ridinghood": "RidingHood",
+    "spirit_master": "SpiritMaster", "spiritmaster": "SpiritMaster",
+    "gargoyle": "Gargoyle", "crystalmancer": "Crystalmancer",
+    "stasis": "Stasis", "vampire": "Vampire", "pyrotechnist": "Pyrotechnist",
+    "hunter": "Hunter", "reaper": "Reaper", "sharpshooter": "Sharpshooter",
+    "bombardier": "Bombardier", "alchemist": "Alchemist", "executioner": "Executioner",
+    "rogue": "Rogue", "catapult": "Catapult", "ivy": "Ivy", "thunderer": "Thunderer",
+    "wind_archer": "WindArcher", "portal_mage": "PortalMage", "plague_doctor": "PlagueDoctor",
+    "earthquake": "Earthquake",
 }
 RUSSIAN_NAMES = {
     "shaman": "Шаман", "witch": "Ведьма", "clock": "Часы власти",
@@ -29,6 +40,18 @@ RUSSIAN_NAMES = {
     "portalkeeper": "Хранитель портала", "tesla": "Тесла",
     "bruiser": "Борец", "corsair": "Корсар",
     "zealot": "Фанатик", "engineer": "Инженер",
+    "twins": "Близнецы", "kobold": "Кобольд", "bard": "Бард", "genie": "Джинн",
+    "banshee": "Банши", "robot": "Робот", "meteor": "Метеор", "minotaur": "Минотавр",
+    "riding_hood": "Красная Шапочка", "ridinghood": "Красная Шапочка",
+    "spirit_master": "Мастер Стихий", "spiritmaster": "Мастер Стихий",
+    "gargoyle": "Гаргулья", "crystalmancer": "Хрустальный маг",
+    "stasis": "Стазис", "vampire": "Вампир", "pyrotechnist": "Пиротехник",
+    "hunter": "Охотник", "reaper": "Жнец", "sharpshooter": "Снайпер",
+    "bombardier": "Бомбардир", "alchemist": "Алхимик", "executioner": "Палач",
+    "rogue": "Разбойник", "catapult": "Катапульта", "ivy": "Плющ",
+    "thunderer": "Громовержец", "wind_archer": "Лучник ветра",
+    "portal_mage": "Портальный маг", "plague_doctor": "Чумной доктор",
+    "earthquake": "Землетрясение",
 }
 
 # Colloquial, slang and localized unit aliases
@@ -55,14 +78,6 @@ def unit_slug(name):
 ANIMATION_ALIASES = {
     "magecold": "coldmage",
     "coldtmage": "coldmage",
-    # The client's prefab/asset names do not always match the names the rest of
-    # the project (deck, CV dataset, config.json) uses for the same unit:
-    #   PawnMasterDial  -> the unit we call "clock"  (Часы власти)
-    #   PawnWitchDoctor -> the unit we call "shaman" (Шаман)
-    # Verified against the client's own sprites: a cell whose prefab is
-    # `Witch` shows the winged creature we call "witch", and the voodoo
-    # skeleton with the skull staff — "shaman" in `dataset/units` — is the one
-    # the client calls `WitchDoctor`.
     "masterdial": "clock",
     "witchdoctor": "shaman",
     "demonhunter": "demonhunter",
@@ -76,6 +91,13 @@ ANIMATION_ALIASES = {
     "дракон": "scrapper",
     "утильщик": "scrapper",
     "скраппер": "scrapper",
+    "twins": "twins",
+    "kobold": "kobold",
+    "bard": "bard",
+    "genie": "genie",
+    "banshee": "banshee",
+    "ridinghood": "riding_hood",
+    "spiritmaster": "spirit_master",
 }
 
 

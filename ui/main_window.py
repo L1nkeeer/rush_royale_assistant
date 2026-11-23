@@ -3357,6 +3357,15 @@ class MainWindow(QMainWindow):
         # AI cycle than `explanation` (and the worker could replace the list
         # mid-read): the card and the executed move disagreed.
         recs = list(recommendations or [])
+        if not recs and self.latest_game_state and getattr(self.latest_game_state, "board", None):
+            try:
+                board_rec, _ = self._find_standard_board_merge(
+                    self.latest_game_state, self._get_target_hwnd()
+                )
+                if board_rec:
+                    recs = [board_rec]
+            except Exception:
+                pass
         self._last_recommendations = recs
         top_rec = recs[0] if recs else None
         self.preview_widget.set_active_recommendation(top_rec)
@@ -3598,6 +3607,16 @@ class MainWindow(QMainWindow):
                         f"Auto-Merge executing board scan merge: {board_rec.source_cell} -> "
                         f"{board_rec.target_cell} ({board_rec.reason})"
                     )
+                    if hasattr(self, "in_game_overlay"):
+                        self.in_game_overlay.update_tactical(
+                            recommendation=board_rec,
+                            state=self.latest_game_state,
+                            calib=calib,
+                            target_hwnd=target_hwnd,
+                            viewport_offset=viewport_offset,
+                        )
+                    if hasattr(self, "preview_widget"):
+                        self.preview_widget.set_active_recommendation(board_rec)
                     merged = self.auto_controller.execute_merge_async(
                         source_cell=board_rec.source_cell,
                         target_cell=board_rec.target_cell,
@@ -3635,10 +3654,24 @@ class MainWindow(QMainWindow):
 
             # Priority 3.5: Emergency Scrapper / Dragon ("дракончик" / "утильщик") deadlock board clearance.
             # Triggers when the board is completely FULL (15/15 occupied, 0 free cells)
-            # and no standard merge was viable, to unlock the board by consuming useless pawns.
-            ENABLE_SCRAPPER_DEADLOCK = True
+            # sustained for at least 3.0s, with a 10.0s global cooldown between consume actions.
+            now_mono = time.monotonic()
             free_cells = getattr(self.latest_game_state, "free_cells_count", 15 - occupied_count)
             is_full_board = (occupied_count >= 15) and (free_cells <= 0)
+
+            if is_full_board:
+                if getattr(self, "_board_full_since", None) is None:
+                    self._board_full_since = now_mono
+            else:
+                self._board_full_since = None
+
+            last_deadlock_time = getattr(self, "_last_deadlock_time", 0.0)
+            deadlock_cooldown_ok = (now_mono - last_deadlock_time) >= 10.0
+            board_stuck_long_enough = (
+                self._board_full_since is not None
+                and (now_mono - self._board_full_since) >= 3.0
+            )
+            ENABLE_SCRAPPER_DEADLOCK = deadlock_cooldown_ok and board_stuck_long_enough
 
             if ENABLE_SCRAPPER_DEADLOCK and not action_executed and is_full_board:
                 # 1. First check if any recommendation was a scrapper consume
@@ -3941,6 +3974,11 @@ class MainWindow(QMainWindow):
         if board is None or not getattr(board, "cells", None):
             return None
 
+        last_deadlock_time = getattr(self, "_last_deadlock_time", 0.0)
+        now = time.monotonic()
+        if (now - last_deadlock_time) < 10.0:
+            return None
+
         from ai import merge_policy
 
         def _is_valid_cell_unit(c) -> bool:
@@ -3965,7 +4003,7 @@ class MainWindow(QMainWindow):
             for food in board.cells:
                 if food.label == scrapper.label:
                     continue
-                if not _is_valid_cell_unit(food) or food.rank < 1 or food.rank >= 7:
+                if not _is_valid_cell_unit(food) or food.rank != 1:
                     continue
 
                 f_u = unit_slug(food.unit_type)
@@ -3973,8 +4011,11 @@ class MainWindow(QMainWindow):
                 if (f_u.startswith("hero") and f_u not in ("scrapper", "herodragon", "dragon", "pawnherodragon")) or f_u in ("strawdummy", "dummy", "anvil"):
                     continue
 
-                # Dryad and Harlequin are essential wildcards and must never be fed to Scrapper
+                # Dryad, Harlequin, and DPS carries must never be fed to Scrapper
                 if f_u in ("dryad", "harlequin"):
+                    continue
+                food_policy = merge_policy.get_policy(f_u)
+                if food_policy.role == merge_policy.Role.DPS:
                     continue
 
                 # Scrapper eating scrapper: only lower rank into higher rank

@@ -35,36 +35,85 @@ class StateQuality:
     def screen_quality(self) -> float:
         return self.screen
 
+    @screen_quality.setter
+    def screen_quality(self, val: float) -> None:
+        self.screen = float(val)
+
     @property
     def board_quality(self) -> float:
         return self.board
+
+    @board_quality.setter
+    def board_quality(self, val: float) -> None:
+        self.board = float(val)
 
     @property
     def unit_quality(self) -> float:
         return self.units
 
+    @unit_quality.setter
+    def unit_quality(self, val: float) -> None:
+        self.units = float(val)
+
     @property
     def rank_quality(self) -> float:
         return self.rank
+
+    @rank_quality.setter
+    def rank_quality(self, val: float) -> None:
+        self.rank = float(val)
 
     @property
     def upgrade_quality(self) -> float:
         return self.upgrade
 
+    @upgrade_quality.setter
+    def upgrade_quality(self, val: float) -> None:
+        self.upgrade = float(val)
+
     @property
     def mana_quality(self) -> float:
         return self.mana
+
+    @mana_quality.setter
+    def mana_quality(self, val: float) -> None:
+        self.mana = float(val)
 
     @property
     def wave_quality(self) -> float:
         return self.wave
 
+    @wave_quality.setter
+    def wave_quality(self, val: float) -> None:
+        self.wave = float(val)
+
     @property
     def hero_quality(self) -> float:
         return self.hero
 
+    @hero_quality.setter
+    def hero_quality(self, val: float) -> None:
+        self.hero = float(val)
+
     @property
     def overall_quality(self) -> float:
+        return self.overall
+
+    @overall_quality.setter
+    def overall_quality(self, val: float) -> None:
+        self.overall = float(val)
+
+    def compute_overall(self) -> float:
+        self.overall = (
+            self.screen * 0.25
+            + self.board * 0.20
+            + self.units * 0.20
+            + self.rank * 0.10
+            + self.upgrade * 0.05
+            + self.mana * 0.10
+            + self.wave * 0.05
+            + self.hero * 0.05
+        )
         return self.overall
 
     @property

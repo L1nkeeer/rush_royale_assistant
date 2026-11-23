@@ -763,6 +763,13 @@ class MemoryBoardSource:
             enemy_damage = self._enemy_hp_damage if enemy_fresh else 0.0
         target_board = board or getattr(state, "board", None)
         quality = getattr(state, "state_quality", None)
+        if quality is None and target_board is not None:
+            try:
+                from game.state_quality import StateQuality
+                quality = StateQuality()
+                state.state_quality = quality
+            except Exception:
+                quality = None
         if quality is not None and target_board is not None:
             # Memory says nothing about the upgrade panel and only the cells it
             # actually read are exact: an UNKNOWN unit is not a perfect read,
@@ -783,9 +790,10 @@ class MemoryBoardSource:
                     for c in cells
                     if bool(getattr(c, "rank_known", True)) and int(getattr(c, "rank", 0) or 0) > 0
                 )
-                quality.unit_quality = known / len(cells)
-                quality.rank_quality = ranked / len(cells)
-            quality.board_quality = 1.0
+                quality.units = known / len(cells)
+                quality.rank = ranked / len(cells)
+            quality.board = 1.0
+            quality.screen = 1.0
             fresh = snapshot is not None and snapshot.fresh()
             # Mana and wave are read *exactly* from the client, so leaving the
             # detector's OCR-based 0.0 here described the replaced CV pipeline,
@@ -793,14 +801,27 @@ class MemoryBoardSource:
             # every merge recommendation under the controller's 65 % gate - the
             # bot silently stopped merging while the board was perfect.
             if fresh and snapshot.mana is not None:
-                quality.mana_quality = 1.0
+                quality.mana = 1.0
             if fresh and (snapshot.wave is not None or snapshot.time_left_sec is not None):
-                quality.wave_quality = 1.0
+                quality.wave = 1.0
             # Readiness comes from the widget's own fill amount, so a known
             # value is an exact read like mana, not a detector guess.
             if fresh and snapshot.hero_ready is not None:
-                quality.hero_quality = 1.0
-            overall = quality.compute_overall()
+                quality.hero = 1.0
+            if hasattr(quality, "compute_overall"):
+                overall = quality.compute_overall()
+            else:
+                overall = (
+                    quality.screen * 0.25
+                    + quality.board * 0.20
+                    + quality.units * 0.20
+                    + quality.rank * 0.10
+                    + quality.upgrade * 0.05
+                    + quality.mana * 0.10
+                    + quality.wave * 0.05
+                    + quality.hero * 0.05
+                )
+                quality.overall = overall
             if hasattr(state, "overall_confidence"):
                 state.overall_confidence = overall
         # Mana and wave are exact numbers when the GameScreen is known: the CV
