@@ -3,8 +3,15 @@
 Консольные утилиты и пробы. Все запускаются из корня проекта:
 
 ```powershell
-python tools\<имя>.py --help
+python tools\<имя>.py --help   # для CLI с аргументами (argparse)
 ```
+
+Скрипты без `--help` (запускаются напрямую без аргументов): `ability_probe.py`,
+`asset_scanner.py`, `audit_deck.py`, `benchmark_models.py`, `build_app_icon.py`,
+`build_hybrid_dataset.py`, `capture_diagnostics.py`, `evaluate_mana_dataset.py`,
+`export_to_onnx.py`, `extract_match_dataset.py`, `extract_real_mana_dataset.py`,
+`extract_real_unit_dataset.py`, `train_mobilenet_classifier.py`,
+`train_unit_classifier.py`.
 
 ## Данные и разметка
 
@@ -31,6 +38,7 @@ python tools\<имя>.py --help
 | `evaluate_unit_dataset.py` | оценка классификатора юнитов |
 | `evaluate_mana_dataset.py` | оценка детектора маны |
 | `benchmark_models.py` | сравнение моделей на реальных фото |
+| `train_from_replays.py` | обучение политики ИИ (`ai/imitation_learner.py`) по `data/training_logs/*.jsonl` |
 
 ## Ассеты и UI
 
@@ -39,13 +47,14 @@ python tools\<имя>.py --help
 | `asset_scanner.py` | read-only сканер игровых ассетов → библиотека эталонов |
 | `extract_ui_icons.py` | нарезка иконок из листа |
 | `build_app_icon.py` | SVG → `.ico`/`.png` |
-| `capture_diagnostics.py` | диагностика захвата экрана |
+| `capture_diagnostics.py` | диагностика захвата экрана (запускается напрямую, без `--help`) |
+| `ability_probe.py` | проба состояния абилок и заклинаний |
 | `simulate_self_play.py` | self-play симуляция |
 
 ## Memory (read-only пробы)
 
 `rr_live.py`, `rr_cells.py`, `rr_hand.py`, `rr_signals.py`, `rr_dps.py`,
-`rr_verify.py`, `rr_memdump.py`. Запускаются при работающем клиенте, ничего в
+`rr_healthprobe.py`, `rr_plan.py`, `rr_verify.py`, `rr_memdump.py`. Запускаются при работающем клиенте, ничего в
 процесс игры не пишут.
 
 Инструменты разбора самой памяти (когда нужного поля ещё нет в `offsets.json`):

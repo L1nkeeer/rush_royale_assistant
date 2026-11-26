@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -50,8 +50,6 @@ class FrameValidator:
         self.assistant_hwnd = assistant_hwnd
         self.last_frame_hash: Optional[str] = None
         self.last_valid_frame: Optional[np.ndarray] = None
-        self.recent_hashes: List[str] = []
-        self.consecutive_failures: int = 0
         self.validation_count: int = 0
 
     def set_assistant_hwnd(self, hwnd: int) -> None:
@@ -124,9 +122,38 @@ class FrameValidator:
 
         # OPTIMIZATION: Use 8x strided sample for ultra-fast checks (240x135 instead of 1920x1080)
         step = 8 if (w >= 640 and h >= 640) else 1
-        sampled = frame[::step, ::step]
-        sh, sw = sampled.shape[:2]
+        sampled_raw = frame[::step, ::step]
+        sh, sw = sampled_raw.shape[:2]
         total_sampled = max(1, sh * sw)
+
+        if not np.isfinite(sampled_raw).all():
+            failed.append("incomplete_frame")
+            return ValidationResult(
+                is_valid=False,
+                status="FRAME INVALID",
+                failure_reason="Frame buffer contains NaN or Inf values",
+                checks_passed=passed,
+                checks_failed=failed,
+                details=details,
+            )
+
+        if sampled_raw.dtype != np.uint8:
+            if np.issubdtype(sampled_raw.dtype, np.floating) and float(np.max(sampled_raw)) <= 1.0 and float(np.min(sampled_raw)) >= 0.0:
+                sampled = np.clip(sampled_raw * 255.0, 0.0, 255.0).astype(np.uint8)
+            elif np.issubdtype(sampled_raw.dtype, np.number):
+                sampled = np.clip(sampled_raw, 0, 255).astype(np.uint8)
+            else:
+                failed.append("dimensions")
+                return ValidationResult(
+                    is_valid=False,
+                    status="FRAME INVALID",
+                    failure_reason=f"Unsupported frame dtype: {sampled_raw.dtype}",
+                    checks_passed=passed,
+                    checks_failed=failed,
+                    details=details,
+                )
+        else:
+            sampled = sampled_raw
 
         # 4. Black Frame Check
         mean_bgr = cv2.mean(sampled)[:3]
@@ -149,17 +176,7 @@ class FrameValidator:
             )
         passed.append("black_frame")
 
-        # 5. Incomplete Frame / NaN / Flat Color Check
-        if not np.isfinite(sampled).all():
-            failed.append("incomplete_frame")
-            return ValidationResult(
-                is_valid=False,
-                status="FRAME INVALID",
-                failure_reason="Frame buffer contains NaN or Inf values",
-                checks_passed=passed,
-                checks_failed=failed,
-                details=details,
-            )
+        # 5. Incomplete Frame / Flat Color Check
 
         std_dev = float(np.std(sampled))
         details["std_dev"] = round(std_dev, 2)
@@ -235,7 +252,6 @@ class FrameValidator:
 
         passed.append("frame_stability")
         self.last_valid_frame = frame
-        self.consecutive_failures = 0
 
         return ValidationResult(
             is_valid=True,

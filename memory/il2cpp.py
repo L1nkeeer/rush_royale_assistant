@@ -20,11 +20,11 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from memory.winmem import MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE, Process
+from memory.winmem import MEM_MAPPED, MEM_PRIVATE, Process
 
 try:
     import rr_core
@@ -436,7 +436,7 @@ class Il2Cpp:
             try:
                 s = rr_core.read_il2cpp_string_py(int(self.p.handle), addr)
                 if s is not None:
-                    return s[:limit]
+                    return "" if len(s) > limit else s
             except Exception:
                 pass
         n = self.p.i32(addr + 0x10)

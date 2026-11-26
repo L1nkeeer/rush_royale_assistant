@@ -144,46 +144,61 @@ class BoardMemory:
         self._board_refresh_interval = 10.0
 
     # ------------------------------------------------------------------ setup
+    def close(self) -> None:
+        if self.proc is not None:
+            try:
+                self.proc.close()
+            except Exception:
+                pass
+            self.proc = None
+        self.ic = None
+
     def connect(self) -> None:
-        if self.proc is None:
+        opened_here = self.proc is None
+        if opened_here:
             self.proc = Process.by_name(self.cfg.get("process_names", ["WinRR.exe"]))
-        self.ic = Il2Cpp(self.proc)
-        self._groups_cache = (0.0, [])
-        self._board_objs = []
-        self._pawns_cache = (0.0, {})
-        self._pawn_field = None
-        self._slot_klass = None
-        self._rank_field = None
-        self._rank_member = None
-        self._rank_member_class = None
-        self._cell_names = {}
-        self._pick_key = None
-        self._picked = None
-        self._last_board_refresh = 0.0
+        try:
+            self.ic = Il2Cpp(self.proc)
+            self._groups_cache = (0.0, [])
+            self._board_objs = []
+            self._pawns_cache = (0.0, {})
+            self._pawn_field = None
+            self._slot_klass = None
+            self._rank_field = None
+            self._rank_member = None
+            self._rank_member_class = None
+            self._cell_names = {}
+            self._pick_key = None
+            self._picked = None
+            self._last_board_refresh = 0.0
 
-        board_name = self.cfg.get("board_class")
-        unit_name = self.cfg.get("unit_class")
-        if not board_name or not unit_name:
-            raise RuntimeError("offsets.json: board_class / unit_class is empty")
-        board_ns = self.cfg.get("board_namespace")
-        unit_ns = self.cfg.get("unit_namespace")
-        resolved = self.ic.find_exact_many([(board_name, board_ns), (unit_name, unit_ns)])
-        self._board_klass = resolved[(board_name, board_ns)]
-        self._unit_klass = resolved[(unit_name, unit_ns)]
-        if self._board_klass is None:
-            raise RuntimeError(f"class not found: {board_name}")
-        if self._unit_klass is None:
-            raise RuntimeError(f"class not found: {unit_name}")
+            board_name = self.cfg.get("board_class")
+            unit_name = self.cfg.get("unit_class")
+            if not board_name or not unit_name:
+                raise RuntimeError("offsets.json: board_class / unit_class is empty")
+            board_ns = self.cfg.get("board_namespace")
+            unit_ns = self.cfg.get("unit_namespace")
+            resolved = self.ic.find_exact_many([(board_name, board_ns), (unit_name, unit_ns)])
+            self._board_klass = resolved[(board_name, board_ns)]
+            self._unit_klass = resolved[(unit_name, unit_ns)]
+            if self._board_klass is None:
+                raise RuntimeError(f"class not found: {board_name}")
+            if self._unit_klass is None:
+                raise RuntimeError(f"class not found: {unit_name}")
 
-        self._board_fields = self._resolve(
-            self._board_klass,
-            {
-                "index": self.cfg.get("board_index_field"),
-                "group": self.cfg.get("board_group_field"),
-                "slot": self.cfg.get("board_slot_field"),
-                "link": self.cfg.get("board_link_field"),
-            },
-        )
+            self._board_fields = self._resolve(
+                self._board_klass,
+                {
+                    "index": self.cfg.get("board_index_field"),
+                    "group": self.cfg.get("board_group_field"),
+                    "slot": self.cfg.get("board_slot_field"),
+                    "link": self.cfg.get("board_link_field"),
+                },
+            )
+        except Exception:
+            if opened_here:
+                self.close()
+            raise
         self._unit_fields = self._resolve(
             self._unit_klass,
             {
@@ -197,15 +212,6 @@ class BoardMemory:
             self.read_units(exhaustive=True)
         except Exception:  # no board yet (menu / loading) — next read retries
             logger.debug("board pre-warm skipped", exc_info=True)
-
-    def _find(self, class_key: str, ns_key: str) -> Klass:
-        name = self.cfg.get(class_key)
-        if not name:
-            raise RuntimeError(f"offsets.json: {class_key} is empty")
-        klass = self.ic.find_class(name, self.cfg.get(ns_key))
-        if klass is None:
-            raise RuntimeError(f"class not found: {name}")
-        return klass
 
     def _resolve(self, klass: Klass, wanted: Dict[str, Optional[str]]) -> Dict[str, Field]:
         out: Dict[str, Field] = {}
@@ -514,12 +520,6 @@ class BoardMemory:
         digits = re.sub(r"\D", "", raw)
         return int(digits) if digits else None
 
-    def _type_name(self, value: Optional[int]) -> str:
-        if value is None:
-            return "UNKNOWN"
-        table = {str(k): v for k, v in (self.cfg.get("type_ids") or {}).items()}
-        return table.get(str(value)) or f"id_{value}"
-
     # --------------------------------------------------------- prefab identity
     def _prefab_name(self, pawn: int) -> Optional[str]:
         """Unit prefab name, read from Unity's native object.
@@ -677,7 +677,7 @@ class BoardMemory:
                     rank=rank or 1,
                     address=pawn or 0,
                     slot=slot,
-                    rank_known=bool(rank is not None or (pawn and label and label != "UNKNOWN")),
+                    rank_known=(rank is not None),
                 )
             )
         units.sort(key=lambda u: u.row * cols + u.column)
@@ -710,7 +710,11 @@ class BoardMemory:
 
 def attach(config: Path = DEFAULT_CONFIG) -> BoardMemory:
     bm = BoardMemory(config)
-    bm.connect()
+    try:
+        bm.connect()
+    except Exception:
+        bm.close()
+        raise
     return bm
 
 

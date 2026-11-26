@@ -218,8 +218,8 @@ Practical notes for both adapters:
 
 The app itself uses the threaded adapter:
 
-- `app/config.py` → `board_source: "CV" | "MEMORY" | "AUTO"` (code default `CV`;
-  the checked-in `config.json` currently says `MEMORY` after live testing).
+- `app/config.py` → `board_source: "CV" | "MEMORY" | "AUTO"` (default `"MEMORY"`
+  both in `app/config.py` and in the checked-in `config.json`).
   Settings → «Захват и доска» calls `MainWindow.set_board_source()`, so the switch
   applies without a restart.
 - `memory/live_source.py` → `MemoryBoardSource` is the background reader the
@@ -307,7 +307,7 @@ Verified on a live client (PVE dungeon, 2026-10):
 `debug/assistant.log` reported `mana=11791` for the whole match while the OCR
 path read 37–49k in the same seconds. The memory snapshot was fresh and the
 board was live, but `_mpText` kept returning one value (the same failure mode as
-the finished-match `GameScreen` described in `memory/signals.py:293`). The
+the finished-match `GameScreen` described in `memory/signals.py:464`). The
 controller trusted it, so every click was sent and the log reached
 `summon click (repeated 64x)` before the panic stop.
 `game/auto_controller.py::_register_summon_mana()` now counts summons whose mana

@@ -81,6 +81,15 @@ class ActionRecord:
     enemy_state: Dict[str, Any] = field(default_factory=dict)
     hero_state: str = "READY"
 
+    # Match timing & board fullness telemetry
+    match_elapsed_sec: float = 0.0
+    match_minute_str: str = "00:00"
+    board_occupied_before: int = 0
+    board_total_cells: int = 15
+    board_occupancy_pct: float = 0.0
+    merge_kind: str = ""
+    slot_index: Optional[int] = None
+
     # Board states
     state_before: Optional[Dict[str, Any]] = None
     state_after: Optional[Dict[str, Any]] = None
@@ -130,6 +139,8 @@ class ActionRecord:
             PlayerActionType.SUMMON,
             PlayerActionType.ABILITY,
             PlayerActionType.HERO_ABILITY,
+            PlayerActionType.SWAP,
+            PlayerActionType.CONSUME,
         )
 
     def to_dict(self) -> dict:

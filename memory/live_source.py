@@ -162,6 +162,7 @@ class MemoryBoardSource:
         reader = None
         with self._lock:
             reader = self._reader
+            self._running = False
             self.state = "off"
             self._board = None
             self.units = 0
@@ -195,240 +196,246 @@ class MemoryBoardSource:
 
     # ------------------------------------------------------------------- loop
     def _run(self, stop_evt: threading.Event) -> None:
-        self._running = True
+        my_thread = threading.current_thread()
+        with self._lock:
+            self._running = True
         # The game may start after the assistant (or restart mid-session), so a
         # failed connect is retried with backoff instead of leaving the feature
         # dead until the user toggles the mode by hand.
         retry_delay = RETRY_AFTER_SEC
-        while not stop_evt.is_set():
-            reader = None
-            try:
+        try:
+            while not stop_evt.is_set():
+                reader = None
                 try:
-                    from memory.board_reader import BoardMemory
-
-                    reader = BoardMemory(self._offsets_path) if self._offsets_path else BoardMemory()
-                    with self._lock:
-                        self.state = "connecting"
-                    started = time.perf_counter()
-                    reader.connect()  # 12-23 s: class discovery + cache warm-up
-                    logger.info("memory board reader connected in %.1f s", time.perf_counter() - started)
-                    if stop_evt.is_set():
-                        return
-                    with self._lock:
-                        self._reader = reader
-                        self.state = "ready"
-                    cfg = getattr(reader, "cfg", None) or {}
-                    # Mana/wave/timer live on `GameScreen`, which has to be found
-                    # with one heap scan per match — done on its own thread, so a
-                    # 7-14 s scan never stalls the board polling loop.
-                    self._signals = None
                     try:
-                        self._signals = SignalReader(
-                            reader.ic,
-                            cfg=cfg,
-                            player_name=str((cfg or {}).get("player_name") or ""),
-                        )
-                    except Exception:  # a bare test double has no il2cpp handle
-                        logger.debug("match signals unavailable", exc_info=True)
-                    # Per-pawn damage.  Reading the cached statistics object is
-                    # cheap, but the sweep that *finds* it costs ~2 s, so the
-                    # whole thing runs on its own thread and the board loop only
-                    # copies the last mapped result.
-                    self._dps = None
-                    try:
-                        from memory.dps import DamageStats
+                        from memory.board_reader import BoardMemory
 
-                        self._dps = DamageStats(reader.ic, cfg=cfg)
-                        threading.Thread(
-                            target=self._damage_loop,
-                            args=(stop_evt, reader, self._dps),
-                            name="match-damage",
-                            daemon=True,
-                        ).start()
-                    except Exception:
-                        logger.debug("damage stats unavailable", exc_info=True)
-                    # Board-wide damage rate from the floating numbers.
-                    self._feed = None
-                    if bool((cfg or {}).get("enable_damage_feed", True)):
-                        try:
-                            from memory.damage_feed import PopupFeed
-
-                            self._feed = PopupFeed(reader.ic, cfg=cfg)
-                            threading.Thread(
-                                target=self._rate_loop,
-                                args=(stop_evt, self._feed),
-                                name="match-damage-rate",
-                                daemon=True,
-                            ).start()
-                        except Exception:
-                            logger.debug("damage popup feed unavailable", exc_info=True)
-                    # Enemy HP from the enemies' own labels.  Disabled by default:
-                    # the pool sweep is multi-threaded and locks process memory regions.
-                    self._enemies = None
-                    if bool((cfg or {}).get("enable_enemy_health", False)):
-                        try:
-                            from memory.enemy_health import EnemyHealthSampler
-
-                            self._enemies = EnemyHealthSampler(reader.ic, cfg=cfg)
-                            threading.Thread(
-                                target=self._enemy_loop,
-                                args=(stop_evt, self._enemies),
-                                name="match-enemy-hp",
-                                daemon=True,
-                            ).start()
-                        except Exception:
-                            logger.debug("enemy health sampler unavailable", exc_info=True)
-                    # Hand + spawn cost: the hand icons are read once per match
-                    # (background discovery), a warm read is ~20 pointer reads.
-                    self._hand = None
-                    try:
-                        from memory.hand import HandReader
-
-                        self._hand = HandReader(
-                            reader.ic,
-                            cfg=cfg,
-                            player_name=str((cfg or {}).get("player_name") or ""),
-                            deck_units=(cfg or {}).get("deck_units"),
-                        )
-                    except Exception:
-                        logger.debug("hand reader unavailable", exc_info=True)
-                    retry_delay = RETRY_AFTER_SEC
-                except Exception as exc:  # game closed, offsets drifted, access denied
-                    message = str(exc)
-                    logger.info("memory board reader unavailable: %s", message)
-                    with self._lock:
-                        self.state = "error"
-                        self.error = message
-                    # A class that is not materialised yet must not escalate to
-                    # the 60 s backoff: the user is most likely still in a menu
-                    # and the board appears within seconds of entering a match.
-                    # The fixed delay replaces the doubling on purpose.
-                    if _is_lazy_class_miss(message):
-                        if stop_evt.wait(CLASS_MISS_RETRY_SEC):
-                            return
-                        continue
-                    if stop_evt.wait(retry_delay):
-                        return
-                    retry_delay = min(retry_delay * 2.0, RETRY_MAX_SEC)
-                    continue
-
-                reconnect = False
-                while not stop_evt.is_set():
-                    with self._lock:
-                        if self.mode == "CV":
-                            return
-                    t0 = time.perf_counter()
-                    try:
-                        active_opp = ""
+                        reader = BoardMemory(self._offsets_path) if self._offsets_path else BoardMemory()
                         with self._lock:
-                            if self._signals_snapshot and self._signals_snapshot.opponent:
-                                active_opp = self._signals_snapshot.opponent
-                        try:
-                            units = reader.read_units(opponent=active_opp)
-                        except TypeError:
-                            units = reader.read_units()
-                        # The board must use the same grid as offsets.json:
-                        # Board() defaults to 3x5, so a 4-row board silently
-                        # dropped its last row (set_cell ignores bad indexes).
-                        cfg = getattr(reader, "cfg", None) or {}
-                        board = self._to_board(
-                            units,
-                            rows=int(cfg.get("grid_rows", 3) or 3),
-                            cols=int(cfg.get("grid_cols", 5) or 5),
-                        )
-                        elapsed = (time.perf_counter() - t0) * 1000.0
+                            self.state = "connecting"
+                        started = time.perf_counter()
+                        reader.connect()  # 12-23 s: class discovery + cache warm-up
+                        logger.info("memory board reader connected in %.1f s", time.perf_counter() - started)
                         if stop_evt.is_set():
                             return
-                        # Non-blocking: reads the cached GameScreen, kicks off a
-                        # background scan when the board is live and it has none.
-                        signals = None
-                        if self._signals is not None:
-                            try:
-                                signals = self._signals.read(board_live=bool(units))
-                            except Exception:
-                                logger.debug("match signals read failed", exc_info=True)
-                        hand = None
-                        if self._hand is not None:
-                            try:
-                                # One sweep at a time: the hand scan starts only
-                                # after the GameScreen scan finishes, otherwise
-                                # the two 8 GB walks slow each other down.
-                                signals_busy = bool(
-                                    self._signals
-                                    and self._signals.status().get("discovering")
-                                )
-                                hand = self._hand.read(
-                                    board_live=bool(units) and not signals_busy
-                                )
-                            except Exception:
-                                logger.debug("hand read failed", exc_info=True)
                         with self._lock:
-                            self._board = board
-                            self.units = len(units)
-                            self._last_units = list(units)
-                            self.read_ms = elapsed
-                            self._stamp = time.monotonic()
-                            self._reads += 1
+                            self._reader = reader
                             self.state = "ready"
-                            self.error = ""
-                            if signals is not None:
-                                self._signals_snapshot = signals
-                            if hand is not None:
-                                self._hand_snapshot = hand
-                    except Exception as exc:  # process died mid-match
-                        logger.debug("memory board read failed: %s", exc)
-                        if stop_evt.is_set():
-                            return
+                        cfg = getattr(reader, "cfg", None) or {}
+                        # Mana/wave/timer live on `GameScreen`, which has to be found
+                        # with one heap scan per match — done on its own thread, so a
+                        # 7-14 s scan never stalls the board polling loop.
+                        self._signals = None
+                        try:
+                            self._signals = SignalReader(
+                                reader.ic,
+                                cfg=cfg,
+                                player_name=str((cfg or {}).get("player_name") or ""),
+                            )
+                        except Exception:  # a bare test double has no il2cpp handle
+                            logger.debug("match signals unavailable", exc_info=True)
+                        # Per-pawn damage.  Reading the cached statistics object is
+                        # cheap, but the sweep that *finds* it costs ~2 s, so the
+                        # whole thing runs on its own thread and the board loop only
+                        # copies the last mapped result.
+                        self._dps = None
+                        try:
+                            from memory.dps import DamageStats
+
+                            self._dps = DamageStats(reader.ic, cfg=cfg)
+                            threading.Thread(
+                                target=self._damage_loop,
+                                args=(stop_evt, reader, self._dps),
+                                name="match-damage",
+                                daemon=True,
+                            ).start()
+                        except Exception:
+                            logger.debug("damage stats unavailable", exc_info=True)
+                        # Board-wide damage rate from the floating numbers.
+                        self._feed = None
+                        if bool((cfg or {}).get("enable_damage_feed", True)):
+                            try:
+                                from memory.damage_feed import PopupFeed
+
+                                self._feed = PopupFeed(reader.ic, cfg=cfg)
+                                threading.Thread(
+                                    target=self._rate_loop,
+                                    args=(stop_evt, self._feed),
+                                    name="match-damage-rate",
+                                    daemon=True,
+                                ).start()
+                            except Exception:
+                                logger.debug("damage popup feed unavailable", exc_info=True)
+                        # Enemy HP from the enemies' own labels.  Disabled by default:
+                        # the pool sweep is multi-threaded and locks process memory regions.
+                        self._enemies = None
+                        if bool((cfg or {}).get("enable_enemy_health", False)):
+                            try:
+                                from memory.enemy_health import EnemyHealthSampler
+
+                                self._enemies = EnemyHealthSampler(reader.ic, cfg=cfg)
+                                threading.Thread(
+                                    target=self._enemy_loop,
+                                    args=(stop_evt, self._enemies),
+                                    name="match-enemy-hp",
+                                    daemon=True,
+                                ).start()
+                            except Exception:
+                                logger.debug("enemy health sampler unavailable", exc_info=True)
+                        # Hand + spawn cost: the hand icons are read once per match
+                        # (background discovery), a warm read is ~20 pointer reads.
+                        self._hand = None
+                        try:
+                            from memory.hand import HandReader
+
+                            self._hand = HandReader(
+                                reader.ic,
+                                cfg=cfg,
+                                player_name=str((cfg or {}).get("player_name") or ""),
+                                deck_units=(cfg or {}).get("deck_units"),
+                            )
+                        except Exception:
+                            logger.debug("hand reader unavailable", exc_info=True)
+                        retry_delay = RETRY_AFTER_SEC
+                    except Exception as exc:  # game closed, offsets drifted, access denied
+                        message = str(exc)
+                        logger.info("memory board reader unavailable: %s", message)
                         with self._lock:
                             self.state = "error"
-                            self.error = str(exc)
-                        reconnect = True
-                        break
-                    # A metadata sweep (GameScreen, hand) is pure Python+numpy
-                    # over gigabytes of regions; polling at 20 Hz starves it and
-                    # a 10 s scan turns into a minute.  Slow the loop down while a
-                    # discovery runs, then go back to the normal rate.
-                    wait = self._poll_interval
-                    if self._discovering():
-                        wait = max(wait, DISCOVERY_POLL_SEC)
-                    stop_evt.wait(wait)
-                if not reconnect:
-                    return
-                if stop_evt.wait(RETRY_AFTER_SEC):
-                    return
-            finally:
-                self._running = False
-                # Each reconnect opens a new read handle; without this the old
-                # OpenProcess handle stayed open until the app exited.
-                #
-                # Only tear down *this* run's readers: `stop()` joins the board
-                # thread for 0.5 s, far less than a 10-20 s discovery, so the
-                # old thread can reach this block after a new run has already
-                # installed its signals/hand/damage.  Wiping them here made the
-                # new board loop publish a board with frozen mana, no hand and a
-                # dead damage thread until the next mode toggle.
-                with self._lock:
-                    if self._reader is reader:
-                        self._reader = None
-                        self._signals = None
-                        self._signals_snapshot = None
-                        self._dps = None
-                        self._damage = {}
-                        self._damage_stamp = 0.0
-                        self._feed = None
-                        self._rate = None
-                        self._rate_stamp = 0.0
-                        self._rate_hits = 0
-                        self._rate_token = 0
-                        self._enemies = None
-                        self._enemy_hp = []
-                        self._enemy_hp_total = None
-                        self._enemy_hp_stamp = 0.0
-                        self._enemy_hp_damage = 0.0
-                        self._enemy_token = 0
-                        self._hand = None
-                        self._hand_snapshot = None
-                self._close_reader(reader)
+                            self.error = message
+                        # A class that is not materialised yet must not escalate to
+                        # the 60 s backoff: the user is most likely still in a menu
+                        # and the board appears within seconds of entering a match.
+                        # The fixed delay replaces the doubling on purpose.
+                        if _is_lazy_class_miss(message):
+                            if stop_evt.wait(CLASS_MISS_RETRY_SEC):
+                                return
+                            continue
+                        if stop_evt.wait(retry_delay):
+                            return
+                        retry_delay = min(retry_delay * 2.0, RETRY_MAX_SEC)
+                        continue
+
+                    reconnect = False
+                    while not stop_evt.is_set():
+                        with self._lock:
+                            if self.mode == "CV":
+                                return
+                        t0 = time.perf_counter()
+                        try:
+                            active_opp = ""
+                            with self._lock:
+                                if self._signals_snapshot and self._signals_snapshot.opponent:
+                                    active_opp = self._signals_snapshot.opponent
+                            try:
+                                units = reader.read_units(opponent=active_opp)
+                            except TypeError:
+                                units = reader.read_units()
+                            # The board must use the same grid as offsets.json:
+                            # Board() defaults to 3x5, so a 4-row board silently
+                            # dropped its last row (set_cell ignores bad indexes).
+                            cfg = getattr(reader, "cfg", None) or {}
+                            board = self._to_board(
+                                units,
+                                rows=int(cfg.get("grid_rows", 3) or 3),
+                                cols=int(cfg.get("grid_cols", 5) or 5),
+                            )
+                            elapsed = (time.perf_counter() - t0) * 1000.0
+                            if stop_evt.is_set():
+                                return
+                            # Non-blocking: reads the cached GameScreen, kicks off a
+                            # background scan when the board is live and it has none.
+                            signals = None
+                            if self._signals is not None:
+                                try:
+                                    signals = self._signals.read(board_live=bool(units))
+                                except Exception:
+                                    logger.debug("match signals read failed", exc_info=True)
+                            hand = None
+                            if self._hand is not None:
+                                try:
+                                    # One sweep at a time: the hand scan starts only
+                                    # after the GameScreen scan finishes, otherwise
+                                    # the two 8 GB walks slow each other down.
+                                    signals_busy = bool(
+                                        self._signals
+                                        and self._signals.status().get("discovering")
+                                    )
+                                    hand = self._hand.read(
+                                        board_live=bool(units) and not signals_busy
+                                    )
+                                except Exception:
+                                    logger.debug("hand read failed", exc_info=True)
+                            with self._lock:
+                                self._board = board
+                                self.units = len(units)
+                                self._last_units = list(units)
+                                self.read_ms = elapsed
+                                self._stamp = time.monotonic()
+                                self._reads += 1
+                                self.state = "ready"
+                                self.error = ""
+                                if signals is not None:
+                                    self._signals_snapshot = signals
+                                if hand is not None:
+                                    self._hand_snapshot = hand
+                        except Exception as exc:  # process died mid-match
+                            logger.debug("memory board read failed: %s", exc)
+                            if stop_evt.is_set():
+                                return
+                            with self._lock:
+                                self.state = "error"
+                                self.error = str(exc)
+                            reconnect = True
+                            break
+                        # A metadata sweep (GameScreen, hand) is pure Python+numpy
+                        # over gigabytes of regions; polling at 20 Hz starves it and
+                        # a 10 s scan turns into a minute.  Slow the loop down while a
+                        # discovery runs, then go back to the normal rate.
+                        wait = self._poll_interval
+                        if self._discovering():
+                            wait = max(wait, DISCOVERY_POLL_SEC)
+                        stop_evt.wait(wait)
+                    if not reconnect:
+                        return
+                    if stop_evt.wait(RETRY_AFTER_SEC):
+                        return
+                finally:
+                    # Each reconnect opens a new read handle; without this the old
+                    # OpenProcess handle stayed open until the app exited.
+                    #
+                    # Only tear down *this* run's readers: `stop()` joins the board
+                    # thread for 0.5 s, far less than a 10-20 s discovery, so the
+                    # old thread can reach this block after a new run has already
+                    # installed its signals/hand/damage.  Wiping them here made the
+                    # new board loop publish a board with frozen mana, no hand and a
+                    # dead damage thread until the next mode toggle.
+                    with self._lock:
+                        if self._reader is reader:
+                            self._reader = None
+                            self._signals = None
+                            self._signals_snapshot = None
+                            self._dps = None
+                            self._damage = {}
+                            self._damage_stamp = 0.0
+                            self._feed = None
+                            self._rate = None
+                            self._rate_stamp = 0.0
+                            self._rate_hits = 0
+                            self._rate_token = 0
+                            self._enemies = None
+                            self._enemy_hp = []
+                            self._enemy_hp_total = None
+                            self._enemy_hp_stamp = 0.0
+                            self._enemy_hp_damage = 0.0
+                            self._enemy_token = 0
+                            self._hand = None
+                            self._hand_snapshot = None
+                    self._close_reader(reader)
+        finally:
+            with self._lock:
+                if self._thread is my_thread or self._thread is None:
+                    self._running = False
 
     def _discovering(self) -> bool:
         """True while a heap sweep for a match anchor is running."""
@@ -716,6 +723,13 @@ class MemoryBoardSource:
 
     def apply_to(self, state) -> bool:
         """Replace the CV board with the memory board when it is usable."""
+        with self._lock:
+            mode = self.mode
+        if mode == "CV":
+            with self._lock:
+                self._last_effective = "cv"
+            return False
+
         board = self.latest()
         applied_board = False
         if board is not None:
@@ -761,69 +775,70 @@ class MemoryBoardSource:
             enemy_rows = [dict(row) for row in self._enemy_hp] if enemy_fresh else []
             enemy_total = self._enemy_hp_total if enemy_fresh else None
             enemy_damage = self._enemy_hp_damage if enemy_fresh else 0.0
-        target_board = board or getattr(state, "board", None)
-        quality = getattr(state, "state_quality", None)
-        if quality is None and target_board is not None:
-            try:
-                from game.state_quality import StateQuality
-                quality = StateQuality()
-                state.state_quality = quality
-            except Exception:
-                quality = None
-        if quality is not None and target_board is not None:
-            # Memory says nothing about the upgrade panel and only the cells it
-            # actually read are exact: an UNKNOWN unit is not a perfect read,
-            # and upgrade_quality=1.0 was a plain lie (the reader has no
-            # upgrade field at all).  The weighted overall has to be recomputed
-            # too, otherwise the old CV value kept describing the replaced board.
-            cells = [c for c in target_board.cells if getattr(c, "occupied", False)]
-            if cells:
-                known = sum(
-                    1
-                    for c in cells
-                    if str(getattr(c, "unit_type", "")).upper() not in ("", "UNKNOWN")
-                )
-                # A missing merge label used to be reported as rank 1 with
-                # 100 % confidence; a guessed rank must not look exact.
-                ranked = sum(
-                    1
-                    for c in cells
-                    if bool(getattr(c, "rank_known", True)) and int(getattr(c, "rank", 0) or 0) > 0
-                )
-                quality.units = known / len(cells)
-                quality.rank = ranked / len(cells)
-            quality.board = 1.0
-            quality.screen = 1.0
-            fresh = snapshot is not None and snapshot.fresh()
-            # Mana and wave are read *exactly* from the client, so leaving the
-            # detector's OCR-based 0.0 here described the replaced CV pipeline,
-            # not this state.  That cost 15 % of the overall score and pushed
-            # every merge recommendation under the controller's 65 % gate - the
-            # bot silently stopped merging while the board was perfect.
-            if fresh and snapshot.mana is not None:
-                quality.mana = 1.0
-            if fresh and (snapshot.wave is not None or snapshot.time_left_sec is not None):
-                quality.wave = 1.0
-            # Readiness comes from the widget's own fill amount, so a known
-            # value is an exact read like mana, not a detector guess.
-            if fresh and snapshot.hero_ready is not None:
-                quality.hero = 1.0
-            if hasattr(quality, "compute_overall"):
-                overall = quality.compute_overall()
-            else:
-                overall = (
-                    quality.screen * 0.25
-                    + quality.board * 0.20
-                    + quality.units * 0.20
-                    + quality.rank * 0.10
-                    + quality.upgrade * 0.05
-                    + quality.mana * 0.10
-                    + quality.wave * 0.05
-                    + quality.hero * 0.05
-                )
-                quality.overall = overall
-            if hasattr(state, "overall_confidence"):
-                state.overall_confidence = overall
+        if applied_board:
+            target_board = board or getattr(state, "board", None)
+            quality = getattr(state, "state_quality", None)
+            if quality is None and target_board is not None:
+                try:
+                    from game.state_quality import StateQuality
+                    quality = StateQuality()
+                    state.state_quality = quality
+                except Exception:
+                    quality = None
+            if quality is not None and target_board is not None:
+                # Memory says nothing about the upgrade panel and only the cells it
+                # actually read are exact: an UNKNOWN unit is not a perfect read,
+                # and upgrade_quality=1.0 was a plain lie (the reader has no
+                # upgrade field at all).  The weighted overall has to be recomputed
+                # too, otherwise the old CV value kept describing the replaced board.
+                cells = [c for c in target_board.cells if getattr(c, "occupied", False)]
+                if cells:
+                    known = sum(
+                        1
+                        for c in cells
+                        if str(getattr(c, "unit_type", "")).upper() not in ("", "UNKNOWN")
+                    )
+                    # A missing merge label used to be reported as rank 1 with
+                    # 100 % confidence; a guessed rank must not look exact.
+                    ranked = sum(
+                        1
+                        for c in cells
+                        if bool(getattr(c, "rank_known", True)) and int(getattr(c, "rank", 0) or 0) > 0
+                    )
+                    quality.units = known / len(cells)
+                    quality.rank = ranked / len(cells)
+                quality.board = 1.0
+                quality.screen = 1.0
+                fresh = snapshot is not None and snapshot.fresh()
+                # Mana and wave are read *exactly* from the client, so leaving the
+                # detector's OCR-based 0.0 here described the replaced CV pipeline,
+                # not this state.  That cost 15 % of the overall score and pushed
+                # every merge recommendation under the controller's 65 % gate - the
+                # bot silently stopped merging while the board was perfect.
+                if fresh and snapshot.mana is not None:
+                    quality.mana = 1.0
+                if fresh and (snapshot.wave is not None or snapshot.time_left_sec is not None):
+                    quality.wave = 1.0
+                # Readiness comes from the widget's own fill amount, so a known
+                # value is an exact read like mana, not a detector guess.
+                if fresh and snapshot.hero_ready is not None:
+                    quality.hero = 1.0
+                if hasattr(quality, "compute_overall"):
+                    overall = quality.compute_overall()
+                else:
+                    overall = (
+                        quality.screen * 0.25
+                        + quality.board * 0.20
+                        + quality.units * 0.20
+                        + quality.rank * 0.10
+                        + quality.upgrade * 0.05
+                        + quality.mana * 0.10
+                        + quality.wave * 0.05
+                        + quality.hero * 0.05
+                    )
+                    quality.overall = overall
+                if hasattr(state, "overall_confidence"):
+                    state.overall_confidence = overall
         # Mana and wave are exact numbers when the GameScreen is known: the CV
         # values come from OCR and cost a crop+recognise per frame.  Only a
         # fresh snapshot is applied — a stale one would fight the CV detector.

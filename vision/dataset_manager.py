@@ -9,9 +9,10 @@ from __future__ import annotations
 import collections
 import json
 import logging
+import re
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -51,6 +52,25 @@ def write_image_safe(path: Path | str, image: np.ndarray, params: Optional[List[
         return True
     except Exception:
         return False
+
+
+def _safe_segment(raw: Any, fallback: str = "unknown") -> str:
+    """Sanitizes a single path/filename component so untrusted strings cannot traverse directories."""
+    cleaned = re.sub(r"[^A-Za-z0-9_\-]+", "_", str(raw or "").strip()).strip("._")
+    return cleaned or fallback
+
+
+def _unique_path(path: Path) -> Path:
+    """Returns *path* if unused, otherwise appends a numeric suffix to avoid overwriting within the same ms."""
+    if not path.exists():
+        return path
+    stem, suffix, parent = path.stem, path.suffix, path.parent
+    idx = 1
+    while True:
+        cand = parent / f"{stem}_{idx}{suffix}"
+        if not cand.exists():
+            return cand
+        idx += 1
 
 
 class DatasetManager:
@@ -125,13 +145,14 @@ class DatasetManager:
                 continue
 
             # Sub-folder by unit type (or "unknown" / "empty")
-            cat = cell.unit_type if cell.is_known else ("empty" if cell.is_empty else "unknown")
-            target_folder = self.dirs["units"] / cat.lower()
+            cat = unit_slug(cell.unit_type) if cell.is_known else ("empty" if cell.is_empty else "unknown")
+            target_folder = self.dirs["units"] / _safe_segment(cat.lower(), "unknown")
             target_folder.mkdir(parents=True, exist_ok=True)
 
-            crop_filename = f"{cell.label}_{ts}.png"
-            crop_path = target_folder / crop_filename
-            write_image_safe(crop_path, cell_crop)
+            safe_lbl = _safe_segment(cell.label, "cell")
+            crop_path = _unique_path(target_folder / f"{safe_lbl}_{ts}.png")
+            if not write_image_safe(crop_path, cell_crop):
+                raise IOError(f"Could not write dataset crop: {crop_path}")
 
             # Metadata entry
             meta_records.append({
@@ -251,15 +272,16 @@ class DatasetManager:
 
     def label_unit_crop(self, crop_image: np.ndarray, unit_name: str, provenance: Optional[dict] = None) -> Path:
         """Saves a labeled template crop to enhance unit detection."""
-        target_folder = self.dirs["units"] / unit_slug(unit_name)
+        slug = _safe_segment(unit_slug(unit_name), "unknown")
+        target_folder = self.dirs["units"] / slug
         target_folder.mkdir(parents=True, exist_ok=True)
         ts = int(time.time() * 1000)
-        path = target_folder / f"template_{ts}.png"
+        path = _unique_path(target_folder / f"template_{ts}.png")
         if not write_image_safe(path, crop_image):
             raise IOError(f"Could not save template: {path}")
         sidecar = path.with_suffix(".json")
         try:
-            sidecar.write_text(json.dumps({**(provenance or {}), "label": unit_slug(unit_name),
+            sidecar.write_text(json.dumps({**(provenance or {}), "label": slug,
                 "label_source": "manual", "verified": True, "timestamp": time.time()}, ensure_ascii=False), encoding="utf-8")
         except Exception:
             # A template without its provenance sidecar would still be picked up
@@ -271,12 +293,12 @@ class DatasetManager:
                     logger.warning("Could not roll back unprovenanced template %s", leftover)
             raise
 
-        # Update in-memory templates
-        if unit_name not in self.labeled_templates:
-            self.labeled_templates[unit_name] = []
-        self.labeled_templates[unit_name].append(crop_image)
+        # Update in-memory templates keyed consistently by canonical unit_slug
+        if slug not in self.labeled_templates:
+            self.labeled_templates[slug] = []
+        self.labeled_templates[slug].append(crop_image)
 
-        logger.info(f"Added custom unit template for '{unit_name}' -> {path}")
+        logger.info(f"Added custom unit template for '{slug}' -> {path}")
         return path
 
     def save_real_sample(
@@ -289,17 +311,19 @@ class DatasetManager:
         Saves real game sample into dataset/real_samples/<category>/ with provenance metadata.
         Categories: occupied_cells, empty_cells, labeled_cells, actions, mana, wave, board_states
         """
-        target_dir = self.real_dirs.get(category, self.real_samples_dir / category)
+        safe_cat = _safe_segment(category, "misc")
+        target_dir = self.real_dirs.get(category, self.real_samples_dir / safe_cat)
         target_dir.mkdir(parents=True, exist_ok=True)
         ts = int(provenance.get("timestamp", time.time() * 1000))
-        filename = f"sample_{ts}_{provenance.get('cell', 'c')}.png"
-        img_path = target_dir / filename
-        write_image_safe(img_path, image)
+        safe_cell = _safe_segment(provenance.get("cell", "c"), "c")
+        img_path = _unique_path(target_dir / f"sample_{ts}_{safe_cell}.png")
+        if not write_image_safe(img_path, image):
+            raise IOError(f"Could not save real sample: {img_path}")
 
         # Save metadata provenance sidecar
-        meta_path = target_dir / f"sample_{ts}_{provenance.get('cell', 'c')}.json"
+        meta_path = img_path.with_suffix(".json")
         provenance_record = dict(provenance)
-        provenance_record["image_file"] = filename
+        provenance_record["image_file"] = img_path.name
         provenance_record["saved_at"] = time.time()
         with open(meta_path, "w", encoding="utf-8") as f:
             json.dump(provenance_record, f, indent=2)
@@ -371,9 +395,9 @@ class DatasetManager:
         user_photos_board = Path.home() / "OneDrive" / "Desktop" / "RushRoyale_AI_Photos" / "board"
 
         for sub in units_dir.iterdir():
-            if sub.is_dir() and sub.name not in ("empty", "unknown"):
-                unit_name = sub.name.capitalize()
-                templates[unit_name] = []
+            if sub.is_dir() and sub.name.lower() not in ("empty", "unknown"):
+                unit_key = unit_slug(sub.name)
+                templates.setdefault(unit_key, [])
 
                 # 1. Load from dataset/units/<unit>/
                 for img_file in sub.iterdir():
@@ -385,7 +409,7 @@ class DatasetManager:
                     ):
                         img = read_image_safe(img_file)
                         if img is not None and img.size > 0:
-                            templates[unit_name].append(img)
+                            templates[unit_key].append(img)
 
                 # 2. Also load from user's live photos folder if present
                 if user_photos_board and user_photos_board.resolve() != units_dir.resolve():
@@ -398,6 +422,6 @@ class DatasetManager:
                             if img_file.is_file() and img_file.suffix.lower() in (".png", ".jpg", ".jpeg"):
                                 img = read_image_safe(img_file)
                                 if img is not None and img.size > 0:
-                                    templates[unit_name].append(img)
+                                    templates[unit_key].append(img)
 
         return templates

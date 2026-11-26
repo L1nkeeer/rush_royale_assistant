@@ -154,11 +154,11 @@ class ArchetypeEngine:
                     protected.add(c.label)
 
         elif archetype == DeckArchetype.INQUISITOR:
-            # Active counts are 1, 4, 7, 9
+            # Active counts are 1, 4, 7, 10
             inq_cells = [
                 c for c in board.cells if not c.is_empty and "inq" in self._norm(getattr(c, "unit_type", ""))
             ]
-            if len(inq_cells) in (1, 4, 7, 9):
+            if len(inq_cells) in (1, 4, 7, 10):
                 for c in inq_cells:
                     if getattr(c, "rank", 1) >= 2:
                         protected.add(c.label)
@@ -186,7 +186,6 @@ class ArchetypeEngine:
         archetype = self.detect_archetype(state, override=override_archetype)
         protected = self.find_protected_cells(state, archetype)
 
-        c_src = board.get_cell_by_label(src_label) if (board and src_label) else None
         c_tgt = board.get_cell_by_label(tgt_label) if (board and tgt_label) else None
 
         why = []
@@ -209,19 +208,24 @@ class ArchetypeEngine:
                 why.append(f"+ guaranteed core DPS promotion: upgrades {c_tgt.unit_type} at {tgt_label} to rank {c_tgt.rank + 1}")
                 delta += 8.0
 
-        # Inquisitor threshold synergy
+        # Inquisitor threshold synergy (only when the action actually alters Inquisitor count)
         if archetype == DeckArchetype.INQUISITOR and board:
-            inq_count = sum(1 for _c in board.cells if not _c.is_empty and "inq" in self._norm(getattr(_c, "unit_type", "")))
-            if inq_count == 2:
-                if merge_kind == "mime_merge":
-                    delta += 15.0
-                    why.append("+ ACTIVATES Inquisitors threshold (2 -> 1)")
-                elif merge_kind == "standard":
-                    delta -= 12.0
-                    why.append("- high risk: standard merge risks dropping Inquisitor count to 0")
-            elif inq_count in (1, 4, 7, 9):
-                delta -= 15.0
-                why.append(f"- deactivates Inquisitor bonus (drops from active threshold {inq_count})")
+            c_src_inq = board.get_cell_by_label(src_label) if src_label else None
+            s_norm = self._norm(getattr(c_src_inq, "unit_type", "")) if c_src_inq else self._norm(unit_type)
+            t_norm = self._norm(getattr(c_tgt, "unit_type", "")) if c_tgt else ""
+            involves_inq = ("inq" in s_norm) or ("inq" in t_norm)
+            if merge_kind != "dryad_upgrade" and involves_inq:
+                inq_count = sum(1 for _c in board.cells if not _c.is_empty and "inq" in self._norm(getattr(_c, "unit_type", "")))
+                if inq_count == 2:
+                    if merge_kind == "mime_merge":
+                        delta += 15.0
+                        why.append("+ ACTIVATES Inquisitors threshold (2 -> 1)")
+                    elif merge_kind == "standard":
+                        delta -= 12.0
+                        why.append("- high risk: standard merge risks dropping Inquisitor count to 0")
+                elif inq_count in (1, 4, 7, 10):
+                    delta -= 15.0
+                    why.append(f"- deactivates Inquisitor bonus (drops from active threshold {inq_count})")
 
         # Monk horizontal / vertical line protection
         if archetype == DeckArchetype.MONK and board:

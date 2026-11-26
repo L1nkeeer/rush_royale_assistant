@@ -124,9 +124,8 @@ class Board:
     def is_center_cross_candidate(self, cell: Cell) -> bool:
         """
         Returns True if cell can form a full 4-way orthogonal cross (Cultist/Knight Statue).
-        In a 3x5 board, only (row=1, col in [1, 2, 3]) have all 4 orthogonal neighbors!
         """
-        return cell.row == 1 and 1 <= cell.column <= 3
+        return 1 <= cell.row <= max(1, self.rows - 2) and 1 <= cell.column <= max(1, self.cols - 2)
 
     def count_units_by_type(self) -> Dict[str, int]:
         counts: Dict[str, int] = {}
@@ -167,12 +166,14 @@ class Board:
         )
 
     def ascii_representation(self) -> str:
-        """Returns readable terminal/debug layout of the 3x5 board."""
+        """Returns readable terminal/debug layout of the board."""
         lines = []
-        lines.append("     1        2        3        4        5    ")
-        lines.append("  +--------+--------+--------+--------+--------+")
+        header = "  " + "".join(f"   {c + 1}     " for c in range(self.cols))
+        sep = "  +" + "+".join("--------" for _ in range(self.cols)) + "+"
+        lines.append(header)
+        lines.append(sep)
         for r in range(self.rows):
-            row_letter = ROW_LETTERS[r]
+            row_letter = ROW_LETTERS[r] if r < len(ROW_LETTERS) else f"R{r}"
             row_cells = [self.get_cell(r, c) for c in range(self.cols)]
             
             # Line 1: Unit name

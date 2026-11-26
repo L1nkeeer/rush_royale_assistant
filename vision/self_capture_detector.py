@@ -15,7 +15,6 @@ import hashlib
 import logging
 import os
 from typing import Optional, Sequence, Tuple
-import cv2
 import numpy as np
 
 logger = logging.getLogger("SelfCaptureDetector")
@@ -75,8 +74,10 @@ class SelfCaptureDetector:
         """
         Inspects captured image for assistant UI presence and recursive nested patterns.
         """
-        if frame is None or frame.size == 0:
+        if frame is None or not isinstance(frame, np.ndarray) or frame.size == 0:
             return False, "Frame is empty."
+        if frame.ndim != 3 or frame.shape[2] < 3:
+            return False, f"Invalid frame dimensions: {frame.shape}."
 
         # 1. Target identity validation
         valid_id, id_msg = self.validate_target_identity(target_hwnd, target_pid, "")
@@ -92,7 +93,14 @@ class SelfCaptureDetector:
         # 2. Assistant UI Fingerprinting
         # Sample the image to check for dominant assistant dark background
         # Assistant theme colors: #101114 (BGR ~ 20, 17, 16), #17191E (BGR ~ 30, 25, 23)
-        sample = frame[::8, ::8]  # Fast strided sample
+        sample = frame[::8, ::8, :3]  # Fast strided sample
+        if not np.isfinite(sample).all():
+            return False, "Frame buffer contains NaN or Inf values."
+        if sample.dtype != np.uint8:
+            if np.issubdtype(sample.dtype, np.floating) and float(np.max(sample)) <= 1.0 and float(np.min(sample)) >= 0.0:
+                sample = np.clip(sample * 255.0, 0.0, 255.0).astype(np.uint8)
+            else:
+                sample = np.clip(sample, 0, 255).astype(np.uint8)
         b, g, r = sample[:, :, 0], sample[:, :, 1], sample[:, :, 2]
 
         # Check for near-neutral very dark slate pixels characteristic of our UI background

@@ -12,9 +12,9 @@ import logging
 import time
 from typing import Dict, List, Optional, Set
 
-from game.action import ActionRecord, PlayerActionType
+from game.action import ActionRecord
 from game.cell import Cell
-from game.game_state import Board, GameState
+from game.game_state import GameState
 from game.units import unit_slug
 
 logger = logging.getLogger("CombatTracker")
@@ -74,7 +74,6 @@ class CombatTracker:
         self.pawn_armor_debuff: Dict[str, float] = {}   # cell_label -> negative %
         self.pawn_shred_output: Dict[str, float] = {}   # cell_label -> positive %
         self._dodged_cells: Set[str] = set()
-        self._last_boss_name: str = ""
         self._threat_start_time: float = 0.0
 
     def reset(self) -> None:
@@ -86,7 +85,6 @@ class CombatTracker:
         self.pawn_armor_debuff.clear()
         self.pawn_shred_output.clear()
         self._dodged_cells.clear()
-        self._last_boss_name = ""
         self._threat_start_time = 0.0
 
     def update(self, state: GameState, action: Optional[ActionRecord] = None) -> None:
@@ -129,22 +127,40 @@ class CombatTracker:
                 self._dodged_cells.add(src_lbl)
                 logger.info(f"Targeted cell {src_lbl} successfully dodged threat via merge!")
 
+            act_raw = getattr(action, "action_type", getattr(action, "action", None))
+            act_val = str(getattr(act_raw, "value", act_raw) or "").upper()
+            mkind = str(getattr(action, "merge_kind", "") or "").lower()
+            both_scrappers = bool(src_lbl in self.scrapper_stacks and tgt_lbl in self.scrapper_stacks)
+            is_consume_act = (
+                act_val == "CONSUME"
+                or mkind in ("scrapper_consume", "dragon_consume")
+                or (
+                    act_val == "MERGE"
+                    and mkind in ("", "standard")
+                    and bool(src_lbl and tgt_lbl)
+                    and not both_scrappers
+                    and (tgt_lbl in self.scrapper_stacks or src_lbl in self.scrapper_stacks)
+                )
+            )
+            is_sword_merge = act_val == "MERGE" and mkind not in ("dryad_upgrade", "harlequin_copy", "scrapper_consume", "dragon_consume")
+
             # If action was a Scrapper feed: increment absorb count
-            if tgt_lbl and tgt_lbl in self.scrapper_stacks:
-                curr = self.scrapper_stacks.get(tgt_lbl, 0)
-                next_st = (curr + 1) % 4
-                self.scrapper_stacks[tgt_lbl] = next_st
-                logger.info(f"Scrapper on {tgt_lbl} absorbed pawn: {next_st}/4 stacks")
-            elif src_lbl and src_lbl in self.scrapper_stacks:
-                curr = self.scrapper_stacks.pop(src_lbl, 0)
-                next_st = (curr + 1) % 4
-                if tgt_lbl:
+            if is_consume_act:
+                if tgt_lbl and tgt_lbl in self.scrapper_stacks:
+                    curr = self.scrapper_stacks.get(tgt_lbl, 0)
+                    next_st = (curr + 1) % 4
                     self.scrapper_stacks[tgt_lbl] = next_st
-                logger.info(f"Scrapper on {src_lbl} absorbed pawn into {tgt_lbl}: {next_st}/4 stacks")
+                    logger.info(f"Scrapper on {tgt_lbl} absorbed pawn: {next_st}/4 stacks")
+                elif src_lbl and src_lbl in self.scrapper_stacks:
+                    curr = self.scrapper_stacks.pop(src_lbl, 0)
+                    next_st = (curr + 1) % 4
+                    if tgt_lbl:
+                        self.scrapper_stacks[tgt_lbl] = next_st
+                    logger.info(f"Scrapper on {src_lbl} absorbed pawn into {tgt_lbl}: {next_st}/4 stacks")
 
             # If action was a Sword merge: distribute orbs to combat units
             act_unit = unit_slug(getattr(action, "unit_type", "")).lower().replace("_", "")
-            if act_unit in SWORD_SLUGS:
+            if is_sword_merge and act_unit in SWORD_SLUGS:
                 # Find best combat pawns to give a sword orb
                 dps_cells = []
                 for cell in board.cells:

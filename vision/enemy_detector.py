@@ -23,7 +23,7 @@ class EnemyDetector:
         if track_bgr is None or track_bgr.size == 0:
             return 0, 0.0
 
-        h, w = track_bgr.shape[:2]
+        h = track_bgr.shape[0]
         hsv = cv2.cvtColor(track_bgr, cv2.COLOR_BGR2HSV)
 
         # In Rush Royale, monsters commonly have red or purple body accents and green/red HP bars

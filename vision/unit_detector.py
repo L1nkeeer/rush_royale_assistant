@@ -76,11 +76,21 @@ class UnitDetector:
 
         # Empty stubs kept for diagnostics & test assertions
         self.reference_cache: Dict[str, Dict[str, np.ndarray]] = {}
+        self.real_samples_cache: Dict[str, List[np.ndarray]] = {}
+        self.custom_templates: Dict[str, List[np.ndarray]] = {}
+        self._evaluation_run: int = 0
 
         # Temporal confirmation (3 frames buffer per cell for occupancy)
         self.temporal_history: Dict[str, Deque[Tuple[str, float]]] = collections.defaultdict(
             lambda: collections.deque(maxlen=3)
         )
+
+    def set_custom_templates(self, templates: Optional[Dict[str, List[np.ndarray]]]) -> None:
+        """Accepts custom user templates for tooling compatibility."""
+        if not templates:
+            self.custom_templates = {}
+            return
+        self.custom_templates = {str(k): list(v) for k, v in templates.items()}
 
     @property
     def is_loaded(self) -> bool:

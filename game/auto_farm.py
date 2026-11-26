@@ -69,7 +69,11 @@ class AutoFarmController:
                 self.farm_mode = FarmMode.COOP_CHAPTER_6
 
         # Delays & timeouts (seconds)
-        self.lobby_delay_sec: float = 1.5
+        cfg_delay = getattr(self.config, "auto_farm_delay_sec", None) if self.config is not None else None
+        try:
+            self.lobby_delay_sec: float = max(0.5, float(cfg_delay)) if cfg_delay is not None else 1.5
+        except (TypeError, ValueError):
+            self.lobby_delay_sec = 1.5
         self.step_delay_sec: float = 1.0
         self.results_settle_delay_sec: float = 1.2
         self.results_dismiss_interval_sec: float = 1.0
@@ -197,6 +201,11 @@ class AutoFarmController:
             self._action_started_time = 0.0
             self._set_state_locked(FarmState.STOPPED, reason, callbacks)
             logger.info("AutoFarmController stopped: %s", reason)
+        if self.auto_controller is not None and getattr(self.auto_controller, "enabled", False):
+            try:
+                self.auto_controller.disable()
+            except Exception:
+                logger.exception("Error disabling auto_controller on farm stop")
         self._run_callbacks(callbacks)
 
     def toggle(self) -> bool:
@@ -332,6 +341,7 @@ class AutoFarmController:
 
         callbacks: List[Tuple[Callable[..., Any], Tuple[Any, ...]]] = []
         should_enable_auto_ctrl = False
+        should_disable_auto_ctrl = False
         pending_click: Optional[Callable[[], None]] = None
 
         with self._lock:
@@ -454,6 +464,7 @@ class AutoFarmController:
                             f"Матч #{self.matches_completed} завершен. Экран результатов...",
                             callbacks,
                         )
+                        should_disable_auto_ctrl = True
                 elif (now - self._match_start_time) > self.match_timeout_sec:
                     logger.warning("Match exceeded safety timeout of %.1f s; stopping auto-farm", self.match_timeout_sec)
                     self.enabled = False
@@ -465,6 +476,7 @@ class AutoFarmController:
                         f"Таймаут боя ({int(self.match_timeout_sec)} с). Фарм остановлен.",
                         callbacks,
                     )
+                    should_disable_auto_ctrl = True
 
             elif self.state == FarmState.MATCH_ENDED:
                 if reentry_confirmed:
@@ -504,6 +516,11 @@ class AutoFarmController:
                 self.auto_controller.enable()
             except Exception:
                 logger.exception("Error enabling auto_controller on match start")
+        elif should_disable_auto_ctrl and self.auto_controller is not None and getattr(self.auto_controller, "enabled", False):
+            try:
+                self.auto_controller.disable()
+            except Exception:
+                logger.exception("Error disabling auto_controller on match end")
 
         self._run_callbacks(callbacks)
 

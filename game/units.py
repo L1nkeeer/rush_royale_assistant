@@ -1,4 +1,5 @@
 """Canonical identifiers shared by deck settings, CV and evaluation."""
+import functools
 import re
 
 DISPLAY_NAMES = {
@@ -65,11 +66,15 @@ EXTRA_UNIT_ALIASES = {
     "pawnherodragon": "scrapper",
 }
 
+_SLUG_CLEAN_RE = re.compile(r"[\s_-]+")
+_SLUG_ALIASES = {_SLUG_CLEAN_RE.sub("", v.lower()): k for k, v in RUSSIAN_NAMES.items()}
+_SLUG_ALIASES.update(EXTRA_UNIT_ALIASES)
+
+
+@functools.lru_cache(maxsize=1024)
 def unit_slug(name):
-    key = re.sub(r"[\s_-]+", "", str(name).lower())
-    aliases = {re.sub(r"[\s_-]+", "", v.lower()): k for k, v in RUSSIAN_NAMES.items()}
-    aliases.update(EXTRA_UNIT_ALIASES)
-    return aliases.get(key, key)
+    key = _SLUG_CLEAN_RE.sub("", str(name).lower())
+    return _SLUG_ALIASES.get(key, key)
 
 
 # The client names its animation clips after the unit: "PawnMageCold_Idle",

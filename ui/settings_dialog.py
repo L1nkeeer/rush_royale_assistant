@@ -45,6 +45,7 @@ BUTTON_TOGGLES = [
     ("merge", "Слияние (СЛИТЬ / АВТО)", "Кнопки F8 и авто-слияние F9"),
     ("summon", "Призыв (ПРИЗВАТЬ / авто)", "Кнопка F7 и переключатель авто-призыва"),
     ("abilities", "Способности (герой / заклинание)", "Переключатели авто-нажатия способностей"),
+    ("autofarm", "Авто-фарм (цикл боёв)", "Переключатель авто-входа в бой, режим и лимит"),
     ("dataset", "DATASET", "Снимок кадра в датасет"),
     ("calibration", "CALIBRATION", "Открыть калибровку поля"),
     ("hud", "DEBUG HUD (OFF/COMPACT/FULL)", "Уровень разметки поверх превью"),
@@ -64,7 +65,7 @@ TOOLS = [
 ]
 
 VISIBILITY_PRESETS = {
-    "Минимум": {"merge_mode", "merge", "summon", "abilities", "dataset", "calibration", "hud", "frame", "replay", "scan"},
+    "Минимум": {"merge_mode", "merge", "summon", "abilities", "autofarm", "dataset", "calibration", "hud", "frame", "replay", "scan"},
     "Стандарт": {"frame", "replay", "scan"},
     "Всё видно": set(),
 }
@@ -824,10 +825,6 @@ class SettingsDialog(QDialog):
 
     def _on_video_disabled_changed(self, checked: bool) -> None:
         self.config.video_capture_disabled = bool(checked)
-        self._persist()
-
-    def _on_in_game_overlay_changed(self, checked: bool) -> None:
-        self.config.in_game_overlay_enabled = bool(checked)
         self._persist()
 
     def _on_board_changed(self) -> None:

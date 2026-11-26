@@ -4,12 +4,12 @@ Cell representation for Rush Royale 3x5 grid.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from game.units import unit_slug
 
-ROW_LETTERS = ["A", "B", "C"]
+ROW_LETTERS = ["A", "B", "C", "D", "E"]
 
 
 @dataclass

@@ -34,6 +34,7 @@ def recorder(tmp_path):
     yield rec
     if rec.is_running:
         rec.stop_recording()
+    rec.shutdown_board_source()
 
 
 def summoned(before, label="A1"):

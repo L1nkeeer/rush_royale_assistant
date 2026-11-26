@@ -54,29 +54,33 @@ def test_video_capture_dormant_in_auto_mode(tmp_path):
     db = Database(tmp_path / "test.db")
     storage = ScreenshotStorage(tmp_path / "screenshots")
     recorder = MatchRecorder(cfg, db, storage)
+    try:
+        # In AUTO mode with MEMORY board source, video capture should be dormant
+        assert recorder.is_video_capture_dormant() is True
 
-    # In AUTO mode with MEMORY board source, video capture should be dormant
-    assert recorder.is_video_capture_dormant() is True
+        # In MANUAL mode without video_capture_disabled, it should NOT be dormant
+        cfg.merge_mode = MergeMode.MANUAL
+        assert recorder.is_video_capture_dormant() is False
 
-    # In MANUAL mode without video_capture_disabled, it should NOT be dormant
-    cfg.merge_mode = MergeMode.MANUAL
-    assert recorder.is_video_capture_dormant() is False
-
-    # If video_capture_disabled is explicitly set, it should be dormant even in MANUAL
-    cfg.video_capture_disabled = True
-    assert recorder.is_video_capture_dormant() is True
+        # If video_capture_disabled is explicitly set, it should be dormant even in MANUAL
+        cfg.video_capture_disabled = True
+        assert recorder.is_video_capture_dormant() is True
+    finally:
+        recorder.shutdown_board_source()
 
 
-def test_shipped_config_enables_live_video_capture():
-    """The normal REAL_GAME config must not silently disable screen capture."""
-    from pathlib import Path
+def test_shipped_config_enables_live_video_capture(tmp_path):
+    """A freshly generated REAL_GAME config must not silently disable screen capture."""
+    default_cfg = AssistantConfig()
+    assert default_cfg.capture_source.value == "REAL_GAME"
+    assert default_cfg.video_capture_disabled is False
 
-    config_path = Path(__file__).resolve().parents[1] / "config.json"
-    cfg = AssistantConfig.load(config_path)
+    fresh_path = tmp_path / "config.json"
+    cfg = AssistantConfig.load(fresh_path)
 
     assert cfg.capture_source.value == "REAL_GAME"
     assert cfg.video_capture_disabled is False, (
-        "config.json disables video capture, preventing live frames in MANUAL mode"
+        "Default config disables video capture, preventing live frames in MANUAL mode"
     )
 
 

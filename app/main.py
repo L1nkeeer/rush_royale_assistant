@@ -108,16 +108,18 @@ def setup_logging(level: int = logging.INFO) -> None:
     file_handler = logging.handlers.RotatingFileHandler(
         log_path, maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUP_COUNT, encoding="utf-8"
     )
-    stream_handler = logging.StreamHandler()
-
     file_handler.addFilter(repeat_filter)
-    stream_handler.addFilter(repeat_filter)
+    handlers: list[logging.Handler] = [file_handler]
+    if sys.stderr is not None:
+        stream_handler = logging.StreamHandler()
+        stream_handler.addFilter(repeat_filter)
+        handlers.append(stream_handler)
 
     logging.basicConfig(
         level=level,
         format="%(asctime)s [%(levelname)s] [%(name)s] %(message)s",
         datefmt="%H:%M:%S",
-        handlers=[stream_handler, file_handler],
+        handlers=handlers,
         force=True,
     )
 
@@ -189,11 +191,20 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Enable detailed debug logging",
     )
+    parser.add_argument(
+        "--no-banner",
+        action="store_true",
+        help="Disable animated startup skull banner",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
+    if not args.no_banner:
+        from app.banner import play_startup_animation
+
+        play_startup_animation(enabled=True)
     setup_logging(level=logging.DEBUG if args.debug else logging.INFO)
     setup_exception_hook()
 
@@ -203,6 +214,8 @@ def main() -> int:
     config = AssistantConfig.load()
     if args.mock:
         config.capture_source = CaptureSource.MOCK_SIMULATOR
+        config.board_source = "CV"
+        config.video_capture_disabled = False
         config.save_on_close = False
     if args.window:
         config.target_window_title = args.window

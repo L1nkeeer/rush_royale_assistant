@@ -24,7 +24,7 @@
   "save_action_screenshots": true,
   "rolling_buffer_seconds": 5.0,
   "replay_full_resolution": false,
-  "replay_frame_fps": 5.0,
+  "replay_frame_fps": 5,
   "replay_save_stride": 2,
   "replay_jpeg_quality": 85,
   "confidence_threshold": 0.7,
@@ -38,9 +38,9 @@
   "background_video": false,
   "background_video_path": "C:/Users/bykir/Downloads/Cosmic_background_light_ribbons_\u2026_20261019002705.mp4",
   "background_video_dim": 0.55,
-  "ui_hue": 221,
-  "ui_saturation": 1.0,
-  "ui_brightness": 0.87,
+  "ui_hue": 150,
+  "ui_saturation": 0.25,
+  "ui_brightness": 0.95,
   "ui_font_scale": 0.93,
   "ui_density": "compact",
   "hidden_buttons": [
@@ -166,9 +166,16 @@
       0.37,
       0.36,
       0.06
+    ],
+    "results_popup_continue_roi": [
+      0.55,
+      0.54,
+      0.22,
+      0.07
     ]
   },
   "telegram_bot_token": "",
   "telegram_chat_id": "",
-  "telegram_proxy": "http://127.0.0.1:9697"
+  "telegram_proxy": "http://127.0.0.1:9697",
+  "telegram_notify_victories": true
 }

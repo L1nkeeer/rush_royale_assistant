@@ -126,9 +126,15 @@ class Process:
 
     # -- lifecycle ---------------------------------------------------------
     def close(self) -> None:
-        if self.handle:
+        if getattr(self, "handle", None):
             k32.CloseHandle(self.handle)
             self.handle = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def __enter__(self) -> "Process":
         return self

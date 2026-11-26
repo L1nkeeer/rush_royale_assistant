@@ -10,15 +10,13 @@ from __future__ import annotations
 import logging
 import time
 from enum import Enum
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Dict, Optional
 
 from ai.learning_engine import LearningEngine
 from app.config import AssistantConfig
 from data.database import Database
-from data.recorder import MatchRecorder, RecordingSessionState
+from data.recorder import MatchRecorder
 from data.storage import ScreenshotStorage
-from game.action import ActionRecord, PlayerActionType
-from game.game_state import GameState
 
 logger = logging.getLogger("MatchSessionService")
 

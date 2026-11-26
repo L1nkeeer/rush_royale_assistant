@@ -19,7 +19,15 @@ def mock_controller():
     ctrl.is_executing = False
     ctrl._stop_latch = threading.Event()
     ctrl.is_panic_key_pressed.return_value = False
-    ctrl.execute_roi_click_async.return_value = True
+    ctrl.is_window_valid.return_value = True
+
+    def _fake_roi_click(*args, **kwargs):
+        cb = kwargs.get("on_completed")
+        if callable(cb):
+            cb(True)
+        return True
+
+    ctrl.execute_roi_click_async.side_effect = _fake_roi_click
     return ctrl
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -32,10 +32,14 @@ class ViewportROI:
     h: float
 
     def to_pixels(self, frame_w: int, frame_h: int) -> Tuple[int, int, int, int]:
-        px = int(self.x * frame_w)
-        py = int(self.y * frame_h)
-        pw = int(self.w * frame_w)
-        ph = int(self.h * frame_h)
+        frame_w = max(0, int(frame_w))
+        frame_h = max(0, int(frame_h))
+        if frame_w == 0 or frame_h == 0:
+            return 0, 0, 0, 0
+        px = max(0, min(int(self.x * frame_w), frame_w - 1))
+        py = max(0, min(int(self.y * frame_h), frame_h - 1))
+        pw = max(1, min(int(self.w * frame_w), frame_w - px))
+        ph = max(1, min(int(self.h * frame_h), frame_h - py))
         return px, py, pw, ph
 
     def crop(self, frame: np.ndarray) -> np.ndarray:
@@ -52,24 +56,24 @@ class ViewportROI:
 class CalibrationProfile:
     """Canonical calibration structure containing all ROIs for Rush Royale."""
     viewport: ViewportROI = field(default_factory=lambda: ViewportROI(0.0, 0.0, 1.0, 1.0))
-    board: ViewportROI = field(default_factory=lambda: ViewportROI(0.08, 0.58, 0.84, 0.24))
-    mana: ViewportROI = field(default_factory=lambda: ViewportROI(0.32, 0.82, 0.18, 0.06))
+    board: ViewportROI = field(default_factory=lambda: ViewportROI(0.178, 0.588, 0.651, 0.23))
+    mana: ViewportROI = field(default_factory=lambda: ViewportROI(0.16, 0.825, 0.24, 0.06))
     wave: ViewportROI = field(default_factory=lambda: ViewportROI(0.28, 0.515, 0.42, 0.058))
-    hero: ViewportROI = field(default_factory=lambda: ViewportROI(0.55, 0.82, 0.18, 0.08))
+    hero: ViewportROI = field(default_factory=lambda: ViewportROI(0.795, 0.908, 0.163, 0.083))
     # Legacy alias kept for callers that still say "ability".  It now points at
     # the battle spell, not at the hero portrait: the two are separate buttons.
     ability: ViewportROI = field(default_factory=lambda: ViewportROI(0.712, 0.828, 0.130, 0.075))
     battle_spell: ViewportROI = field(default_factory=lambda: ViewportROI(0.712, 0.828, 0.130, 0.075))
-    deck: ViewportROI = field(default_factory=lambda: ViewportROI(0.08, 0.90, 0.84, 0.09))
-    track: ViewportROI = field(default_factory=lambda: ViewportROI(0.15, 0.38, 0.70, 0.15))
-    summon: ViewportROI = field(default_factory=lambda: ViewportROI(0.46, 0.82, 0.16, 0.06))
+    deck: ViewportROI = field(default_factory=lambda: ViewportROI(0.037, 0.897, 0.747, 0.095))
+    track: ViewportROI = field(default_factory=lambda: ViewportROI(0.005, 0.584, 0.166, 0.242))
+    summon: ViewportROI = field(default_factory=lambda: ViewportROI(0.525, 0.852, 0.11, 0.04))
     battle_button: ViewportROI = field(default_factory=lambda: ViewportROI(0.32, 0.78, 0.40, 0.09))
-    results_continue: ViewportROI = field(default_factory=lambda: ViewportROI(0.35, 0.91, 0.30, 0.06))
-    coop_tab: ViewportROI = field(default_factory=lambda: ViewportROI(0.60, 0.73, 0.28, 0.08))
+    results_continue: ViewportROI = field(default_factory=lambda: ViewportROI(0.30, 0.86, 0.40, 0.08))
+    coop_tab: ViewportROI = field(default_factory=lambda: ViewportROI(0.75, 0.75, 0.20, 0.11))
     coop_chapter6: ViewportROI = field(default_factory=lambda: ViewportROI(0.20, 0.39, 0.60, 0.08))
-    coop_endless: ViewportROI = field(default_factory=lambda: ViewportROI(0.35, 0.62, 0.30, 0.08))
-    coop_battle: ViewportROI = field(default_factory=lambda: ViewportROI(0.35, 0.62, 0.30, 0.08))
-    coop_random_partner: ViewportROI = field(default_factory=lambda: ViewportROI(0.55, 0.35, 0.25, 0.08))
+    coop_endless: ViewportROI = field(default_factory=lambda: ViewportROI(0.20, 0.50, 0.60, 0.08))
+    coop_battle: ViewportROI = field(default_factory=lambda: ViewportROI(0.36, 0.66, 0.30, 0.06))
+    coop_random_partner: ViewportROI = field(default_factory=lambda: ViewportROI(0.52, 0.37, 0.36, 0.06))
     results_popup_continue: ViewportROI = field(default_factory=lambda: ViewportROI(0.55, 0.54, 0.22, 0.07))
     rows: int = 3
     cols: int = 5
@@ -81,10 +85,10 @@ class CalibrationProfile:
             return calib
 
         board = ViewportROI(
-            getattr(calib, "board_top_left_x", 0.08),
-            getattr(calib, "board_top_left_y", 0.58),
-            getattr(calib, "board_width", 0.84),
-            getattr(calib, "board_height", 0.24),
+            getattr(calib, "board_top_left_x", 0.178),
+            getattr(calib, "board_top_left_y", 0.588),
+            getattr(calib, "board_width", 0.651),
+            getattr(calib, "board_height", 0.23),
         )
 
         def to_roi(val: Any, default: Tuple[float, float, float, float]) -> ViewportROI:
@@ -94,14 +98,14 @@ class CalibrationProfile:
                 return ViewportROI(val[0], val[1], val[2], val[3])
             return ViewportROI(*default)
 
-        mana = to_roi(getattr(calib, "mana_roi", None), (0.32, 0.82, 0.18, 0.06))
+        mana = to_roi(getattr(calib, "mana_roi", None), (0.16, 0.825, 0.24, 0.06))
         wave = to_roi(getattr(calib, "wave_roi", None), (0.28, 0.515, 0.42, 0.058))
-        hero = to_roi(getattr(calib, "hero_roi", None), (0.55, 0.82, 0.18, 0.08))
+        hero = to_roi(getattr(calib, "hero_roi", None), (0.795, 0.908, 0.163, 0.083))
         battle_spell = to_roi(
             getattr(calib, "battle_spell_roi", None), (0.712, 0.828, 0.130, 0.075)
         )
-        deck = to_roi(getattr(calib, "deck_cards_roi", None), (0.08, 0.90, 0.84, 0.09))
-        track = to_roi(getattr(calib, "enemy_track_roi", None), (0.15, 0.38, 0.70, 0.15))
+        deck = to_roi(getattr(calib, "deck_cards_roi", None), (0.037, 0.897, 0.747, 0.095))
+        track = to_roi(getattr(calib, "enemy_track_roi", None), (0.005, 0.584, 0.166, 0.242))
         battle_button = to_roi(
             getattr(calib, "battle_button_roi", None), (0.32, 0.78, 0.40, 0.09)
         )
@@ -109,19 +113,19 @@ class CalibrationProfile:
             getattr(calib, "results_continue_roi", None), (0.30, 0.86, 0.40, 0.08)
         )
         coop_tab = to_roi(
-            getattr(calib, "coop_tab_roi", None), (0.60, 0.73, 0.28, 0.08)
+            getattr(calib, "coop_tab_roi", None), (0.75, 0.75, 0.20, 0.11)
         )
         coop_chapter6 = to_roi(
             getattr(calib, "coop_chapter6_roi", None), (0.20, 0.39, 0.60, 0.08)
         )
         coop_endless = to_roi(
-            getattr(calib, "coop_endless_roi", None), (0.35, 0.62, 0.30, 0.08)
+            getattr(calib, "coop_endless_roi", None), (0.20, 0.50, 0.60, 0.08)
         )
         coop_battle = to_roi(
-            getattr(calib, "coop_battle_roi", None), (0.35, 0.62, 0.30, 0.08)
+            getattr(calib, "coop_battle_roi", None), (0.36, 0.66, 0.30, 0.06)
         )
         coop_random_partner = to_roi(
-            getattr(calib, "coop_random_partner_roi", None), (0.55, 0.35, 0.25, 0.08)
+            getattr(calib, "coop_random_partner_roi", None), (0.52, 0.37, 0.36, 0.06)
         )
         results_popup_continue = to_roi(
             getattr(calib, "results_popup_continue_roi", None), (0.55, 0.54, 0.22, 0.07)
@@ -129,7 +133,7 @@ class CalibrationProfile:
 
         return cls(
             board=board,
-            summon=to_roi(getattr(calib, "summon_roi", None), (0.46, 0.82, 0.16, 0.06)),
+            summon=to_roi(getattr(calib, "summon_roi", None), (0.525, 0.852, 0.11, 0.04)),
             mana=mana,
             wave=wave,
             hero=hero,
@@ -264,6 +268,8 @@ class CalibrationSystem:
         return 0, 0, w, h
 
     def get_cell_rois(self, viewport_w: int, viewport_h: int) -> List[Tuple[int, int, int, int, int, int]]:
+        viewport_w = max(0, int(viewport_w))
+        viewport_h = max(0, int(viewport_h))
         rows = _grid_size(self.rows, 3)
         cols = _grid_size(self.cols, 5)
         bx, by, bw, bh = self.board_roi.to_pixels(viewport_w, viewport_h)
@@ -279,6 +285,16 @@ class CalibrationSystem:
                 cy = int(by + r * cell_h + pad_y)
                 cw = int(cell_w - 2 * pad_x)
                 ch = int(cell_h - 2 * pad_y)
+                if viewport_w > 0 and viewport_h > 0:
+                    cx = max(0, min(cx, viewport_w - 1))
+                    cy = max(0, min(cy, viewport_h - 1))
+                    cw = max(1, min(cw, viewport_w - cx))
+                    ch = max(1, min(ch, viewport_h - cy))
+                else:
+                    cx = max(0, cx)
+                    cy = max(0, cy)
+                    cw = max(1, cw)
+                    ch = max(1, ch)
                 results.append((r, c, cx, cy, cw, ch))
         return results
 
@@ -291,16 +307,36 @@ class CalibrationSystem:
     def load_from_file(cls, file_path: Path | str) -> CalibrationSystem:
         with open(file_path, "r", encoding="utf-8") as f:
             data = json.load(f)
+        defaults = CalibrationProfile()
+
+        def _load_roi(key: str, fallback: ViewportROI) -> ViewportROI:
+            raw = data.get(key)
+            if isinstance(raw, dict):
+                return ViewportROI(**raw)
+            if isinstance(raw, (list, tuple)) and len(raw) >= 4:
+                return ViewportROI(raw[0], raw[1], raw[2], raw[3])
+            return ViewportROI(fallback.x, fallback.y, fallback.w, fallback.h)
+
+        battle_spell = _load_roi("battle_spell", _load_roi("ability", defaults.battle_spell))
         profile = CalibrationProfile(
-            board=ViewportROI(**data["board"]),
-            summon=ViewportROI(**data.get("summon", {"x": 0.46, "y": 0.82, "w": 0.16, "h": 0.06})),
-            mana=ViewportROI(**data["mana"]),
-            wave=ViewportROI(**data["wave"]),
-            hero=ViewportROI(**data["hero"]),
-            ability=ViewportROI(**data.get("ability", data.get("battle_spell", {"x": 0.712, "y": 0.828, "w": 0.130, "h": 0.075}))),
-            battle_spell=ViewportROI(**data.get("battle_spell", data.get("ability", {"x": 0.712, "y": 0.828, "w": 0.130, "h": 0.075}))),
-            deck=ViewportROI(**data.get("deck", {"x": 0.08, "y": 0.90, "w": 0.84, "h": 0.09})),
-            track=ViewportROI(**data.get("track", {"x": 0.15, "y": 0.38, "w": 0.70, "h": 0.15})),
+            viewport=_load_roi("viewport", defaults.viewport),
+            board=_load_roi("board", defaults.board),
+            summon=_load_roi("summon", defaults.summon),
+            mana=_load_roi("mana", defaults.mana),
+            wave=_load_roi("wave", defaults.wave),
+            hero=_load_roi("hero", defaults.hero),
+            ability=_load_roi("ability", battle_spell),
+            battle_spell=battle_spell,
+            deck=_load_roi("deck", defaults.deck),
+            track=_load_roi("track", defaults.track),
+            battle_button=_load_roi("battle_button", defaults.battle_button),
+            results_continue=_load_roi("results_continue", defaults.results_continue),
+            coop_tab=_load_roi("coop_tab", defaults.coop_tab),
+            coop_chapter6=_load_roi("coop_chapter6", defaults.coop_chapter6),
+            coop_endless=_load_roi("coop_endless", defaults.coop_endless),
+            coop_battle=_load_roi("coop_battle", defaults.coop_battle),
+            coop_random_partner=_load_roi("coop_random_partner", defaults.coop_random_partner),
+            results_popup_continue=_load_roi("results_popup_continue", defaults.results_popup_continue),
             rows=_grid_size(data.get("rows", 3), 3),
             cols=_grid_size(data.get("cols", 5), 5),
         )

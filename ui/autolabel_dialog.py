@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.config import AssistantConfig
-from game.units import RUSSIAN_NAMES, unit_slug
+from game.units import RUSSIAN_NAMES
 from tools.batch_autolabel import (
     Candidate,
     RunSummary,
@@ -459,7 +459,11 @@ class AutoLabelDialog(QDialog):
         return view
 
     def _show_image(self, image: np.ndarray) -> None:
-        pixmap = QPixmap.fromImage(bgr_to_qimage(image))
+        qimg = bgr_to_qimage(image)
+        if qimg is None or qimg.isNull():
+            self.lbl_image.setText("кроп не читается")
+            return
+        pixmap = QPixmap.fromImage(qimg)
         if pixmap.isNull():
             self.lbl_image.setText("кроп не читается")
             return

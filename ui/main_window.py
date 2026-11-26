@@ -31,7 +31,7 @@ from typing import Any, List, Optional
 import numpy as np
 
 IS_WINDOWS = os.name == "nt"
-from PyQt6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QEvent, QPoint, Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import (
     QCloseEvent,
     QColor,
@@ -86,7 +86,7 @@ from game.auto_controller import AutoMergeController
 from game.auto_farm import AutoFarmController, FarmMode, FarmState
 from game.game_state import GameState
 from game.match_session import MatchSessionService
-from game.units import RUSSIAN_NAMES, unit_slug
+from game.units import unit_slug
 from ui.asset_scanner_dialog import AssetScannerDialog
 from ui.backdrop import StaticBackdrop
 from ui.calibration_dialog import CalibrationDialogManager
@@ -176,6 +176,10 @@ class MainWindow(QMainWindow):
     start_preflight_done = pyqtSignal(object, str)
     # (farm_state, message) from the auto-farm controller
     farm_status_changed = pyqtSignal(str, str)
+    # Cross-thread command dispatch from TelegramBotWorker -> Qt GUI thread
+    telegram_action_requested = pyqtSignal(str, object)
+    # Cross-thread completion signal from background imitation training worker
+    imitation_training_done = pyqtSignal(object)
 
     def __init__(self, config: AssistantConfig):
         super().__init__()
@@ -208,7 +212,9 @@ class MainWindow(QMainWindow):
         self._stop_thread: Optional[threading.Thread] = None
         self._shutdown_thread: Optional[threading.Thread] = None
         self._preflight_thread: Optional[threading.Thread] = None
+        self._training_thread: Optional[threading.Thread] = None
         self._drain_done = False
+        self._closing = False
         self._shutdown_splash = None
         self._drag_pos = None
         # Newest frame waiting for the GUI thread and whether a delivery is
@@ -260,8 +266,10 @@ class MainWindow(QMainWindow):
         self.shadow_received.connect(self._handle_shadow)
         self.shadow_state_received.connect(self._handle_shadow_state)
         self.stop_finished.connect(self._on_stop_finished)
+        self.imitation_training_done.connect(self._on_imitation_training_done)
         self.shutdown_finished.connect(self._on_shutdown_finished)
         self.start_preflight_done.connect(self._on_start_preflight_done)
+        self.telegram_action_requested.connect(self._handle_telegram_action)
 
         # State tracking
         self.latest_raw_frame: Optional[np.ndarray] = None
@@ -449,7 +457,8 @@ class MainWindow(QMainWindow):
             wave = f"Волна: {st.wave}/{st.wave_total or '?'}" if st.wave else "Вне боя"
             mana = f"Мана: {st.mana}" if st.mana is not None else "Мана: —"
             mode = "АВТО" if getattr(self.config, "merge_mode", None) == MergeMode.AUTO else "РУЧНОЙ"
-            return f"Режим: {mode}\n{wave}\n{mana}\nПешек: {st.occupied_cells_count}/15"
+            cap_cells = getattr(getattr(st, "board", None), "total_cells", 15) or 15
+            return f"Режим: {mode}\n{wave}\n{mana}\nПешек: {st.occupied_cells_count}/{cap_cells}"
 
         def _get_screenshot_bytes() -> Optional[bytes]:
             rec = getattr(self, "recorder", None)
@@ -460,31 +469,58 @@ class MainWindow(QMainWindow):
                     return buf.tobytes()
             return None
 
-        def _stop_farming():
-            if hasattr(self, "auto_farm") and self.auto_farm.enabled:
-                self._on_auto_farm_toggled(False)
-            if hasattr(self, "btn_auto_merge") and self.btn_auto_merge.isChecked():
-                self._apply_merge_mode(MergeMode.MANUAL)
-
-        def _start_farming():
-            if hasattr(self, "auto_farm") and not self.auto_farm.enabled:
-                self._on_auto_farm_toggled(True)
-            if hasattr(self, "btn_auto_merge") and not self.btn_auto_merge.isChecked():
-                self._apply_merge_mode(MergeMode.AUTO)
-
         self.telegram_bot = TelegramBotService(
             bot_token=token,
             chat_id=chat_id,
             get_status_callback=_get_status_str,
             get_screenshot_callback=_get_screenshot_bytes,
-            stop_farm_callback=_stop_farming,
-            start_farm_callback=_start_farming,
-            single_merge_callback=self._execute_single_merge_now,
-            single_summon_callback=self._execute_single_summon_now,
-            set_deck_archetype_callback=self.update_deck_archetype,
+            stop_farm_callback=lambda: self.telegram_action_requested.emit("stop_farm", None),
+            start_farm_callback=lambda: self.telegram_action_requested.emit("start_farm", None),
+            single_merge_callback=lambda: self.telegram_action_requested.emit("single_merge", None),
+            single_summon_callback=lambda: self.telegram_action_requested.emit("single_summon", None),
+            set_deck_archetype_callback=lambda arch: self.telegram_action_requested.emit("set_deck", arch),
+            proxy_url=getattr(self.config, "telegram_proxy", "http://127.0.0.1:9697"),
         )
         if self.telegram_bot.is_configured:
             self.telegram_bot.start()
+
+    @pyqtSlot(str, object)
+    def _handle_telegram_action(self, cmd: str, arg: object) -> None:
+        """Executes Telegram remote commands safely on the Qt GUI thread."""
+        if getattr(self, "_closing", False):
+            return
+        if cmd == "stop_farm":
+            if hasattr(self, "auto_farm") and self.auto_farm.enabled:
+                self._on_auto_farm_toggled(False)
+            if hasattr(self, "btn_auto_merge") and self.btn_auto_merge.isChecked():
+                self._apply_merge_mode(MergeMode.MANUAL)
+        elif cmd == "start_farm":
+            if hasattr(self, "auto_farm") and not self.auto_farm.enabled:
+                self._on_auto_farm_toggled(True)
+            if hasattr(self, "btn_auto_merge") and not self.btn_auto_merge.isChecked():
+                self._apply_merge_mode(MergeMode.AUTO)
+        elif cmd == "single_merge":
+            self._execute_single_merge_now()
+        elif cmd == "single_summon":
+            self._execute_single_summon_now()
+        elif cmd == "set_deck" and arg is not None:
+            self.update_deck_archetype(str(arg))
+
+    def _shadow_evaluators(self) -> List[Any]:
+        """Returns unique active MoveEvaluator instances owned by ShadowAI."""
+        sa = getattr(getattr(self, "recorder", None), "shadow_ai", None)
+        if sa is None:
+            return []
+        out: List[Any] = []
+        seen: set[int] = set()
+        for ev in (
+            getattr(sa, "move_evaluator", None),
+            getattr(getattr(sa, "recommendation_engine", None), "evaluator", None),
+        ):
+            if ev is not None and id(ev) not in seen:
+                seen.add(id(ev))
+                out.append(ev)
+        return out
 
     def _restore_window_geometry(self) -> None:
         """Restores the normal (un-maximized) size and position from config.
@@ -712,6 +748,13 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Saves window geometry and stops recorder safely on application exit."""
+        self._closing = True
+        bot = getattr(self, "telegram_bot", None)
+        if bot is not None:
+            try:
+                bot.stop()
+            except Exception:
+                pass
         # 0. Stop all timers so no background GUI pollers fire during shutdown
         for timer_name in ("preview_timer", "stats_timer", "farm_timer", "hotkey_poller_timer"):
             timer = getattr(self, timer_name, None)
@@ -732,8 +775,16 @@ class MainWindow(QMainWindow):
         try:
             if hasattr(self, "auto_controller"):
                 self.auto_controller.emergency_stop()
+                if hasattr(self.auto_controller, "shutdown"):
+                    self.auto_controller.shutdown()
         except Exception as e:
             logger.exception(f"Error stopping auto_controller on close: {e}")
+
+        if self.video_bg is not None:
+            try:
+                self.video_bg.stop()
+            except Exception:
+                pass
 
         # 2. A real flush can take ~25 s (worker joins + DB drain).  Doing it
         # in closeEvent froze the window while the user waited with no sign of
@@ -882,8 +933,10 @@ class MainWindow(QMainWindow):
             threads_alive = False
             if hasattr(self, "recorder"):
                 for t in (
-                    getattr(self.recorder, "worker_thread", None),
-                    getattr(self.recorder, "vision_thread", None),
+                    getattr(self.recorder, "_capture_thread", None),
+                    getattr(self.recorder, "_vision_thread", None),
+                    getattr(self.recorder, "_ai_thread", None),
+                    getattr(self.recorder, "_db_thread", None),
                     getattr(self, "_stop_thread", None),
                     getattr(self, "_preflight_thread", None),
                 ):
@@ -1073,7 +1126,7 @@ class MainWindow(QMainWindow):
             if button is not None and apply_icon(button, icon_name, 13):
                 applied += 1
         if applied:
-            logger.info("Applied %d generated UI icons", applied)
+            logger.debug("Applied %d generated UI icons", applied)
         self._apply_button_glow()
 
     def _apply_accent_styles(self) -> None:
@@ -1339,8 +1392,13 @@ class MainWindow(QMainWindow):
         # App Title & Subtitle (with the generated diamond mark)
         brand_row = QHBoxLayout()
         brand_row.setSpacing(8)
-        logo_path = Path(self.config.base_dir) / "assets" / "ui" / "logo_mark.svg"
-        if logo_path.is_file():
+        from app.config import resource_root
+        logo_candidates = (
+            Path(self.config.base_dir) / "assets" / "ui" / "logo_mark.svg",
+            resource_root() / "assets" / "ui" / "logo_mark.svg",
+        )
+        logo_path = next((p for p in logo_candidates if p.is_file()), None)
+        if logo_path is not None:
             logo_pix = QPixmap(str(logo_path))
             if not logo_pix.isNull():
                 logo_label = QLabel()
@@ -1531,7 +1589,7 @@ class MainWindow(QMainWindow):
         obs_layout.setSpacing(3)
 
         self.lbl_obs_mode = self._add_info_row(obs_layout, "Mode:", "OBSERVE")
-        self.lbl_obs_state = self._add_info_row(obs_layout, "Game State:", "IN_MATCH")
+        self.lbl_obs_state = self._add_info_row(obs_layout, "Game State:", "IDLE")
         self.lbl_obs_area = self._add_info_row(obs_layout, "Area:", "1920x1080")
         self.lbl_obs_grid = self._add_info_row(obs_layout, "Grid:", "3x5")
         self.lbl_obs_frames = self._add_info_row(obs_layout, "Frames:", "0")
@@ -1659,7 +1717,6 @@ class MainWindow(QMainWindow):
 
         # Row 5: MERGE CONTROL MODE SELECTOR
         self.row_merge_mode = QWidget()
-        self.row_merge_mode.setVisible(False)
         rm_layout = QVBoxLayout(self.row_merge_mode)
         rm_layout.setContentsMargins(0, 0, 0, 0)
         rm_layout.setSpacing(3)
@@ -1814,7 +1871,7 @@ class MainWindow(QMainWindow):
 
         self.chk_auto_farm = ToggleSwitch("Авто-вход в бой (фарм)")
         self.chk_auto_farm.setObjectName("chk_auto_farm")
-        self.chk_auto_farm.setChecked(bool(getattr(self.config, "auto_farm_enabled", True)))
+        self.chk_auto_farm.setChecked(bool(getattr(self.config, "auto_farm_enabled", False)))
         self.chk_auto_farm.setToolTip(
             "Автоматический цикл боёв: в лобби нажимает «В бой», проводит матч и выходит из экрана наград"
         )
@@ -1878,6 +1935,7 @@ class MainWindow(QMainWindow):
 
         # Everything below can be hidden from Settings -> Кнопки.
         self._toggle_widgets = {
+            "merge_mode": self.row_merge_mode,
             "calibration": self.btn_calibration,
             "dataset": self.btn_dataset,
             "frame": self.btn_save_raw,
@@ -2075,6 +2133,15 @@ class MainWindow(QMainWindow):
         btn_open_replay = QPushButton("OPEN REPLAY")
         btn_open_replay.clicked.connect(self._open_replay)
         t2_layout.addWidget(btn_open_replay)
+
+        self.btn_train_ai = QPushButton("ОБУЧИТЬ ИИ ПО МАТЧАМ")
+        self.btn_train_ai.setToolTip("Обучить политику ИИ по записанным играм (ходы, мана, тайминг, заполнение поля)")
+        self.btn_train_ai.clicked.connect(self._train_ai_from_replays)
+        t2_layout.addWidget(self.btn_train_ai)
+
+        self.lbl_imitation_status = QLabel("ИИ-модель: не обучена")
+        self.lbl_imitation_status.setStyleSheet("font-size: 10px; color: #8F98A6;")
+        t2_layout.addWidget(self.lbl_imitation_status)
 
         lbl_tl = QLabel("RECENT ACTIONS")
         lbl_tl.setStyleSheet("font-size: 10px; font-weight: 700; color: #8F98A6;")
@@ -2392,6 +2459,8 @@ class MainWindow(QMainWindow):
             self.btn_gv_pause.setEnabled(True)
             self.btn_gv_stop.setEnabled(True)
             self._update_real_game_pipeline_state()
+            if hasattr(self, "in_game_overlay"):
+                self.in_game_overlay.set_session_active(True)
             # Capture just went live: without this the first second of the
             # match was painted at the 10 FPS idle cadence.
             self._sync_preview_timer()
@@ -2468,6 +2537,8 @@ class MainWindow(QMainWindow):
         self.btn_stop.setText("STOPPING…")
         self.btn_gv_stop.setText("STOPPING…")
         self.preview_widget.set_recording_status(active=False)
+        if hasattr(self, "in_game_overlay"):
+            self.in_game_overlay.set_session_active(False)
         thread = threading.Thread(target=self._finish_match_worker, name="MatchStop", daemon=True)
         self._stop_thread = thread
         thread.start()
@@ -2693,18 +2764,65 @@ class MainWindow(QMainWindow):
                 self.recorder.capture.bind_window_by_hwnd(dlg.selected_hwnd)
                 self._update_real_game_pipeline_state()
 
+    def _train_ai_from_replays(self) -> None:
+        """Trains the imitation policy model on a background worker thread so the GUI never freezes."""
+        if getattr(self, "_training_thread", None) is not None and self._training_thread.is_alive():
+            return
+        if hasattr(self, "lbl_imitation_status"):
+            self.lbl_imitation_status.setText("ИИ-модель: обучение…")
+        data_dir = self.config.data_dir
+
+        def _worker() -> None:
+            try:
+                from ai.imitation_learner import train_from_logs
+                res = train_from_logs(data_dir, min_samples=5)
+            except Exception as exc:
+                logger.error(f"Failed to train imitation model: {exc}", exc_info=True)
+                res = {"ok": False, "_exception": str(exc)}
+            try:
+                self.imitation_training_done.emit(res)
+            except RuntimeError:
+                pass
+
+        t = threading.Thread(target=_worker, name="ImitationTrainWorker", daemon=True)
+        self._training_thread = t
+        t.start()
+
+    @pyqtSlot(object)
+    def _on_imitation_training_done(self, res: object) -> None:
+        self._training_thread = None
+        if getattr(self, "_closing", False):
+            return
+        res_dict = res if isinstance(res, dict) else {}
+        if "_exception" in res_dict:
+            if hasattr(self, "lbl_imitation_status"):
+                self.lbl_imitation_status.setText(f"Ошибка обучения: {res_dict['_exception']}")
+            return
+        if not res_dict.get("ok"):
+            msg = res_dict.get("reason") or f"Недостаточно ходов ({res_dict.get('total_samples', 0)}/5)"
+            if hasattr(self, "lbl_imitation_status"):
+                self.lbl_imitation_status.setText(f"ИИ-модель: {msg}")
+            return
+
+        for me in self._shadow_evaluators():
+            if getattr(me, "imitation_policy", None) is not None:
+                me.imitation_policy.reload()
+
+        g_meta = (res_dict.get("models") or {}).get("global") or {}
+        acc = g_meta.get("top1_acc", 0.0) * 100.0
+        n_m = res_dict.get("total_matches", 0)
+        n_s = res_dict.get("total_samples", 0)
+        if hasattr(self, "lbl_imitation_status"):
+            self.lbl_imitation_status.setText(
+                f"ИИ-модель: {n_m} матчей / {n_s} ходов (Top1: {acc:.0f}%)"
+            )
+
     def _open_replay(self) -> None:
         ReplayWindowManager.open_replay(self.db, parent=self)
 
     def _open_asset_scanner(self) -> None:
         dlg = AssetScannerDialog(parent=self)
-        dlg.scan_completed.connect(self._on_asset_scan_completed)
         dlg.exec()
-
-    def _on_asset_scan_completed(self, summary: dict) -> None:
-        # Image pawn recognition is removed: there is no reference library
-        # to reload after a scan; pawn identity comes from memory.
-        return
 
     def _set_debug_level(self, level: DebugLevel) -> None:
         self.preview_widget.set_debug_level(level)
@@ -2781,7 +2899,7 @@ class MainWindow(QMainWindow):
 
         # Send frame to GamePreviewWidget for smooth rendering
         backend = self.recorder.capture.capture_backend
-        screen_state = self.latest_game_state.game_screen_state if self.latest_game_state else "IN_MATCH"
+        screen_state = self.latest_game_state.game_screen_state if self.latest_game_state else "IDLE"
         display_fps = (
             self.recorder.capture_fps
             if (hasattr(self, "recorder") and getattr(self.recorder, "capture_fps", 0.0) > 0.0)
@@ -3281,6 +3399,7 @@ class MainWindow(QMainWindow):
                 calib=calib,
                 target_hwnd=target_hwnd,
                 viewport_offset=viewport,
+                recommendations=getattr(self, "_last_recommendations", None),
             )
 
     @pyqtSlot(object)
@@ -3292,11 +3411,24 @@ class MainWindow(QMainWindow):
             logger.exception("Action UI update failed; continuing with the next event")
 
     def _handle_action_impl(self, action: ActionRecord) -> None:
-        item_text = f"[{time.strftime('%H:%M:%S', time.localtime(action.timestamp))}] {action.action.value}"
+        m_timer = getattr(action, "match_minute_str", "") or ""
+        if not m_timer:
+            m_timer = time.strftime("%H:%M:%S", time.localtime(action.timestamp))
+        item_text = f"[{m_timer}] {action.action.value}"
         if action.source_cell and action.target_cell:
             item_text += f" {action.source_cell} -> {action.target_cell}"
+        elif action.target_cell:
+            item_text += f" {action.target_cell}"
         if action.unit_type:
             item_text += f" ({action.unit_type})"
+        mana_val = getattr(action, "mana_before", None)
+        occ = getattr(action, "board_occupied_before", 0)
+        tot = getattr(action, "board_total_cells", 15) or 15
+        pct = getattr(action, "board_occupancy_pct", 0.0)
+        if mana_val is not None:
+            item_text += f" | M:{mana_val}"
+        if occ or pct:
+            item_text += f" | {occ}/{tot} ({pct:.0f}%)"
 
         item = QListWidgetItem(item_text)
         self.list_actions.insertItem(0, item)
@@ -3357,6 +3489,13 @@ class MainWindow(QMainWindow):
         # AI cycle than `explanation` (and the worker could replace the list
         # mid-read): the card and the executed move disagreed.
         recs = list(recommendations or [])
+        # Do not suggest Scrapper/Dragon eat moves when the board still has free space.
+        if recs and self.latest_game_state and getattr(self.latest_game_state, "board", None):
+            b_cells = getattr(self.latest_game_state.board, "cells", []) or []
+            occ = sum(1 for c in b_cells if not getattr(c, "is_empty", True))
+            free = getattr(self.latest_game_state, "free_cells_count", 15 - occ)
+            if occ < 15 or free > 0:
+                recs = [r for r in recs if not self._is_scrapper_consume_rec(r)]
         if not recs and self.latest_game_state and getattr(self.latest_game_state, "board", None):
             try:
                 board_rec, _ = self._find_standard_board_merge(
@@ -3382,6 +3521,7 @@ class MainWindow(QMainWindow):
                 calib=calib,
                 target_hwnd=target_hwnd,
                 viewport_offset=viewport,
+                recommendations=recs,
             )
 
         # Automated Action Execution (when enabled by user in AUTO mode)
@@ -3399,10 +3539,6 @@ class MainWindow(QMainWindow):
             calib = getattr(self.recorder.detector, "calib", None) or getattr(self.config, "calibration", None)
             viewport_offset = getattr(self.recorder.detector, "last_viewport", None)
 
-            # Robust action type parsing (matches Enum or string)
-            rec_act = getattr(top_rec, "action_type", None)
-            rec_act_val = getattr(rec_act, "value", str(rec_act) if rec_act else "")
-
             # Check Auto-Summon: the checkbox is the switch.  `is_rec_summon`
             # used to override it, so an explicit SUMMON row kept clicking the
             # spawn button after the user had turned auto-summon OFF.
@@ -3415,12 +3551,6 @@ class MainWindow(QMainWindow):
             if occupied_count == 0 and hasattr(self.latest_game_state, "board") and self.latest_game_state.board:
                 occupied_count = sum(1 for c in self.latest_game_state.board.cells if getattr(c, "occupied", False))
 
-            # Tactical check: Shaman pairs are high-priority boost merges
-            top_rec_unit = getattr(top_rec, "unit_type", "") if top_rec else ""
-            is_rec_merge = top_rec is not None and (
-                rec_act == PlayerActionType.MERGE or rec_act_val.upper() == "MERGE"
-            )
-            is_shaman_boost = is_rec_merge and (top_rec_unit or "").lower() == "shaman"
             recommendations = recs
 
             action_executed = False
@@ -4009,19 +4139,18 @@ class MainWindow(QMainWindow):
             for food in board.cells:
                 if food.label == scrapper.label:
                     continue
-                if not _is_valid_cell_unit(food) or food.rank != 1:
+                if not _is_valid_cell_unit(food) or food.rank > s_rank:
                     continue
 
                 f_u = unit_slug(food.unit_type)
+                if f_u == "scrapper" and food.rank >= s_rank:
+                    continue
                 # Hero summons and obstacles cannot be merged/eaten
                 if (f_u.startswith("hero") and f_u not in ("scrapper", "herodragon", "dragon", "pawnherodragon")) or f_u in ("strawdummy", "dummy", "anvil"):
                     continue
 
-                # Dryad, Harlequin, and DPS carries must never be fed to Scrapper
+                # Dryad and Harlequin wildcards must never be fed to Scrapper
                 if f_u in ("dryad", "harlequin"):
-                    continue
-                food_policy = merge_policy.get_policy(f_u)
-                if food_policy.role == merge_policy.Role.DPS:
                     continue
 
                 # Scrapper eating scrapper: only lower rank into higher rank
@@ -4410,8 +4539,6 @@ class MainWindow(QMainWindow):
             widget.setVisible(key not in hidden)
         for row, members in getattr(self, "_toggle_rows", {}).values():
             row.setVisible(any(member not in hidden for member in members))
-        if hasattr(self, "row_merge_mode"):
-            self.row_merge_mode.setVisible(False)
         if hasattr(self, "lbl_locked"):
             self.lbl_locked.setVisible(False)
         if hasattr(self, "btn_settings"):
@@ -4426,9 +4553,8 @@ class MainWindow(QMainWindow):
             return
         arch_val = str(self.combo_deck_archetype.itemData(index) or "AUTO")
         self.config.deck_archetype = arch_val
-        if hasattr(self, "recorder") and hasattr(self.recorder, "shadow_ai"):
-            if hasattr(self.recorder.shadow_ai, "move_evaluator"):
-                self.recorder.shadow_ai.move_evaluator.config = self.config
+        for ev in self._shadow_evaluators():
+            ev.config = self.config
         logger.info(f"Deck archetype strategy set to: {arch_val}")
         self.last_event_text = f"Колода: {arch_val}"
         self.lbl_obs_last_event.setText(f"Колода: {arch_val[:10]}")
@@ -4772,9 +4898,8 @@ class MainWindow(QMainWindow):
             if idx >= 0:
                 self.combo_deck_archetype.setCurrentIndex(idx)
             self.combo_deck_archetype.blockSignals(False)
-        if hasattr(self, "recorder") and hasattr(self.recorder, "shadow_ai"):
-            if hasattr(self.recorder.shadow_ai, "move_evaluator"):
-                self.recorder.shadow_ai.move_evaluator.config = self.config
+        for ev in self._shadow_evaluators():
+            ev.config = self.config
         if hasattr(self, "in_game_overlay") and self.in_game_overlay.isVisible():
             self.in_game_overlay.update()
 

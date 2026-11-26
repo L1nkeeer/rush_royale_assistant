@@ -38,13 +38,17 @@ from __future__ import annotations
 
 import argparse
 import collections
+import logging
 import re
 import sys
+import threading
 from pathlib import Path
 from typing import Deque, Dict, List, NamedTuple, Optional, Tuple
 
 import cv2
 import numpy as np
+
+logger = logging.getLogger("RankDetector")
 
 # ============================================================================
 # Геометрия. Доли ячейки. Проверь командой `strips` - пипсы должны быть внутри.
@@ -61,10 +65,8 @@ PAD = 6                           # запас для сдвигов полос�
 
 MODEL_PATH = Path(__file__).with_name("rank_model.npz")
 AUG_FLIP = False                  # True только если индикатор строго симметричен
-_TTA_SHIFTS = [(0, 0)]
 _IMG_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 _LABEL_RE = re.compile(r"^r([1-7])_", re.IGNORECASE)
-_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TOPHAT_K, TOPHAT_K))
 
 _BORDER_MASK = np.zeros((64, 64), dtype=np.float32)
 cv2.circle(_BORDER_MASK, (32, 32), 31, 1.0, -1)
@@ -221,29 +223,46 @@ class RankDetector:
         self.confidence_threshold = confidence_threshold
         self._mlp: Optional[MLP] = None
         self.present: List[int] = []
-        path = Path(model_path) if model_path else MODEL_PATH
-        self._load(path)
+        self._model_path = Path(model_path) if model_path else MODEL_PATH
+        self._loaded: bool = False
+        self._load_lock = threading.Lock()
+
+    def _ensure_loaded(self) -> None:
+        if self._loaded:
+            return
+        with self._load_lock:
+            if self._loaded:
+                return
+            try:
+                self._load(self._model_path)
+            except Exception as exc:
+                self._mlp = None
+                self.present = []
+                logger.warning("RankDetector failed to load model %s: %s", self._model_path, exc)
+            finally:
+                self._loaded = True
 
     @property
     def ready(self) -> bool:
+        self._ensure_loaded()
         return self._mlp is not None
 
     def _load(self, path: Path) -> None:
         if not path.exists():
-            print(f"[RankDetector] модель не найдена: {path}\n"
-                  f"               обучи:  python rank_detector.py train <папка board>")
+            logger.debug("RankDetector model not found: %s", path)
             return
-        data = np.load(str(path))
-        mlp = MLP()
-        mlp.W1, mlp.b1, mlp.W2, mlp.b2 = (data[k].astype(np.float32) for k in ("W1", "b1", "W2", "b2"))
+        with np.load(str(path)) as data:
+            mlp = MLP()
+            mlp.W1, mlp.b1, mlp.W2, mlp.b2 = (data[k].astype(np.float32) for k in ("W1", "b1", "W2", "b2"))
+            present = [int(r) for r in data["present"]]
+            geom = np.array([NORM_WIDTH, STRIP_Y0, STRIP_Y1, STRIP_X0, STRIP_X1, FEAT_W, FEAT_H, TOPHAT_K], dtype=np.float64)
+            if "geom" in data and not np.allclose(data["geom"], geom):
+                logger.debug("RankDetector geometry changed since training; model reload recommended")
         self._mlp = mlp
-        self.present = [int(r) for r in data["present"]]
-        geom = np.array([NORM_WIDTH, STRIP_Y0, STRIP_Y1, STRIP_X0, STRIP_X1, FEAT_W, FEAT_H, TOPHAT_K], dtype=np.float64)
-        if "geom" in data and not np.allclose(data["geom"], geom):
-            print("[RankDetector] ВНИМАНИЕ: STRIP_*/NORM_* изменены после обучения - переобучи модель.")
+        self.present = present
         missing = [r for r in range(1, 8) if r not in self.present]
         if missing:
-            print(f"[RankDetector] в обучении не было рангов {missing} - их модель выдать не сможет.")
+            logger.debug("RankDetector trained without ranks: %s", missing)
 
     def _probs(self, cell_bgr: np.ndarray) -> np.ndarray:
         norm = to_norm(cell_bgr)

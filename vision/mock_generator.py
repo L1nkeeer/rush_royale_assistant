@@ -12,10 +12,8 @@ from typing import Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from game.board import Board
-from game.cell import Cell
 from game.game_state import GameState
-from vision.calibration import CalibrationSystem, ViewportROI
+from vision.calibration import CalibrationSystem
 
 UNIT_PALETTE: Dict[str, Tuple[int, int, int]] = {
     "DemonHunter": (40, 30, 180),    # Deep Red/Crimson (BGR)

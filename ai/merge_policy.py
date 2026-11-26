@@ -43,7 +43,16 @@ ROLE_TABLE: Dict[str, UnitPolicy] = {
     "clock": UnitPolicy(role=Role.SUPPORT, guard_rank=2, dryad_priority=0, guard_veto=False),
     "coldmage": UnitPolicy(role=Role.CONTROL, guard_rank=None, dryad_priority=0, guard_veto=False),
     "priestess": UnitPolicy(role=Role.ECONOMY, guard_rank=None, dryad_priority=0, guard_veto=False),
+    "vampire": UnitPolicy(role=Role.ECONOMY, guard_rank=None, dryad_priority=0, guard_veto=False),
     "shaman": UnitPolicy(role=Role.SUPPORT, guard_rank=None, dryad_priority=0, guard_veto=False),
+    "summoner": UnitPolicy(role=Role.SUPPORT, guard_rank=None, dryad_priority=0, guard_veto=False),
+    "knightstatue": UnitPolicy(role=Role.SUPPORT, guard_rank=4, dryad_priority=0, guard_veto=False),
+    "chemist": UnitPolicy(role=Role.SUPPORT, guard_rank=None, dryad_priority=0, guard_veto=False),
+    "trapper": UnitPolicy(role=Role.CONTROL, guard_rank=None, dryad_priority=0, guard_veto=False),
+    "portalkeeper": UnitPolicy(role=Role.SUPPORT, guard_rank=None, dryad_priority=0, guard_veto=False),
+    "grindstone": UnitPolicy(role=Role.SUPPORT, guard_rank=None, dryad_priority=0, guard_veto=False),
+    "bombardier": UnitPolicy(role=Role.CONTROL, guard_rank=None, dryad_priority=0, guard_veto=False),
+    "sharpshooter": UnitPolicy(role=Role.SUPPORT, guard_rank=None, dryad_priority=0, guard_veto=False),
     "dryad": UnitPolicy(role=Role.SPECIAL, guard_rank=None, dryad_priority=1, guard_veto=False),
     "harlequin": UnitPolicy(role=Role.SPECIAL, guard_rank=None, dryad_priority=0, guard_veto=False),
     "mime": UnitPolicy(role=Role.SPECIAL, guard_rank=None, dryad_priority=0, guard_veto=False),
@@ -82,12 +91,18 @@ _UNIT_ALIASES: Dict[str, str] = {
     "инк": "inquisitor",
     "дх": "demonhunter",
     "охотник": "demonhunter",
+    "охотникнадемонов": "demonhunter",
     "demon_hunter": "demonhunter",
     "дриада": "dryad",
     "арлекин": "harlequin",
     "мим": "mime",
     "джин": "genie",
     "джинн": "genie",
+    "призыватель": "summoner",
+    "суммонер": "summoner",
+    "статуя": "knightstatue",
+    "химик": "chemist",
+    "траппер": "trapper",
 }
 for k, v in ANIMATION_ALIASES.items():
     _UNIT_ALIASES.setdefault(k.lower(), v.lower())
@@ -201,7 +216,7 @@ def _guard_veto(src: Any, tgt: Any) -> Optional[Verdict]:
     return None
 
 
-def _danger_veto(src: Any, tgt: Any, view: DamageView, danger: Optional[float]) -> Optional[Verdict]:
+def _danger_veto(src: Any, tgt: Any, danger: Optional[float]) -> Optional[Verdict]:
     if danger is None or danger < DANGER_VETO_LEVEL:
         return None
     for cell in (src, tgt):
@@ -345,7 +360,7 @@ def check_merge(
     if v_guard:
         return v_guard
 
-    v_danger = _danger_veto(src, tgt, v_view, danger)
+    v_danger = _danger_veto(src, tgt, danger)
     if v_danger:
         return v_danger
 

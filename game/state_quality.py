@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 
-@dataclass
+@dataclass(init=False)
 class StateQuality:
     screen: float = 0.0
     board: float = 0.0
@@ -30,6 +30,42 @@ class StateQuality:
     wave: float = 0.0
     hero: float = 0.0
     overall: float = 0.0
+
+    def __init__(
+        self,
+        screen: Optional[float] = None,
+        board: Optional[float] = None,
+        units: Optional[float] = None,
+        rank: Optional[float] = None,
+        upgrade: Optional[float] = None,
+        mana: Optional[float] = None,
+        wave: Optional[float] = None,
+        hero: Optional[float] = None,
+        overall: Optional[float] = None,
+        *,
+        screen_quality: Optional[float] = None,
+        board_quality: Optional[float] = None,
+        unit_quality: Optional[float] = None,
+        units_quality: Optional[float] = None,
+        rank_quality: Optional[float] = None,
+        upgrade_quality: Optional[float] = None,
+        mana_quality: Optional[float] = None,
+        wave_quality: Optional[float] = None,
+        hero_quality: Optional[float] = None,
+        overall_quality: Optional[float] = None,
+        quality_grade: Optional[str] = None,
+        **_extra: Any,
+    ) -> None:
+        self.screen = float(screen if screen is not None else (screen_quality or 0.0))
+        self.board = float(board if board is not None else (board_quality or 0.0))
+        u_fb = unit_quality if unit_quality is not None else units_quality
+        self.units = float(units if units is not None else (u_fb or 0.0))
+        self.rank = float(rank if rank is not None else (rank_quality or 0.0))
+        self.upgrade = float(upgrade if upgrade is not None else (upgrade_quality or 0.0))
+        self.mana = float(mana if mana is not None else (mana_quality or 0.0))
+        self.wave = float(wave if wave is not None else (wave_quality or 0.0))
+        self.hero = float(hero if hero is not None else (hero_quality or 0.0))
+        self.overall = float(overall if overall is not None else (overall_quality or 0.0))
 
     @property
     def screen_quality(self) -> float:
@@ -219,7 +255,8 @@ class StateQualityEvaluator:
         screen_score = 1.0 if game_screen_state in ("IN_MATCH", "PLAYING") else 0.0
 
         # 2. Board structure
-        board_score = 1.0 if board and hasattr(board, "cells") and len(board.cells) == 15 else 0.0
+        expected_cells = int(getattr(board, "total_cells", 15) or 15) if board else 15
+        board_score = 1.0 if board and hasattr(board, "cells") and len(board.cells) == expected_cells and expected_cells >= 15 else 0.0
 
         # 3. Units detection quality.  No detections is *no evidence*, not a
         #    mediocre-but-passing 0.50: an empty/undetected board used to score

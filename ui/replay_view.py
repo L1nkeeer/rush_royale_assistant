@@ -14,7 +14,7 @@ import os
 import json
 from pathlib import Path
 import time
-from typing import Any, Dict, List, Optional
+from typing import Optional
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPixmap
@@ -73,7 +73,7 @@ class ReplayWindowManager:
                 msg_box.setText("REPLAY ERROR")
                 msg_box.setInformativeText(f"Details:\n{e}\n\nThe main application will remain running.")
                 btn_retry = msg_box.addButton("RETRY", QMessageBox.ButtonRole.ActionRole)
-                btn_close = msg_box.addButton("CLOSE", QMessageBox.ButtonRole.RejectRole)
+                msg_box.addButton("CLOSE", QMessageBox.ButtonRole.RejectRole)
                 msg_box.exec()
                 if msg_box.clickedButton() == btn_retry:
                     return cls.open_replay(database, parent=parent)

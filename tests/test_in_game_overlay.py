@@ -299,3 +299,75 @@ def test_in_game_overlay_scrapper_clearance_arrow_direction(tmp_path):
     assert not img.isNull()
     overlay.close()
 
+
+def test_in_game_overlay_hidden_until_session_active(tmp_path):
+    """Overlay must stay hidden before START is pressed (_session_active == False)."""
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(
+        base_dir=tmp_path,
+        data_dir=tmp_path / "data",
+        in_game_overlay_enabled=True,
+    )
+    overlay = InGameTacticalOverlay(config=cfg)
+    try:
+        assert overlay._session_active is False
+        overlay.show()
+        overlay._sync_geometry()
+        assert overlay.isVisible() is False
+
+        overlay.set_session_active(False)
+        assert overlay._session_active is False
+        assert overlay._recommendation is None
+        assert overlay._recommendations == []
+    finally:
+        overlay.close()
+
+
+def test_in_game_overlay_renders_multiple_and_non_merge_recommendations(tmp_path):
+    """Overlay renders multiple recommendations including SUMMON, HERO_ABILITY, and UPGRADE."""
+    from PyQt6.QtGui import QImage
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(
+        base_dir=tmp_path,
+        data_dir=tmp_path / "data",
+        in_game_overlay_enabled=True,
+    )
+    overlay = InGameTacticalOverlay(config=cfg)
+    try:
+        board = Board(rows=3, cols=5)
+        for lbl, unit in (("A1", "witch"), ("A5", "witch"), ("B1", "summoner"), ("B4", "summoner")):
+            c = board.get_cell_by_label(lbl)
+            c.unit_type = unit
+            c.rank = 1
+            c.occupied = True
+        state = GameState(game_screen_state="IN_MATCH", board=board, mana=250, summon_cost=100)
+
+        class Rec:
+            def __init__(self, action_type, source_cell="", target_cell="", unit_type="", slot_index=None):
+                self.action_type = action_type
+                self.source_cell = source_cell
+                self.target_cell = target_cell
+                self.unit_type = unit_type
+                self.slot_index = slot_index
+
+        recs = [
+            Rec("MERGE", "A1", "A5", "witch"),
+            Rec("SUMMON"),
+            Rec("UPGRADE", slot_index=2),
+        ]
+        overlay.update_tactical(
+            recommendation=recs[0],
+            state=state,
+            target_hwnd=12345,
+            recommendations=recs,
+        )
+        assert len(overlay._recommendations) == 3
+
+        img = QImage(1280, 720, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        overlay.render(img)
+        assert not img.isNull()
+    finally:
+        overlay.close()
+
+

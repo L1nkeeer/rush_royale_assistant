@@ -164,11 +164,15 @@ fn fast_norm_unit(name: &str) -> String {
         "культист" => "cultist".to_string(),
         "монах" => "monk".to_string(),
         "инквизитор" | "инк" => "inquisitor".to_string(),
-        "дх" | "охотник" | "demon_hunter" => "demonhunter".to_string(),
+        "дх" | "охотник" | "охотникнадемонов" | "demon_hunter" => "demonhunter".to_string(),
         "дриада" => "dryad".to_string(),
         "арлекин" => "harlequin".to_string(),
         "мим" => "mime".to_string(),
         "джин" | "джинн" => "genie".to_string(),
+        "призыватель" | "суммонер" => "summoner".to_string(),
+        "статуя" => "knightstatue".to_string(),
+        "химик" => "chemist".to_string(),
+        "траппер" => "trapper".to_string(),
         _ => clean,
     }
 }
@@ -177,9 +181,12 @@ fn fast_get_policy(unit: &str) -> FastPolicy {
     match unit {
         "witch" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 1 },
         "clock" => FastPolicy { role: UnitRole::Support, guard_rank: Some(2), guard_veto: false, dryad_priority: 0 },
-        "coldmage" => FastPolicy { role: UnitRole::Control, guard_rank: None, guard_veto: false, dryad_priority: 0 },
-        "priestess" => FastPolicy { role: UnitRole::Economy, guard_rank: None, guard_veto: false, dryad_priority: 0 },
-        "shaman" => FastPolicy { role: UnitRole::Support, guard_rank: None, guard_veto: false, dryad_priority: 0 },
+        "knightstatue" => FastPolicy { role: UnitRole::Support, guard_rank: Some(4), guard_veto: false, dryad_priority: 0 },
+        "coldmage" | "trapper" | "bombardier" => FastPolicy { role: UnitRole::Control, guard_rank: None, guard_veto: false, dryad_priority: 0 },
+        "priestess" | "vampire" => FastPolicy { role: UnitRole::Economy, guard_rank: None, guard_veto: false, dryad_priority: 0 },
+        "shaman" | "summoner" | "chemist" | "portalkeeper" | "grindstone" | "sharpshooter" => {
+            FastPolicy { role: UnitRole::Support, guard_rank: None, guard_veto: false, dryad_priority: 0 }
+        }
         "dryad" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 1 },
         "harlequin" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 0 },
         "mime" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 0 },
@@ -273,7 +280,9 @@ fn evaluate_board_moves(
             let t_is_scrapper = tgt_unit == "scrapper";
             if s_is_scrapper || t_is_scrapper {
                 let (scrapper_rank, food_rank, food_lbl, food_unit) = if s_is_scrapper && t_is_scrapper {
-                    if src_rank > tgt_rank {
+                    if src_rank == tgt_rank {
+                        continue;
+                    } else if src_rank > tgt_rank {
                         (*src_rank, *tgt_rank, tgt_lbl, tgt_unit)
                     } else {
                         (*tgt_rank, *src_rank, src_lbl, src_unit)
@@ -388,30 +397,72 @@ fn expectimax_tree_search(
             continue;
         }
 
+        let mut src_unit = String::new();
+        let mut src_rank: i64 = 0;
+        let mut tgt_unit = String::new();
+        let mut tgt_rank: i64 = 0;
+        for (lbl, u, r) in &cells {
+            if lbl == &mv.source {
+                src_unit = u.clone();
+                src_rank = *r;
+            } else if lbl == &mv.target {
+                tgt_unit = u.clone();
+                tgt_rank = *r;
+            }
+        }
+        let scrapper_food_lbl: &str = if mv.merge_kind == "scrapper_consume" {
+            let s_scr = fast_norm_unit(&src_unit) == "scrapper";
+            let t_scr = fast_norm_unit(&tgt_unit) == "scrapper";
+            if s_scr && t_scr {
+                if src_rank > tgt_rank { &mv.target } else { &mv.source }
+            } else if s_scr {
+                &mv.target
+            } else {
+                &mv.source
+            }
+        } else {
+            ""
+        };
+
         let mut expected_future_score = 0.0;
 
         for spawned_unit in &norm_deck {
             let mut next_cells = Vec::with_capacity(cells.len());
             for (lbl, u, r) in &cells {
-                if lbl == &mv.source {
-                    continue;
-                }
-                if lbl == &mv.target {
-                    let next_rank = match mv.merge_kind.as_str() {
-                        "dryad_upgrade" | "standard" => r + 1,
-                        "harlequin_copy" | "mime_merge" => *r,
-                        "scrapper_consume" => *r,
-                        _ => *r,
-                    };
-                    let next_u = match mv.merge_kind.as_str() {
-                        "dryad_upgrade" => u.clone(),
-                        "harlequin_copy" => u.clone(),
-                        "standard" => spawned_unit.clone(),
-                        _ => u.clone(),
-                    };
-                    next_cells.push((lbl.clone(), next_u, next_rank));
-                } else {
-                    next_cells.push((lbl.clone(), u.clone(), *r));
+                match mv.merge_kind.as_str() {
+                    "harlequin_copy" => {
+                        if lbl == &mv.source {
+                            next_cells.push((lbl.clone(), tgt_unit.clone(), tgt_rank));
+                        } else {
+                            next_cells.push((lbl.clone(), u.clone(), *r));
+                        }
+                    }
+                    "scrapper_consume" => {
+                        if lbl != scrapper_food_lbl {
+                            next_cells.push((lbl.clone(), u.clone(), *r));
+                        }
+                    }
+                    "dryad_upgrade" => {
+                        if lbl == &mv.source {
+                            continue;
+                        }
+                        if lbl == &mv.target {
+                            next_cells.push((lbl.clone(), u.clone(), r + 1));
+                        } else {
+                            next_cells.push((lbl.clone(), u.clone(), *r));
+                        }
+                    }
+                    _ => {
+                        // "standard" and "mime_merge"
+                        if lbl == &mv.source {
+                            continue;
+                        }
+                        if lbl == &mv.target {
+                            next_cells.push((lbl.clone(), spawned_unit.clone(), r + 1));
+                        } else {
+                            next_cells.push((lbl.clone(), u.clone(), *r));
+                        }
+                    }
                 }
             }
 
@@ -638,8 +689,11 @@ mod win_scanner {
         }
         let handle = handle_val as HANDLE;
         let len = unsafe { read_i32(handle, str_ptr + 0x10)? };
-        if len <= 0 || len > 256 {
+        if len < 0 || len > 256 {
             return None;
+        }
+        if len == 0 {
+            return Some(String::new());
         }
         let byte_len = (len as usize) * 2;
         let mut buf = vec![0u8; byte_len];
@@ -815,6 +869,7 @@ mod win_scanner {
 
 #[pyfunction]
 fn batch_read_ranks_py(
+    py: Python<'_>,
     handle: usize,
     slot_addrs: Vec<u64>,
     rank_field_off: u64,
@@ -822,46 +877,61 @@ fn batch_read_ranks_py(
 ) -> Vec<Option<i64>> {
     #[cfg(windows)]
     {
-        win_scanner::batch_read_ranks(handle, slot_addrs, rank_field_off, text_member_off)
+        py.detach(move || {
+            win_scanner::batch_read_ranks(handle, slot_addrs, rank_field_off, text_member_off)
+        })
     }
     #[cfg(not(windows))]
     {
+        let _ = py;
         vec![None; slot_addrs.len()]
     }
 }
 
 #[pyfunction]
-fn read_il2cpp_string_py(handle: usize, str_ptr: u64) -> Option<String> {
+fn read_il2cpp_string_py(py: Python<'_>, handle: usize, str_ptr: u64) -> Option<String> {
     #[cfg(windows)]
     {
-        win_scanner::read_il2cpp_string(handle, str_ptr)
+        py.detach(move || win_scanner::read_il2cpp_string(handle, str_ptr))
     }
     #[cfg(not(windows))]
     {
+        let _ = py;
         None
     }
 }
 
 #[pyfunction]
-fn scan_process_strings_py(handle: usize, keywords: Vec<String>) -> Vec<(u64, String)> {
+fn scan_process_strings_py(
+    py: Python<'_>,
+    handle: usize,
+    keywords: Vec<String>,
+) -> Vec<(u64, String)> {
     #[cfg(windows)]
     {
-        win_scanner::scan_process_strings(handle, keywords)
+        py.detach(move || win_scanner::scan_process_strings(handle, keywords))
     }
     #[cfg(not(windows))]
     {
+        let _ = py;
         Vec::new()
     }
 }
 
 #[pyfunction]
-fn scan_process_pointers_py(handle: usize, targets: Vec<u64>, writable_only: bool) -> Vec<(u64, u64)> {
+fn scan_process_pointers_py(
+    py: Python<'_>,
+    handle: usize,
+    targets: Vec<u64>,
+    writable_only: bool,
+) -> Vec<(u64, u64)> {
     #[cfg(windows)]
     {
-        win_scanner::scan_process_pointers(handle, targets, writable_only)
+        py.detach(move || win_scanner::scan_process_pointers(handle, targets, writable_only))
     }
     #[cfg(not(windows))]
     {
+        let _ = py;
         Vec::new()
     }
 }

@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-import cv2
 import numpy as np
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPixmap
@@ -16,14 +15,13 @@ from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
 )
 
 from ui.qt_image import bgr_to_qimage
-from game.units import RUSSIAN_NAMES, unit_slug
+from game.units import RUSSIAN_NAMES
 from vision.dataset_manager import DatasetManager
 from ui.theme import install_dark_titlebar
 
@@ -80,11 +78,13 @@ class LabelingDialog(QDialog):
         self.img_label.setStyleSheet("background: #081018; border: 1px solid #303642; border-radius: 7px;")
 
         if self.crop is not None and self.crop.size > 0:
-            self.img_label.setPixmap(
-                QPixmap.fromImage(bgr_to_qimage(self.crop)).scaled(
-                    130, 130, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            qimg = bgr_to_qimage(self.crop)
+            if qimg is not None and not qimg.isNull():
+                self.img_label.setPixmap(
+                    QPixmap.fromImage(qimg).scaled(
+                        130, 130, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                    )
                 )
-            )
 
         layout.addWidget(self.img_label, alignment=Qt.AlignmentFlag.AlignCenter)
 

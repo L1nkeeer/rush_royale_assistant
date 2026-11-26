@@ -14,20 +14,17 @@ from __future__ import annotations
 
 import logging
 import threading
-import traceback
 from typing import Any, Dict, Optional, Tuple
 
 import cv2
 import numpy as np
 from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QColor, QFont, QPixmap, QResizeEvent
+from PyQt6.QtGui import QPixmap, QResizeEvent
 from PyQt6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
-    QFormLayout,
     QFrame,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -38,7 +35,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.config import AssistantConfig, BoardCalibration
+from app.config import AssistantConfig
 from ui.qt_image import bgr_to_qimage
 from ui.theme import install_dark_titlebar
 from vision.calibration import CalibrationSystem, ViewportROI
@@ -97,7 +94,7 @@ class CalibrationDialogManager:
                 msg_box.setText("CALIBRATION ERROR")
                 msg_box.setInformativeText(f"Component: Initialization\nError: {e}\n\nThe main application will remain running.")
                 btn_retry = msg_box.addButton("RETRY", QMessageBox.ButtonRole.ActionRole)
-                btn_close = msg_box.addButton("CLOSE", QMessageBox.ButtonRole.RejectRole)
+                msg_box.addButton("CLOSE", QMessageBox.ButtonRole.RejectRole)
                 msg_box.exec()
                 if msg_box.clickedButton() == btn_retry:
                     return cls.open_calibration(
@@ -149,6 +146,7 @@ class CalibrationDialog(QDialog):
         self.calib_system = CalibrationSystem(config.calibration)
         self.current_frame: Optional[np.ndarray] = current_frame.copy() if current_frame is not None else None
         self._refresh_thread: Optional[threading.Thread] = None
+        self._closed: bool = False
         self.frame_captured.connect(self._on_frame_captured)
 
         self.setWindowTitle("Rush Royale - Visual Calibration Tool")
@@ -478,30 +476,41 @@ class CalibrationDialog(QDialog):
 
             if self._refresh_thread is not None and self._refresh_thread.is_alive():
                 return
+            capture_engine = getattr(getattr(parent, "recorder", None), "capture", None)
             self.btn_refresh.setEnabled(False)
             self.btn_refresh.setText("ЗАХВАТ КАДРА…")
             self._refresh_thread = threading.Thread(
-                target=self._run_refresh_capture, name="CalibrationRefresh", daemon=True
+                target=self._run_refresh_capture,
+                args=(capture_engine,),
+                name="CalibrationRefresh",
+                daemon=True,
             )
             self._refresh_thread.start()
         except Exception as e:
             self._handle_safe_exception("refresh frame", e)
 
-    def _run_refresh_capture(self) -> None:
+    def _run_refresh_capture(self, capture_engine: Optional[Any] = None) -> None:
         frame = None
         error = ""
         try:
-            parent = self.parent()
-            if parent and hasattr(parent, "recorder") and hasattr(parent.recorder, "capture"):
-                frame, _ = parent.recorder.capture.capture_frame()
+            if capture_engine is not None and not self._closed:
+                frame, _ = capture_engine.capture_frame()
         except Exception as exc:
             error = str(exc)
             logger.error("Calibration frame capture failed: %s", exc, exc_info=True)
-        self.frame_captured.emit(frame, error)
+        if self._closed:
+            return
+        try:
+            self.frame_captured.emit(frame, error)
+        except RuntimeError:
+            # Dialog C++ object was deleted while capture_frame() was blocking.
+            return
 
     @pyqtSlot(object, str)
     def _on_frame_captured(self, frame, error: str) -> None:
         self._refresh_thread = None
+        if self._closed:
+            return
         self.btn_refresh.setEnabled(True)
         self.btn_refresh.setText("REFRESH FRAME FROM STREAM")
         if frame is not None and getattr(frame, "size", 0) > 0:
@@ -568,21 +577,23 @@ class CalibrationDialog(QDialog):
             bw = int(self.spin_bw.value() * vw)
             bh = int(self.spin_bh.value() * vh)
 
+            rows = max(1, min(10, int(getattr(self.config.calibration, "rows", 3) or 3)))
+            cols = max(1, min(10, int(getattr(self.config.calibration, "cols", 5) or 5)))
             cv2.rectangle(canvas, (bx, by), (bx + bw, by + bh), (240, 240, 245), 2)
-            cv2.putText(canvas, "BOARD 3x5", (bx + 6, by - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (240, 240, 245), 1)
+            cv2.putText(canvas, f"BOARD {rows}x{cols}", (bx + 6, by - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (240, 240, 245), 1)
 
-            # Draw 3x5 Grid with Small A1-C5 Labels
-            cell_w = bw // 5
-            cell_h = bh // 3
-            row_labels = ["A", "B", "C"]
-            for r in range(3):
-                for c in range(5):
+            # Draw Dynamic Grid with Small A1..E5 Labels
+            cell_w = max(1, bw // cols)
+            cell_h = max(1, bh // rows)
+            for r in range(rows):
+                row_ch = chr(ord("A") + r) if r < 26 else str(r)
+                for c in range(cols):
                     cx = bx + c * cell_w
                     cy = by + r * cell_h
                     # Thin gray cell divider
                     cv2.rectangle(canvas, (cx, cy), (cx + cell_w, cy + cell_h), (130, 130, 135), 1)
                     # Small cell label (e.g. A1)
-                    label_str = f"{row_labels[r]}{c + 1}"
+                    label_str = f"{row_ch}{c + 1}"
                     cv2.putText(
                         canvas,
                         label_str,
@@ -639,8 +650,19 @@ class CalibrationDialog(QDialog):
             cv2.rectangle(canvas, (dx, dy), (dx + dw, dy + dh), (180, 180, 185), 1)
             cv2.putText(canvas, "DECK", (dx + 4, dy - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (180, 180, 185), 1)
 
+            # 7. Enemy Track / Danger ROI
+            ex = vx + int(self.spin_ex.value() * vw)
+            ey = vy + int(self.spin_ey.value() * vh)
+            ew = int(self.spin_ew.value() * vw)
+            eh = int(self.spin_eh.value() * vh)
+            cv2.rectangle(canvas, (ex, ey), (ex + ew, ey + eh), (180, 200, 230), 1)
+            cv2.putText(canvas, "DANGER", (ex + 4, ey - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (180, 200, 230), 1)
+
             # Render smoothly preserving aspect ratio
-            pix = QPixmap.fromImage(bgr_to_qimage(canvas))
+            qimg = bgr_to_qimage(canvas)
+            if qimg is None or qimg.isNull():
+                return
+            pix = QPixmap.fromImage(qimg)
 
             target_size = self.lbl_preview.size()
             if target_size.width() > 10 and target_size.height() > 10:
@@ -840,20 +862,12 @@ class CalibrationDialog(QDialog):
                 self.spin_ew.value(), self.spin_eh.value()
             )
 
-            # Update calibration system
-            self.calib_system.board_tl_x = calib.board_top_left_x
-            self.calib_system.board_tl_y = calib.board_top_left_y
-            self.calib_system.board_w = calib.board_width
-            self.calib_system.board_h = calib.board_height
-            self.calib_system.mana_roi = ViewportROI(*calib.mana_roi)
-            self.calib_system.profile.summon = ViewportROI(*calib.summon_roi)
-            self.calib_system.wave_roi = ViewportROI(*calib.wave_roi)
-            self.calib_system.hero_roi = ViewportROI(*calib.hero_roi)
-            self.calib_system.battle_spell_roi = ViewportROI(*calib.battle_spell_roi)
-            self.calib_system.profile.track = ViewportROI(*calib.enemy_track_roi)
+            # Update calibration system canonically
+            self.calib_system.update_profile(calib)
 
-            # Auto-save to config.json
-            self.config.save()
+            # Auto-save to config.json when allowed
+            if getattr(self.config, "save_on_close", True):
+                self.config.save()
             self.calib_saved_flag = True
             self.lifecycle_state = "SAVED"
             self.calib_saved.emit(self.config.calibration)
@@ -909,6 +923,7 @@ class CalibrationDialog(QDialog):
             logger.error(f"Failed to display error dialog: {dialog_err}")
 
     def closeEvent(self, event) -> None:
+        self._closed = True
         try:
             if self.lifecycle_state != "SAVED":
                 self.lifecycle_state = "CLOSED"

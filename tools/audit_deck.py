@@ -92,12 +92,13 @@ def audit(config=None):
             "required_crops_per_unit": MIN_HELDOUT_PER_UNIT,
         })
 
-    ready = all(row["independent_captures"] >= 1 for row in rows) and all(
+    ready = bool(rows) and all(row["independent_captures"] >= 1 for row in rows) and all(
         row["certifiable_crops"] >= MIN_HELDOUT_PER_UNIT for row in rows
     )
+    status = "EMPTY_DECK" if not rows else ("READY" if ready else "NEEDS_CAPTURE_PROVENANCE")
     return {
         "deck": rows,
-        "status": "READY" if ready else "NEEDS_CAPTURE_PROVENANCE",
+        "status": status,
         "acceptance": (
             f"At least {MIN_HELDOUT_PER_UNIT} capture-verified held-out crops per unit from independent "
             "matches, and >=90% precision. Unprovenanced photo folders cannot satisfy this."

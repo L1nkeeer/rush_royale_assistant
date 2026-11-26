@@ -277,5 +277,20 @@ def generate_dataset(
     return manifest
 
 
+def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Generate synthetic 64x64 cell crops for UnitCNN training.")
+    parser.add_argument("--samples-per-unit", type=int, default=450, help="Synthetic crops per unit class (default: 450)")
+    parser.add_argument("--empty-samples", type=int, default=600, help="Empty cell negative crops (default: 600)")
+    parser.add_argument("--val-ratio", type=float, default=0.15, help="Validation split fraction (default: 0.15)")
+    parser.add_argument("--out-dir", type=str, default=str(PROJECT_ROOT / "dataset" / "synthetic"), help="Output folder")
+    return parser.parse_args(argv)
+
+
 if __name__ == "__main__":
-    generate_dataset()
+    cli_args = parse_args()
+    generate_dataset(
+        samples_per_unit=cli_args.samples_per_unit,
+        empty_samples=cli_args.empty_samples,
+        val_ratio=cli_args.val_ratio,
+        output_dir=Path(cli_args.out_dir),
+    )

@@ -8,6 +8,7 @@ Strictly adheres to the Zero False Data Rule.
 from __future__ import annotations
 
 import collections
+import copy
 import threading
 import time
 from pathlib import Path
@@ -17,7 +18,6 @@ import cv2
 import numpy as np
 
 from game.board import Board
-from game.cell import Cell
 from game.game_state import GameState
 from game.state_quality import StateQualityEvaluator
 from vision.calibration import CalibrationProfile, CalibrationSystem
@@ -213,7 +213,9 @@ class BoardDetector:
                 wave=None,
                 hero="UNKNOWN",
                 hero_ability=None,
+                enemies=enemy_count,
                 danger_level=danger,
+                danger_known=track_crop is not None,
                 overall_confidence=1.0,
                 is_stable=True,
             )
@@ -226,6 +228,11 @@ class BoardDetector:
 
         unit_detections = []
         for row, col, cx, cy, cw, ch in cell_rois:
+            if vw > 0 and vh > 0:
+                cx = max(0, min(cx, vw - 1))
+                cy = max(0, min(cy, vh - 1))
+                cw = max(1, min(cw, vw - cx))
+                ch = max(1, min(ch, vh - cy))
             abs_x = vx + cx
             abs_y = vy + cy
             cell_crop = viewport[cy : cy + ch, cx : cx + cw]
@@ -246,9 +253,15 @@ class BoardDetector:
             # live Vision FPS collapsed to 3–4 when the deck was not yet fully
             # recognised.  Unknown cells are periodically refreshed below so a
             # later high quality frame can still promote their identity.
+            prev_det = self.previous_cell_results[label][0] if label in self.previous_cell_results else None
+            is_prev_unknown = prev_det is not None and (
+                getattr(prev_det, "status", "") == "UNKNOWN"
+                or getattr(prev_det, "unit", "") == "UNKNOWN"
+            )
+            if is_prev_unknown:
+                self.last_unknown_refresh.setdefault(label, self._process_sequence)
             refresh_unknown = (
-                label in self.previous_cell_results
-                and getattr(self.previous_cell_results[label][0], "status", "") == "UNKNOWN"
+                is_prev_unknown
                 and self._process_sequence - self.last_unknown_refresh.get(label, self._process_sequence) >= self.UNKNOWN_REFRESH_INTERVAL
             )
             if refresh_unknown:
@@ -336,6 +349,7 @@ class BoardDetector:
                             cached_rank, cached_frame = self.verified_rank_cache[label]
                             if cache_frame_idx - cached_frame <= self.VERIFIED_CACHE_FRAMES:
                                 rank = cached_rank
+                    det_res = copy.copy(det_res)
                     det_res.rank = rank if is_occupied else 0
                     self.previous_cell_results[label] = (det_res, rank, cell_conf, is_occupied)
 
@@ -404,6 +418,11 @@ class BoardDetector:
 
                 if is_occupied and det_res.unit not in ("UNKNOWN", "EMPTY", "NONE", "") and det_res.confidence >= self.confidence_threshold:
                     self.verified_identity_cache[label] = (det_res.unit, det_res.confidence, cache_frame_idx)
+                    self.last_unknown_refresh.pop(label, None)
+                elif is_occupied and (det_res.unit == "UNKNOWN" or det_res.status == "UNKNOWN"):
+                    self.last_unknown_refresh.setdefault(label, self._process_sequence)
+                else:
+                    self.last_unknown_refresh.pop(label, None)
 
                 # Cache result
                 if current_thumbnail is not None:
@@ -468,12 +487,14 @@ class BoardDetector:
         if summon_conf < self.SUMMON_MIN_CONFIDENCE or summon_cost is None or summon_cost <= 0:
             summon_cost = None
 
+        last_summon_cost = getattr(self.summon_detector, "last_confirmed_mana", None)
         if (
             summon_cost is None
-            and getattr(self.summon_detector, "last_confirmed_mana", None) is not None
+            and last_summon_cost is not None
+            and last_summon_cost > 0
             and time.monotonic() - getattr(self.summon_detector, "last_confirmed_time", 0.0) <= self.MANA_CACHE_SECONDS
         ):
-            summon_cost = self.summon_detector.last_confirmed_mana
+            summon_cost = last_summon_cost
 
         # 4. Canonical Wave & Boss Detection from Wave ROI (Phase 14)
         wave_crop = self._crop_roi(viewport, getattr(self.calib, "wave_roi", None))

@@ -10,131 +10,7 @@ from dataclasses import dataclass, field, fields
 from typing import Any, Dict, List, Optional, Tuple
 
 from game.board import Board
-
-
-@dataclass
-class StateQuality:
-    """Canonical GameState quality model assessing reliability of each detector component."""
-    screen_quality: float = 0.0
-    board_quality: float = 0.0
-    unit_quality: float = 0.0
-    rank_quality: float = 0.0
-    upgrade_quality: float = 0.0
-    mana_quality: float = 0.0
-    wave_quality: float = 0.0
-    hero_quality: float = 0.0
-    overall_quality: float = 0.0
-    quality_grade: str = "UNKNOWN"
-
-    def compute_overall(self) -> float:
-        """Calculates weighted overall state quality score (0.0 to 1.0)."""
-        weights = {
-            "screen": 0.20,
-            "board": 0.25,
-            "unit": 0.20,
-            "rank": 0.10,
-            "mana": 0.10,
-            "wave": 0.05,
-            "hero": 0.05,
-            "upgrade": 0.05,
-        }
-        total = (
-            self.screen_quality * weights["screen"]
-            + self.board_quality * weights["board"]
-            + self.unit_quality * weights["unit"]
-            + self.rank_quality * weights["rank"]
-            + self.mana_quality * weights["mana"]
-            + self.wave_quality * weights["wave"]
-            + self.hero_quality * weights["hero"]
-            + self.upgrade_quality * weights["upgrade"]
-        )
-        self.overall_quality = round(total, 3)
-        if self.overall_quality >= 0.80:
-            self.quality_grade = "HIGH"
-        elif self.overall_quality >= 0.50:
-            self.quality_grade = "ACCEPTABLE"
-        elif self.overall_quality >= 0.20:
-            self.quality_grade = "POOR"
-        else:
-            self.quality_grade = "UNRELIABLE"
-        return self.overall_quality
-
-    @property
-    def screen(self) -> float: return self.screen_quality
-    @screen.setter
-    def screen(self, val: float) -> None: self.screen_quality = float(val)
-
-    @property
-    def board(self) -> float: return self.board_quality
-    @board.setter
-    def board(self, val: float) -> None: self.board_quality = float(val)
-
-    @property
-    def units(self) -> float: return self.unit_quality
-    @units.setter
-    def units(self, val: float) -> None: self.unit_quality = float(val)
-
-    @property
-    def rank(self) -> float: return self.rank_quality
-    @rank.setter
-    def rank(self, val: float) -> None: self.rank_quality = float(val)
-
-    @property
-    def upgrade(self) -> float: return self.upgrade_quality
-    @upgrade.setter
-    def upgrade(self, val: float) -> None: self.upgrade_quality = float(val)
-
-    @property
-    def mana(self) -> float: return self.mana_quality
-    @mana.setter
-    def mana(self, val: float) -> None: self.mana_quality = float(val)
-
-    @property
-    def wave(self) -> float: return self.wave_quality
-    @wave.setter
-    def wave(self, val: float) -> None: self.wave_quality = float(val)
-
-    @property
-    def hero(self) -> float: return self.hero_quality
-    @hero.setter
-    def hero(self, val: float) -> None: self.hero_quality = float(val)
-
-    @property
-    def overall(self) -> float: return self.overall_quality
-    @overall.setter
-    def overall(self, val: float) -> None: self.overall_quality = float(val)
-
-    @property
-    def is_valid(self) -> bool:
-        if self.screen_quality < 0.50 or self.board_quality < 0.50:
-            return False
-        return self.overall_quality >= 0.50
-
-    @property
-    def is_valid_for_action(self) -> bool:
-        if not self.is_valid:
-            return False
-        if self.screen_quality < 1.0 or self.board_quality < 0.80:
-            return False
-        if self.unit_quality < 0.50 or self.rank_quality < 0.60:
-            return False
-        return self.overall_quality >= 0.60
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "screen_quality": self.screen_quality,
-            "board_quality": self.board_quality,
-            "unit_quality": self.unit_quality,
-            "rank_quality": self.rank_quality,
-            "upgrade_quality": self.upgrade_quality,
-            "mana_quality": self.mana_quality,
-            "wave_quality": self.wave_quality,
-            "hero_quality": self.hero_quality,
-            "overall_quality": self.overall_quality,
-            "quality_grade": self.quality_grade,
-            "is_valid": self.is_valid,
-            "is_valid_for_action": self.is_valid_for_action,
-        }
+from game.state_quality import StateQuality
 
 
 @dataclass
@@ -228,7 +104,20 @@ class GameState:
 
     def __post_init__(self) -> None:
         if self.state_quality is not None and not isinstance(self.state_quality, StateQuality):
-            self.state_quality = StateQuality(**{f.name: getattr(self.state_quality, f.name, f.default) for f in fields(StateQuality)})
+            if isinstance(self.state_quality, dict):
+                self.state_quality = StateQuality(**self.state_quality)
+            else:
+                self.state_quality = StateQuality(
+                    screen=getattr(self.state_quality, "screen", getattr(self.state_quality, "screen_quality", 0.0)),
+                    board=getattr(self.state_quality, "board", getattr(self.state_quality, "board_quality", 0.0)),
+                    units=getattr(self.state_quality, "units", getattr(self.state_quality, "unit_quality", 0.0)),
+                    rank=getattr(self.state_quality, "rank", getattr(self.state_quality, "rank_quality", 0.0)),
+                    upgrade=getattr(self.state_quality, "upgrade", getattr(self.state_quality, "upgrade_quality", 0.0)),
+                    mana=getattr(self.state_quality, "mana", getattr(self.state_quality, "mana_quality", 0.0)),
+                    wave=getattr(self.state_quality, "wave", getattr(self.state_quality, "wave_quality", 0.0)),
+                    hero=getattr(self.state_quality, "hero", getattr(self.state_quality, "hero_quality", 0.0)),
+                    overall=getattr(self.state_quality, "overall", getattr(self.state_quality, "overall_quality", 0.0)),
+                )
         if self.state_quality is None:
             self.state_quality = StateQuality()
         if self.state_quality is not None:
@@ -347,6 +236,8 @@ class GameState:
             "hero_ability_ready": self.hero_ability_ready,
             "hero_ability_charge": self.hero_ability_charge,
             "my_hero_cooldown_sec": self.my_hero_cooldown_sec,
+            "battle_spell_ready": self.battle_spell_ready,
+            "battle_spell_charge": self.battle_spell_charge,
             "opponent_name": self.opponent_name,
             "opponent_mana": self.opponent_mana,
             "opponent_hero_charge": self.opponent_hero_charge,
@@ -365,6 +256,13 @@ class GameState:
             "pawn_armor_debuff": dict(self.pawn_armor_debuff),
             "pawn_shred_output": dict(self.pawn_shred_output),
             "pawn_damage": dict(self.pawn_damage),
+            "damage_rate": self.damage_rate,
+            "damage_rate_hits": self.damage_rate_hits,
+            "enemy_hp_total": self.enemy_hp_total,
+            "enemy_hp_visible": self.enemy_hp_visible,
+            "enemy_hp_damage": self.enemy_hp_damage,
+            "hand_units": list(self.hand_units),
+            "can_spawn": self.can_spawn,
         }
 
     @classmethod
@@ -374,7 +272,7 @@ class GameState:
         return cls(
             game_screen_state=data.get("game_screen_state", "IN_MATCH"),
             is_stable=data.get("is_stable", True),
-            state_quality=StateQuality(**{k:v for k,v in data.get("state_quality", {}).items() if k in {f.name for f in fields(StateQuality)}}),
+            state_quality=StateQuality(**(data.get("state_quality") or {})),
             summon_cost=data.get("summon_cost"),
             deck_units=data.get("deck_units", []),
             timestamp=data.get("timestamp", time.time()),
@@ -395,6 +293,8 @@ class GameState:
             hero_ability_ready=data.get("hero_ability_ready"),
             hero_ability_charge=data.get("hero_ability_charge"),
             my_hero_cooldown_sec=data.get("my_hero_cooldown_sec"),
+            battle_spell_ready=data.get("battle_spell_ready"),
+            battle_spell_charge=data.get("battle_spell_charge"),
             opponent_name=data.get("opponent_name", ""),
             opponent_mana=data.get("opponent_mana"),
             opponent_hero_charge=data.get("opponent_hero_charge"),
@@ -410,4 +310,11 @@ class GameState:
             pawn_armor_debuff=data.get("pawn_armor_debuff", {}),
             pawn_shred_output=data.get("pawn_shred_output", {}),
             pawn_damage=data.get("pawn_damage", {}),
+            damage_rate=data.get("damage_rate"),
+            damage_rate_hits=int(data.get("damage_rate_hits", 0) or 0),
+            enemy_hp_total=data.get("enemy_hp_total"),
+            enemy_hp_visible=int(data.get("enemy_hp_visible", 0) or 0),
+            enemy_hp_damage=float(data.get("enemy_hp_damage", 0.0) or 0.0),
+            hand_units=list(data.get("hand_units", []) or []),
+            can_spawn=data.get("can_spawn"),
         )

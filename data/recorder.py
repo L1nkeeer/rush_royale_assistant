@@ -18,26 +18,22 @@ import threading
 import time
 import uuid
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
-import cv2
 import numpy as np
 import psutil
 
 from concurrent.futures import ThreadPoolExecutor
 
+from ai.move_evaluator import MoveEvaluator
 from ai.shadow_ai import ShadowAI, ShadowComparison, ShadowExplanation
-from app.config import AssistantConfig, AssistantMode, CaptureSource, MergeMode
+from app.config import AssistantConfig, MergeMode
 from data.database import Database
 from data.replay_buffer import RollingReplayBuffer
 from data.storage import ScreenshotStorage
+from data.training_logger import MatchTrainingLogger, ReadOnlyInputTracker
 from data.watchdog import WorkerWatchdog
-from game.action import (
-    ActionLifecycleState,
-    ActionRecord,
-    EventCategory,
-    PlayerActionType,
-)
+from game.action import ActionRecord, PlayerActionType
 from game.combat_tracker import CombatTracker
 from game.diff_tracker import DiffTracker
 from game.game_state import Board, GameState
@@ -99,12 +95,18 @@ class MatchRecorder:
             full_resolution=config.replay_full_resolution,
         )
         self.shadow_ai = ShadowAI(self.db)
+        shared_evaluator = MoveEvaluator(config=self.config)
+        self.shadow_ai.move_evaluator = shared_evaluator
+        rec_engine = getattr(self.shadow_ai, "recommendation_engine", None)
+        if rec_engine is not None:
+            rec_engine.evaluator = shared_evaluator
         self.combat_tracker = CombatTracker()
 
         # Optional memory board source.  The reader lives in its own thread: a
         # heap scan inside it can take seconds and must never stall vision.
+        eff_board_mode = "CV" if getattr(config, "is_mock", False) else getattr(config, "board_source", "MEMORY")
         self.board_source = MemoryBoardSource(
-            mode=getattr(config, "board_source", "MEMORY"),
+            mode=eff_board_mode,
             poll_hz=float(getattr(config, "memory_poll_hz", 10.0) or 10.0),
         )
 
@@ -117,7 +119,7 @@ class MatchRecorder:
         self._paused = False
         # Without an initial state stop_recording()/closeEvent raised
         # AttributeError on a recorder that never started.
-        self.recording_state = RecordingSessionState.NOT_RECORDING
+        self.recording_state: RecordingSessionState = RecordingSessionState.NOT_RECORDING
         self._lock = threading.Lock()
         self._state_lock = threading.RLock()
         self._stable_frame = None
@@ -153,7 +155,6 @@ class MatchRecorder:
         self.db_writes_count: int = 0
 
         # State management
-        self.recording_state: RecordingSessionState = RecordingSessionState.NOT_RECORDING
         self.recording_error_count: int = 0
         self.screenshots_saved_count: int = 0
         self.states_recorded_count: int = 0
@@ -170,7 +171,10 @@ class MatchRecorder:
         self.match_upgrades_count: int = 0
         self.match_abilities_count: int = 0
         self.match_hero_abilities_count: int = 0
+        self.match_swaps_count: int = 0
+        self.match_consumes_count: int = 0
         self.match_rejected_other_count: int = 0
+        self._match_seen_units: List[str] = []
 
         self.current_match_id: Optional[str] = None
         self.latest_state: Optional[GameState] = None
@@ -180,6 +184,10 @@ class MatchRecorder:
         self._last_ai_state_hash: Optional[str] = None
         self._match_start_state_logged: bool = False
         self._last_logged_wave: int = 0
+        self.training_logger = MatchTrainingLogger(self.config.data_dir)
+        self.input_tracker = ReadOnlyInputTracker(
+            calib=getattr(self.detector, "calib", None) or getattr(self.config, "calibration", None)
+        )
 
         # Callbacks for UI
         self.on_frame_processed: Optional[Callable[[GameState, np.ndarray, float], None]] = None
@@ -219,6 +227,8 @@ class MatchRecorder:
                 "upgrades": self.match_upgrades_count,
                 "abilities": self.match_abilities_count,
                 "hero_abilities": self.match_hero_abilities_count,
+                "swaps": self.match_swaps_count,
+                "consumes": self.match_consumes_count,
                 "rejected_other": self.match_rejected_other_count,
                 "states": self.states_recorded_count,
                 "screenshots": self.screenshots_saved_count,
@@ -244,7 +254,10 @@ class MatchRecorder:
             self.match_upgrades_count = 0
             self.match_abilities_count = 0
             self.match_hero_abilities_count = 0
+            self.match_swaps_count = 0
+            self.match_consumes_count = 0
             self.match_rejected_other_count = 0
+            self._match_seen_units = []
             self.last_error_component = ""
             self.last_error_message = ""
             self.match_start_time = time.time()
@@ -260,66 +273,97 @@ class MatchRecorder:
                 raise RuntimeError(self.last_error_message)
 
             self.current_match_id = match_id or f"match_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
-            self._db_queue.put(("create_match", (self.current_match_id, self.config.capture_source.value)))
 
-            self._running = True
-            self._paused = False
-            self._media_executor = ThreadPoolExecutor(
-                max_workers=1, thread_name_prefix="MediaWriter"
-            )
-            self.last_frame = None
-            self.latest_state = None
-            self.previous_verified_state = None
-            self._stable_frame = None
-            self._candidate_frame = None
-            self.match_end_time = None
-            self.shadow_ai.reset()
-            self.combat_tracker.reset()
-            self.detector.reset_cache()
-            self.frame_count = 0
-            self._last_ai_state_hash = None
-            self._match_start_state_logged = False
-            self._last_logged_wave = 0
-            self.diff_tracker.reset()
-            self.replay_buffer.clear()
-            self.frame_buffer.reset()
-            self._finalized = False
+            try:
+                self._running = True
+                self._paused = False
+                self._media_executor = ThreadPoolExecutor(
+                    max_workers=1, thread_name_prefix="MediaWriter"
+                )
+                self.last_frame = None
+                self.latest_state = None
+                self.previous_verified_state = None
+                self._stable_frame = None
+                self._candidate_frame = None
+                self.match_end_time = None
+                self.shadow_ai.reset()
+                self.combat_tracker.reset()
+                self.detector.reset_cache()
+                self.frame_count = 0
+                self._last_ai_state_hash = None
+                self._match_start_state_logged = False
+                self._last_logged_wave = 0
+                self.diff_tracker.reset()
+                self.diff_tracker.set_match_start_time(self.match_start_time)
+                self.training_logger.start_match(self.current_match_id, self.match_start_time)
+                if hasattr(self.capture, "target_hwnd"):
+                    self.input_tracker.set_target_hwnd(getattr(self.capture, "target_hwnd", 0) or 0)
+                self.input_tracker.start()
+                self.replay_buffer.clear()
+                self.frame_buffer.reset()
+                self._finalized = False
 
-            # Clear stop signals
-            self._capture_stop = threading.Event()
-            self._vision_stop = threading.Event()
-            self._ai_stop = threading.Event()
-            self._db_stop = threading.Event()
+                # Clear stop signals
+                self._capture_stop = threading.Event()
+                self._vision_stop = threading.Event()
+                self._ai_stop = threading.Event()
+                self._db_stop = threading.Event()
 
-            # Start Workers with generation 1
-            self._capture_gen += 1
-            self._vision_gen += 1
-            self._ai_gen += 1
-            self._db_gen += 1
+                # Start Workers with generation 1
+                self._capture_gen += 1
+                self._vision_gen += 1
+                self._ai_gen += 1
+                self._db_gen += 1
 
-            self._capture_thread = threading.Thread(
-                target=self._capture_worker, args=(self._capture_gen, self._capture_stop),
-                daemon=True, name="CaptureThread"
-            )
-            self._vision_thread = threading.Thread(
-                target=self._vision_worker, args=(self._vision_gen, self._vision_stop),
-                daemon=True, name="VisionThread"
-            )
-            self._ai_thread = threading.Thread(
-                target=self._ai_worker, args=(self._ai_gen, self._ai_stop),
-                daemon=True, name="AIThread"
-            )
-            self._db_thread = threading.Thread(
-                target=self._db_worker, args=(self._db_gen, self._db_stop),
-                daemon=True, name="DatabaseThread"
-            )
+                self._capture_thread = threading.Thread(
+                    target=self._capture_worker, args=(self._capture_gen, self._capture_stop),
+                    daemon=True, name="CaptureThread"
+                )
+                self._vision_thread = threading.Thread(
+                    target=self._vision_worker, args=(self._vision_gen, self._vision_stop),
+                    daemon=True, name="VisionThread"
+                )
+                self._ai_thread = threading.Thread(
+                    target=self._ai_worker, args=(self._ai_gen, self._ai_stop),
+                    daemon=True, name="AIThread"
+                )
+                self._db_thread = threading.Thread(
+                    target=self._db_worker, args=(self._db_gen, self._db_stop),
+                    daemon=True, name="DatabaseThread"
+                )
 
-            self._capture_thread.start()
-            self._vision_thread.start()
-            self._ai_thread.start()
-            self._db_thread.start()
+                self._db_queue.put(("create_match", (self.current_match_id, self.config.capture_source.value)))
+                self._capture_thread.start()
+                self._vision_thread.start()
+                self._ai_thread.start()
+                self._db_thread.start()
 
-            self.watchdog.start()
+                self.watchdog.start()
+            except Exception as start_err:
+                self._running = False
+                self.recording_state = RecordingSessionState.ERROR
+                self.last_error_component = "Recorder"
+                self.last_error_message = str(start_err)
+                for stop_ev in (self._capture_stop, self._vision_stop, self._ai_stop, self._db_stop):
+                    if stop_ev is not None:
+                        stop_ev.set()
+                try:
+                    self.input_tracker.stop()
+                except Exception:
+                    pass
+                if self._media_executor is not None:
+                    try:
+                        self._media_executor.shutdown(wait=False)
+                    except Exception:
+                        pass
+                    self._media_executor = None
+                while not self._db_queue.empty():
+                    try:
+                        self._db_queue.get_nowait()
+                        self._db_queue.task_done()
+                    except queue.Empty:
+                        break
+                raise
             self.recording_state = RecordingSessionState.RECORDING
             logger.info(f"Decoupled pipeline started for match: {self.current_match_id} (State: RECORDING)")
             self._boost_game_priority()
@@ -426,6 +470,7 @@ class MatchRecorder:
             for evt in (self._capture_stop, self._vision_stop, self._ai_stop):
                 evt.set()
         self.watchdog.stop()
+        self.input_tracker.stop()
         deadline = time.monotonic() + 8.0
         for worker in (self._capture_thread, self._vision_thread, self._ai_thread):
             if worker and worker.is_alive():
@@ -453,6 +498,7 @@ class MatchRecorder:
                     with self._state_lock:
                         self.states_recorded_count += 1
                 self._db_queue.put(("finish_match", (self.current_match_id, result)))
+                self.training_logger.finalize_match(result=result)
             self._db_stop.set()
         if self._db_thread and self._db_thread.is_alive():
             self._db_thread.join(timeout=20.0)
@@ -479,6 +525,9 @@ class MatchRecorder:
 
     def _save_replay_safe(self, match_id: str, event: dict) -> None:
         """Writes a replay clip on the media thread; never raises into SQLite."""
+        frames = event.get("frames") if isinstance(event, dict) else getattr(event, "frames", None)
+        if not frames:
+            return
         try:
             self.storage.save_replay(
                 match_id,
@@ -513,7 +562,11 @@ class MatchRecorder:
 
     def _queue_ready_replays(self, final=False):
         if self.current_match_id:
+            video_disabled = bool(getattr(self.config, "video_capture_disabled", False))
             for event in self.replay_buffer.take_ready_events(final=final):
+                frames = event.get("frames") if isinstance(event, dict) else getattr(event, "frames", None)
+                if video_disabled or not frames:
+                    continue
                 self._db_queue.put(("save_replay", (self.current_match_id, event)))
 
     def get_session_summary(self) -> Dict[str, Any]:
@@ -560,7 +613,7 @@ class MatchRecorder:
 
             t_start = time.time()
             try:
-                frame, is_mock = self.capture.capture_frame()
+                frame, _ = self.capture.capture_frame()
                 if stop_evt.is_set() or gen != self._capture_gen:
                     break
                 if frame is not None and frame.size > 0:
@@ -601,7 +654,7 @@ class MatchRecorder:
 
             t_start = time.time()
             try:
-                frame, frame_id, frame_time = self.frame_buffer.get_latest_vision_frame(
+                frame, frame_id, _ = self.frame_buffer.get_latest_vision_frame(
                     last_processed_id, timeout=0.05
                 )
 
@@ -634,7 +687,7 @@ class MatchRecorder:
 
                             if stop_evt.is_set() or gen != self._vision_gen:
                                 break
-                            action = self.process_game_state(state, None)
+                            self.process_game_state(state, None)
                             frames_processed += 1
 
                             now = time.time()
@@ -670,11 +723,11 @@ class MatchRecorder:
                 # are completely disabled in the live capture loop to maximize FPS and CPU headroom.
                 use_memory = bool(self.board_source and self.board_source.is_active())
                 try:
-                    state, debug_frame = self.detector.process_frame(
+                    state, _ = self.detector.process_frame(
                         frame, frame_id=current_frame_id, skip_cells=use_memory
                     )
                 except TypeError:
-                    state, debug_frame = self.detector.process_frame(
+                    state, _ = self.detector.process_frame(
                         frame, frame_id=current_frame_id
                     )
                 # Memory, when enabled and ready, replaces the board, mana, wave
@@ -698,7 +751,7 @@ class MatchRecorder:
 
                 if stop_evt.is_set() or gen != self._vision_gen:
                     break
-                action = self.process_game_state(state, frame)
+                self.process_game_state(state, frame)
                 frames_processed += 1
 
                 now = time.time()
@@ -737,10 +790,33 @@ class MatchRecorder:
         if state is None:
             return None
 
+        # Populate state.deck_units from configured deck or observed match units when empty
+        seen = getattr(self, "_match_seen_units", None)
+        if not isinstance(seen, list):
+            seen = list(seen) if seen else []
+            self._match_seen_units = seen
+        if getattr(state, "board", None) is not None:
+            from game.units import unit_slug
+            for c in getattr(state.board, "cells", []):
+                if getattr(c, "occupied", False) and getattr(c, "is_known", False):
+                    u = unit_slug(c.unit_type)
+                    if u and u not in ("empty", "unknown", "none", "herodragon", "dragon", "pawnherodragon") and u not in seen:
+                        seen.append(u)
+            for hu in getattr(state, "hand_units", []) or []:
+                u = unit_slug(hu)
+                if u and u not in ("empty", "unknown", "none") and u not in seen:
+                    seen.append(u)
+        if not state.deck_units:
+            cfg_deck = list(getattr(self.config, "deck_units", []) or [])
+            if cfg_deck:
+                state.deck_units = cfg_deck[:5]
+            elif seen:
+                state.deck_units = list(seen[:5])
+
         self.latest_state = state
         if frame is not None:
             self.last_frame = frame
-            if self.config.save_rolling_buffer:
+            if self.config.save_rolling_buffer and not getattr(self.config, "video_capture_disabled", False):
                 self.replay_buffer.add_frame(self.frame_count, frame, state)
                 self._queue_ready_replays()
 
@@ -779,6 +855,8 @@ class MatchRecorder:
         action = self.diff_tracker.process_state(state, frame_id=self.frame_count)
         self.combat_tracker.update(state, action)
         candidate = self.diff_tracker.pending_candidate_state
+        if action is None and candidate is None:
+            self.training_logger.observe_stable_state(state)
         # Refresh on every frame while a candidate is pending only when saving action screenshots.
         if getattr(self.config, "save_action_screenshots", True):
             if candidate is not None:
@@ -827,6 +905,23 @@ class MatchRecorder:
 
             # Persist only confirmed player actions and their post-action state.
             if self.current_match_id:
+                raw_input = self.input_tracker.pop_recent_near(action.timestamp or time.time())
+                if raw_input:
+                    action.enemy_state = dict(action.enemy_state or {})
+                    action.enemy_state["raw_input"] = raw_input
+                before_obj = None
+                if action.state_before:
+                    before_obj = (
+                        GameState.from_dict(action.state_before)
+                        if isinstance(action.state_before, dict)
+                        else action.state_before
+                    )
+                self.training_logger.log_player_action(
+                    action,
+                    state_before=before_obj,
+                    state_after=state,
+                    raw_input=raw_input,
+                )
                 self._db_queue.put(("log_action", (self.current_match_id, action)))
                 self._db_queue.put(("log_game_state", (self.current_match_id, state)))
                 self.states_recorded_count += 1
@@ -850,7 +945,10 @@ class MatchRecorder:
                 self.match_consumes_count = getattr(self, "match_consumes_count", 0) + 1
 
             # Tag replay buffer with confirmed action
-            if self.config.save_rolling_buffer:
+            if (
+                self.config.save_rolling_buffer
+                and not getattr(self.config, "video_capture_disabled", False)
+            ):
                 self.replay_buffer.tag_action(action)
 
             # Shadow AI player action comparison (Phases 7 & 8)

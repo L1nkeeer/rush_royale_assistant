@@ -413,7 +413,6 @@ class HandReader:
         self._next_attempt = 0.0
         self._field_tables: Dict[Tuple[int, bool], Dict[str, Field]] = {}
         self._text_member: Dict[str, Any] = {}
-        self._last_note = ""
 
         self.scans = 0
         self.scan_ms = 0.0
@@ -961,7 +960,7 @@ class HandReader:
         f = self._field(wklass, self.scfg["wave_text"])
         cache.wave_text_off = f.offset if f else 0
 
-    def _choose_player(self, players: Sequence[int], nickname_off: int, cache: _Cache) -> int:
+    def _choose_player(self, players: Sequence[int], nickname_off: int) -> int:
         if self.player_name:
             needle = self.player_name.strip().lower()
             for i, player in enumerate(players):
@@ -1009,7 +1008,7 @@ class HandReader:
         f = self._field(pklass, self.cfg["spawn_button_field"])
         cache.spawn_button_off = f.offset if f else 0
 
-        mine = self._choose_player(players, cache.nickname_off, cache)
+        mine = self._choose_player(players, cache.nickname_off)
         if mine < 0:
             # Discovery is retried by the caller; do not cache a guess.
             return None
@@ -1238,7 +1237,7 @@ class HandReader:
                             break
 
         slots: List[HandSlot] = []
-        for i, sprite in enumerate(icons):
+        for i in range(len(icons)):
             slug = icon_slugs[i] if i < len(icon_slugs) else ""
             item = assigned.get(i)
             if item is not None and item.slug:

@@ -176,6 +176,12 @@ def main() -> int:
         t0 = time.perf_counter()
         units = bm.read_units()
         read_ms = (time.perf_counter() - t0) * 1000.0
+        if bm._picked is None:
+            print("[-] active board not found (game is in lobby/menu)", flush=True)
+            if not args.watch:
+                return 1
+            time.sleep(max(0.2, args.watch))
+            continue
         after = capture(hwnd)
         # Units idle-animate, so two frames are never byte-identical. What
         # matters is that the board did not change under the read.

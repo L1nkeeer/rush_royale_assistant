@@ -220,7 +220,6 @@ class SignalReader:
         self._screen = 0
         self._lock = threading.Lock()
         self._discovering = False
-        self._last_scan = 0.0
         self._next_attempt = 0.0
         self._my_cooldown = CooldownEstimator(30.0)
         self._opp_cooldown = CooldownEstimator(30.0)
@@ -487,21 +486,19 @@ class SignalReader:
                 if self.player_name in nick.strip().lower():
                     mine = i
                     break
-        other = -1
-        if len(players) > 1:
-            other = 1 if mine == 0 else 0
+        elif players:
+            mine = 0
+        other = (1 if mine == 0 else 0) if (mine >= 0 and len(players) > 1) else -1
 
         # Never show the opponent's mana as ours.  When the nickname is
         # configured but did not match (loading), report "unknown" for this tick
         # and retry; `read_screen` is cheap and runs every frame.
         mana = self._player_mana(players[mine]) if mine >= 0 else None
-        if mine < 0 and not self.player_name:
-            mana = self._player_mana(players[0])
 
         # Ability widgets belong to the local player too.  When the nickname is
         # configured but has not matched yet, reading player[0] could describe
         # the opponent, so report "unknown" and retry next tick instead.
-        ability_player = players[mine] if mine >= 0 else (players[0] if not self.player_name else 0)
+        ability_player = players[mine] if mine >= 0 else 0
         hero_charge, hero_ready, spell_charge, spell_ready = self._player_abilities(ability_player)
 
         # Opponent / teammate stats from memory
@@ -529,7 +526,7 @@ class SignalReader:
             boss=boss,
             boss_time=boss_time_raw,
             player=nicks[mine] if mine >= 0 else "",
-            opponent=",".join(n for i, n in enumerate(nicks) if i != mine)[:40],
+            opponent=(",".join(n for i, n in enumerate(nicks) if i != mine)[:40] if mine >= 0 else ""),
             screen=screen,
             stamp=now,
             hero_charge=hero_charge,
@@ -596,7 +593,6 @@ class SignalReader:
             if now < self._next_attempt:
                 return
             self._discovering = True
-            self._last_scan = now
             self._next_attempt = now + SCAN_COOLDOWN_SEC
         threading.Thread(target=self._discover, name="match-signals-scan", daemon=True).start()
 

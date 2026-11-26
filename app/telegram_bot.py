@@ -10,14 +10,10 @@ import json
 import logging
 import threading
 import time
-import urllib.error
-import urllib.parse
 import urllib.request
 from typing import Callable, Optional
 
 logger = logging.getLogger("TelegramBot")
-
-DEFAULT_PROXIES = ["http://127.0.0.1:9697", ""]
 
 
 class TelegramBotService:
@@ -91,11 +87,16 @@ class TelegramBotService:
                 logger.debug("Telegram API request %s failed via proxy %r: %s", method, pxy, e)
         return None
 
-    def send_message(self, text: str, chat_id: Optional[str] = None) -> bool:
+    def send_message(self, text: str, chat_id: Optional[str] = None, parse_mode: Optional[str] = None) -> bool:
         target_chat = chat_id or self.chat_id
         if not target_chat:
             return False
-        res = self._api_request("sendMessage", {"chat_id": target_chat, "text": text})
+        payload: dict = {"chat_id": target_chat, "text": text}
+        if parse_mode is None and any(tag in text for tag in ("<b>", "</b>", "<i>", "</i>", "<code>", "</code>", "<pre>")):
+            parse_mode = "HTML"
+        if parse_mode:
+            payload["parse_mode"] = parse_mode
+        res = self._api_request("sendMessage", payload)
         return res is not None
 
     def send_photo(self, photo_bytes: bytes, caption: str = "", chat_id: Optional[str] = None) -> bool:
@@ -175,8 +176,9 @@ class TelegramBotService:
             "demon_hunter": "DEMON_HUNTER",
             "дх": "DEMON_HUNTER",
             "охотник": "DEMON_HUNTER",
-            "universal": "UNIVERSAL",
-            "универсал": "UNIVERSAL",
+            "universal": "GENERAL",
+            "general": "GENERAL",
+            "универсал": "GENERAL",
             "auto": "AUTO",
             "авто": "AUTO",
             "автовыбор": "AUTO",

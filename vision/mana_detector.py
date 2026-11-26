@@ -15,7 +15,6 @@ from __future__ import annotations
 import collections
 import json
 import logging
-import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -279,8 +278,8 @@ class ManaDetector:
             if not cleaned_boxes:
                 cleaned_boxes.append(box)
                 continue
-            prev_x, prev_y, prev_w, prev_h = cleaned_boxes[-1]
-            curr_x, curr_y, curr_w, curr_h = box
+            prev_x, _, prev_w, prev_h = cleaned_boxes[-1]
+            curr_x, _, curr_w, curr_h = box
             # If significant horizontal overlap (>50% of width)
             if curr_x < prev_x + prev_w * 0.5:
                 if curr_w * curr_h > prev_w * prev_h:
@@ -495,7 +494,6 @@ class ManaDetector:
             and sum(1 for value in recent_values if abs(value - raw_val) <= 50) >= 2
         )
         if len(self.recent_readings) >= 2 and (readings_agree or not self.require_consensus):
-            vals = [v for v, _ in self.recent_readings]
             # If at least 2 readings agree within +/- 50 (passive generation range)
             consensus_val = raw_val
             consensus_conf = avg_score

@@ -17,29 +17,12 @@ import collections
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, Optional
 
 import cv2
 import numpy as np
 
 logger = logging.getLogger("WaveDetector")
-
-KNOWN_BOSSES: Dict[str, Tuple[str, str]] = {
-    "бедлам": ("Бедлам", "Bedlam"),
-    "bedlam": ("Бедлам", "Bedlam"),
-    "колдун": ("Колдун", "Warlock"),
-    "warlock": ("Колдун", "Warlock"),
-    "трибунал": ("Трибунал", "Tribunal"),
-    "tribunal": ("Трибунал", "Tribunal"),
-    "горгона": ("Горгона", "Gorgon"),
-    "gorgon": ("Горгона", "Gorgon"),
-    "укротитель": ("Укротитель", "Tamer"),
-    "tamer": ("Укротитель", "Tamer"),
-    "пудель": ("Пудель", "Pudding"),
-    "pudding": ("Пудель", "Pudding"),
-    "гроссмейстер": ("Гроссмейстер", "Grandmaster"),
-    "grandmaster": ("Гроссмейстер", "Grandmaster"),
-}
 
 BOSS_DISPLAY_NAMES: Dict[str, str] = {
     "bedlam": "Бедлам",
@@ -101,7 +84,8 @@ class WaveDetector:
         for name in BOSS_DISPLAY_NAMES:
             target = root / f"{name}.png"
             if target.is_file():
-                image = cv2.imread(str(target), cv2.IMREAD_GRAYSCALE)
+                buf = np.fromfile(str(target), dtype=np.uint8)
+                image = cv2.imdecode(buf, cv2.IMREAD_GRAYSCALE) if buf.size else None
                 if image is not None and image.size:
                     templates[name] = image
         return templates
@@ -164,19 +148,23 @@ class WaveDetector:
         # The stopwatch icon ends around 13% of the calibrated bar.  The old
         # 20% cutoff dropped the first two timer digits on narrow captures.
         timer_x_min = int(w * 0.12)
+        min_ch = max(6, round(h * 0.18))
+        max_ch = max(34, round(h * 0.88))
         for c in cnts:
             x, y, cw, ch = cv2.boundingRect(c)
-            if x < timer_x_min or not (7 <= ch <= 34):
+            if x < timer_x_min or not (min_ch <= ch <= max_ch):
                 continue
-            # Compression can join the first two zeroes into one 18–24 px
-            # contour.  Split that contour into two character boxes; a tiny
-            # colon contour is intentionally ignored.
-            if cw >= 18:
+            # Compression can join two adjacent digits into one wide contour.
+            # Scale the split threshold with glyph height so single digits on
+            # 1080p (e.g. "4" at 18x20) are not split in half.
+            split_cw = max(14, round(ch * 1.18))
+            min_cw = max(2, round(ch * 0.18))
+            if cw >= split_cw:
                 for part in range(2):
                     xa = x + round(part * cw / 2)
                     xb = x + round((part + 1) * cw / 2)
                     timer_glyphs.append((xa, y, max(1, xb - xa), ch))
-            elif cw >= 5:
+            elif cw >= min_cw:
                 timer_glyphs.append((x, y, cw, ch))
 
         timer_glyphs.sort(key=lambda b: b[0])
@@ -191,9 +179,9 @@ class WaveDetector:
                 glyph_norm = cv2.resize(glyph, (12, 18))
 
                 # The in-game "1" is considerably narrower than every other
-                # timer digit.  The synthetic OpenCV font previously matched it
-                # as a 7, producing impossible values such as 00:74.
-                if cw <= max(8, round(ch * 0.60)):
+                # timer digit (~30-42% of glyph height). Scale with ch so
+                # 540p 7-8px digits are not misread as "1".
+                if cw <= max(2, int(ch * 0.43)):
                     best_ch, best_score = "1", 0.70
                 else:
                     best_ch = ""
@@ -288,10 +276,6 @@ class WaveDetector:
 
         # 3. Wave Number
         wave_number = None
-        # If timer is not in boss mode but regular wave:
-        if timer_str and ":" in timer_str:
-            # Estimate wave index from timer minutes or defaults
-            pass
 
         conf = max(timer_conf, boss_conf)
         status = "OK" if (timer_str or boss_name or wave_number) else "UNKNOWN"

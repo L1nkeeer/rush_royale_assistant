@@ -6,13 +6,14 @@ Evaluates candidate actions against current game state using multi-factor heuris
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from ai import merge_policy
-from ai.archetypes import ArchetypeEngine, DeckArchetype
+from ai.archetypes import ArchetypeEngine
 from ai.board_simulator import BoardSimulator
 from ai.boss_advisor import BossAdvisor
+from ai.imitation_learner import ImitationPolicyManager
 from ai.move_generator import CandidateAction
 from game.action import PlayerActionType
 from game.game_state import GameState
@@ -82,7 +83,25 @@ class MoveEvaluator:
         self.simulator = simulator or BoardSimulator()
         self.boss_advisor = boss_advisor or BossAdvisor()
         self.archetypes = archetypes or ArchetypeEngine()
-        self.config = config
+        self._config = config
+        data_dir = getattr(config, "data_dir", None) if config is not None else None
+        self.imitation_policy = ImitationPolicyManager(data_dir=data_dir)
+
+    @property
+    def config(self) -> Optional[Any]:
+        return self._config
+
+    @config.setter
+    def config(self, value: Optional[Any]) -> None:
+        self._config = value
+        new_data_dir = getattr(value, "data_dir", None) if value is not None else None
+        if new_data_dir is not None and self.imitation_policy is not None:
+            from pathlib import Path
+            target_dir = Path(new_data_dir)
+            if self.imitation_policy.data_dir != target_dir:
+                self.imitation_policy.data_dir = target_dir
+                self.imitation_policy.models_dir = target_dir / "models"
+                self.imitation_policy.reload()
 
     def evaluate(
         self,
@@ -114,9 +133,10 @@ class MoveEvaluator:
                 why_points.append("+ board space")
 
             dps_weight = self.weights.get("dps_priority", 1.2)
+            merge_aggr = _profile_float(profile, "merge_aggressiveness", 0.5)
             rank = getattr(candidate, "rank", 1) or 1
             f.combat_gain = 2.0 * rank * (dps_weight / 1.2)
-            f.merge_value = 2.5 + rank * 0.8
+            f.merge_value = (2.5 + rank * 0.8) * (0.90 + merge_aggr * 0.20)
             why_points.append("+ rank improvement")
 
             view = merge_policy.damage_view_from_state(state)
@@ -160,23 +180,33 @@ class MoveEvaluator:
             s_u = merge_policy.norm_unit(getattr(c_src, "unit_type", "")) if c_src else unit
 
             # Scrapper / Dragon consume scoring
-            if merge_kind in ("scrapper_consume", "dragon_consume") or "scrapper" in unit:
-                if occupancy_ratio >= 0.85:
+            is_consume_move = merge_kind in ("scrapper_consume", "dragon_consume") or "scrapper" in unit
+            if is_consume_move:
+                if occupancy_ratio >= 0.99:
                     f.board_space_gain += 4.5
                     f.merge_value += 2.0
                     why_points.append("+ emergency Scrapper board unlock")
-                elif occupancy_ratio < 0.6:
-                    f.bad_merge += 8.0
-                    f.unnecessary_action += 3.0
+                else:
+                    f.bad_merge += 18.0
+                    f.unnecessary_action += 6.0
                     why_points.append("- premature Scrapper consume (board has space)")
 
-                if t_u in ("priestess", "coldmage", "mime", "summoner", "scrapper"):
+                if s_u == "scrapper" and t_u == "scrapper":
+                    s_r = int(getattr(c_src, "rank", 1) or 1)
+                    t_r = int(getattr(c_tgt, "rank", 1) or 1)
+                    food_u = t_u if s_r >= t_r else s_u
+                elif s_u == "scrapper":
+                    food_u = t_u
+                else:
+                    food_u = s_u
+
+                if food_u in ("priestess", "coldmage", "mime", "summoner", "scrapper"):
                     f.merge_value += 2.0
-                    why_points.append(f"+ consume low-priority {t_u}")
-                elif t_u in ("dryad", "harlequin"):
+                    why_points.append(f"+ consume low-priority {food_u}")
+                elif food_u in ("dryad", "harlequin"):
                     f.bad_merge += 15.0
-                    why_points.append(f"- consume essential {t_u}")
-                elif merge_policy.get_policy(t_u).role == merge_policy.Role.DPS:
+                    why_points.append(f"- consume essential {food_u}")
+                elif merge_policy.get_policy(food_u).role == merge_policy.Role.DPS:
                     f.bad_merge += 8.0
                     why_points.append("- consume DPS attacker")
 
@@ -315,16 +345,6 @@ class MoveEvaluator:
                 if w not in why_points:
                     why_points.append(w)
 
-            # Boss advisor check
-            if self.boss_advisor:
-                try:
-                    advice = self.boss_advisor.advise_for_action(candidate, state)
-                    if advice and advice.urgency > 0.5:
-                        f.survival_value += advice.urgency * 5.0
-                        why_points.append(f"+ Emergency boss dodge: salvages unit under threat")
-                except Exception:
-                    pass
-
             # Forward simulator integration
             if self.simulator:
                 try:
@@ -349,6 +369,34 @@ class MoveEvaluator:
 
         elif action_val == "WAIT":
             why_points.append("neutral wait: board stable")
+
+        if self.boss_advisor:
+            try:
+                targeted = list((getattr(state, "targeted_cells", None) or {}).keys())
+                advice = self.boss_advisor.advise_for_action(candidate, state, targeted_tiles=targeted)
+                if advice:
+                    mod = float(getattr(advice, "action_modifier", 0.0) or 0.0)
+                    if mod > 0:
+                        f.survival_value += mod
+                    elif mod < 0:
+                        f.bad_merge += abs(mod)
+                    for w in getattr(advice, "why_points", None) or []:
+                        if w not in why_points:
+                            why_points.append(w)
+            except Exception:
+                pass
+
+        if self.imitation_policy is not None:
+            try:
+                learned_bonus, learned_why = self.imitation_policy.score_candidate(candidate, state)
+                if learned_why:
+                    if learned_bonus >= 0:
+                        f.ability_value += learned_bonus
+                    else:
+                        f.unnecessary_action += abs(learned_bonus)
+                    why_points.append(f"{'+' if learned_bonus >= 0 else '-'} {learned_why}")
+            except Exception:
+                pass
 
         reason = why_points[0] if why_points else "Standard merge evaluation"
         return f.total_score, f, reason, why_points
@@ -384,7 +432,7 @@ class MoveEvaluator:
             active_deck = ["inquisitor", "knight_statue", "dryad", "harlequin", "scrapper"]
 
         danger = getattr(state, "danger_level", 0.0) or 0.0
-        shares = getattr(getattr(state, "damage_view", None), "shares", None)
+        shares = dict(merge_policy.damage_view_from_state(state).shares) or None
 
         try:
             return rr_core.expectimax_tree_search(

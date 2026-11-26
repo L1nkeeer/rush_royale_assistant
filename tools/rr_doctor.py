@@ -98,6 +98,8 @@ class Check:
 
     @property
     def fatal(self) -> bool:
+        if self.key in ("process", "connect") and self.status == ERROR:
+            return True
         return self.key in FATAL and self.status == MISSING
 
 

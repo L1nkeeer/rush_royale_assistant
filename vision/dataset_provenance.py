@@ -44,6 +44,20 @@ FRAME_DIR_RE = re.compile(r"^\d{10,}$")
 DEFAULT_MAX_HASH_DISTANCE = 3
 
 
+def _imread_unicode(path: Path | str) -> Optional[np.ndarray]:
+    """Reads an image safely on Windows even when the path contains non-ASCII/Cyrillic characters."""
+    try:
+        p = Path(path)
+        if not p.is_file():
+            return None
+        buf = np.fromfile(str(p), dtype=np.uint8)
+        if buf.size == 0:
+            return None
+        return cv2.imdecode(buf, cv2.IMREAD_COLOR)
+    except Exception:
+        return None
+
+
 def dhash(image: Optional[np.ndarray], hash_size: int = 8) -> Optional[int]:
     """Difference hash of an image, as a bit-packed int. None for empty input."""
     if image is None or getattr(image, "size", 0) == 0:
@@ -119,9 +133,12 @@ class ProvenanceResolver:
         parent = Path(str(source_file)).parent
         # Exported crops live either in the capture batch itself or in a
         # per-unit folder beside it, so both levels are candidate roots.
+        before = len(self._source_parents)
         for candidate in (parent, parent.parent):
             if candidate.is_dir() and not FRAME_DIR_RE.match(candidate.name):
                 self._source_parents.add(candidate)
+        if len(self._source_parents) != before:
+            self._frame_index = None
 
     def _roots(self) -> List[Path]:
         roots = list(self._explicit_roots)
@@ -148,7 +165,7 @@ class ProvenanceResolver:
                 for image_path in sorted(entry.rglob("*")):
                     if image_path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
                         continue
-                    image = cv2.imread(str(image_path))
+                    image = _imread_unicode(image_path)
                     hashed = dhash(image)
                     if hashed is not None:
                         index.append((entry.name, hashed))
@@ -165,7 +182,7 @@ class ProvenanceResolver:
 
         key = str(image_path)
         if key not in self._hash_cache:
-            self._hash_cache[key] = dhash(cv2.imread(key))
+            self._hash_cache[key] = dhash(_imread_unicode(image_path))
         target = self._hash_cache[key]
         if target is None:
             return None
@@ -207,4 +224,9 @@ class ProvenanceResolver:
         return Provenance("pool", "pool", f"unprovenanced ({sidecar_label})")
 
     def resolve_all(self, image_paths: Iterable[Path]) -> Dict[str, Provenance]:
-        return {str(p): self.resolve(Path(p)) for p in image_paths}
+        paths = [Path(p) for p in image_paths]
+        for p in paths:
+            sc = read_sidecar(p)
+            if sc:
+                self.note_sidecar(sc)
+        return {str(p): self.resolve(p) for p in paths}

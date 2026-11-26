@@ -485,8 +485,29 @@ class PopupFeed:
             logger.debug("popup collection failed", exc_info=True)
             return 0
 
-        known = {it.addr for it in self.items}
-        added = [it for it in found if it.addr not in known]
+        by_key = {(it.popup or it.addr): it for it in self.items}
+        seen_text_addrs = {it.addr for it in self.items if it.addr}
+        added: List[Item] = []
+        rebound: List[Item] = []
+        for it in found:
+            key = it.popup or it.addr
+            existing = by_key.get(key)
+            if existing is not None:
+                if it.addr and it.addr != existing.addr:
+                    seen_text_addrs.discard(existing.addr)
+                    existing.addr = it.addr
+                    existing.text_ptr = it.text_ptr
+                    seen_text_addrs.add(it.addr)
+                    rebound.append(existing)
+                continue
+            if it.addr and it.addr in seen_text_addrs:
+                continue
+            if it.addr:
+                seen_text_addrs.add(it.addr)
+            by_key[key] = it
+            added.append(it)
+        if rebound:
+            self._feed.baseline(sample(self.ic, rebound), rebound)
         if added:
             # A popup that starts existing mid-match is a new object, not a new
             # hit: its first string belongs to a baseline, not to a total.  Pass

@@ -6,7 +6,7 @@ Wired next to the CV path; nothing here touches the game, it only reads.
 from __future__ import annotations
 
 import re
-from typing import List, Optional
+from typing import List
 
 from game.board import Board
 from game.units import DISPLAY_NAMES, unit_slug

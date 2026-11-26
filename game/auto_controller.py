@@ -164,10 +164,7 @@ if IS_WINDOWS:
         except Exception:
             return False
 
-    def _init_dpi_awareness() -> None:
-        init_platform()
-
-    _init_dpi_awareness()
+    init_platform()
 
 else:
     def init_platform() -> bool:
@@ -228,7 +225,7 @@ INPUT_MOUSE = 0
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
 
-CELL_REGEX = re.compile(r"^[A-C][1-5]$")
+CELL_REGEX = re.compile(r"^[A-E][1-9]$")
 
 
 class HumanMouseController:
@@ -1011,13 +1008,18 @@ class AutoMergeController:
             bw_ratio = getattr(calib, "board_width", 0.651)
             bh_ratio = getattr(calib, "board_height", 0.230)
 
+        rows = max(1, int(getattr(calib, "rows", 3) or 3))
+        cols = max(1, int(getattr(calib, "cols", 5) or 5))
+        if row >= rows or col >= cols:
+            return None
+
         board_x = client_x + vx + int(bt_x * vw)
         board_y = client_y + vy + int(bt_y * vh)
         board_w = int(bw_ratio * vw)
         board_h = int(bh_ratio * vh)
 
-        cell_w = board_w / 5.0
-        cell_h = board_h / 3.0
+        cell_w = board_w / float(cols)
+        cell_h = board_h / float(rows)
 
         center_x = board_x + (col + 0.5) * cell_w
         center_y = board_y + (row + 0.5) * cell_h

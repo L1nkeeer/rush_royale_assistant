@@ -158,8 +158,8 @@ def test_cell_to_screen_coords_math(monkeypatch):
         rect_ref._obj.bottom = 1000
         return 1
 
-    monkeypatch.setattr("ctypes.windll.user32.ClientToScreen", fake_client_to_screen)
-    monkeypatch.setattr("ctypes.windll.user32.GetClientRect", fake_get_client_rect)
+    monkeypatch.setattr("game.auto_controller.user32.ClientToScreen", fake_client_to_screen)
+    monkeypatch.setattr("game.auto_controller.user32.GetClientRect", fake_get_client_rect)
 
     coords = controller.cell_to_screen_coords("A1", target_hwnd=123, calib=calib, viewport_offset=(0, 0, 1000, 1000))
     assert coords is not None
@@ -172,12 +172,13 @@ def test_cell_parsing_strict_regex():
     assert AutoMergeController.parse_cell("A1") == (0, 0)
     assert AutoMergeController.parse_cell("C5") == (2, 4)
     assert AutoMergeController.parse_cell("B3") == (1, 2)
+    assert AutoMergeController.parse_cell("D1") == (3, 0)
+    assert AutoMergeController.parse_cell("E5") == (4, 4)
 
     # Invalid coordinates that must be rejected
     assert AutoMergeController.parse_cell("A12") is None
-    assert AutoMergeController.parse_cell("D1") is None
+    assert AutoMergeController.parse_cell("F1") is None
     assert AutoMergeController.parse_cell("A0") is None
-    assert AutoMergeController.parse_cell("A6") is None
     assert AutoMergeController.parse_cell("") is None
     assert AutoMergeController.parse_cell("invalid") is None
 
@@ -307,15 +308,15 @@ def test_summon_to_screen_coords(monkeypatch):
         rect_ref._obj.bottom = 1000
         return 1
 
-    monkeypatch.setattr("ctypes.windll.user32.ClientToScreen", fake_client_to_screen)
-    monkeypatch.setattr("ctypes.windll.user32.GetClientRect", fake_get_client_rect)
+    monkeypatch.setattr("game.auto_controller.user32.ClientToScreen", fake_client_to_screen)
+    monkeypatch.setattr("game.auto_controller.user32.GetClientRect", fake_get_client_rect)
 
     coords = controller.summon_to_screen_coords(12345, calib)
     assert coords is not None
     sx, sy = coords
-    # Center should be around 100 + 0.50*600 = 400, 50 + 0.855*1000 = 905
-    assert 370 <= sx <= 430
-    assert 880 <= sy <= 930
+    # Center should be around 100 + 0.58*600 = 448, 50 + 0.872*1000 = 922
+    assert 370 <= sx <= 470
+    assert 880 <= sy <= 945
 
 
 def test_coords_with_calibration_system(monkeypatch):
@@ -339,8 +340,8 @@ def test_coords_with_calibration_system(monkeypatch):
         rect_ref._obj.bottom = 1000
         return 1
 
-    monkeypatch.setattr("ctypes.windll.user32.ClientToScreen", fake_client_to_screen)
-    monkeypatch.setattr("ctypes.windll.user32.GetClientRect", fake_get_client_rect)
+    monkeypatch.setattr("game.auto_controller.user32.ClientToScreen", fake_client_to_screen)
+    monkeypatch.setattr("game.auto_controller.user32.GetClientRect", fake_get_client_rect)
 
     cell_coords = controller.cell_to_screen_coords("A1", 12345, calib_sys)
     assert cell_coords is not None

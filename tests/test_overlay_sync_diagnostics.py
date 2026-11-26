@@ -38,6 +38,7 @@ def test_overlay_geometry_sync_logs_winapi_failure(monkeypatch, tmp_path, caplog
     overlay = InGameTacticalOverlay(
         AssistantConfig(base_dir=tmp_path, data_dir=tmp_path / "data")
     )
+    overlay._session_active = True
     overlay._target_hwnd = 10
     try:
         with caplog.at_level("ERROR", logger="InGameOverlay"):

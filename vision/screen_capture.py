@@ -52,7 +52,6 @@ DEFAULT_MAX_FPS = 60.0                 # frame pacing cap; 0 disables pacing
 # Process allowlist for REAL_GAME mode: a hardcoded exe name silently refuses
 # capture when the game runs under a wrapper, so the list is configurable.
 DEFAULT_TARGET_PROCESS_NAMES = ("winrr",)
-DXGI_NEW_FRAME_WAIT_S = 0.005          # low-latency fresh DXGI frame wait
 DXGI_STATIC_CACHE_S = 5.0              # serve cached frame this long, then probe with PrintWindow
 OBSTRUCTION_CHECK_INTERVAL_S = 0.10    # z-order scan rate
 IDENTITY_CHECK_INTERVAL_S = 0.50
@@ -806,7 +805,7 @@ class ScreenCaptureEngine:
                     if length > 0:
                         buff = ctypes.create_unicode_buffer(length + 1)
                         _user32.GetWindowTextW(hwnd, buff, length + 1)
-                        title = buff.value.strip()
+                        title = buff.value.replace("\r", "").replace("\n", "").strip()
 
                         rect = wintypes.RECT()
                         _user32.GetWindowRect(hwnd, ctypes.byref(rect))
@@ -891,7 +890,7 @@ class ScreenCaptureEngine:
         for w in windows:
             if not w["is_assistant"] and self.matches_target_process(w["process"]):
                 if self.bind_window_by_hwnd(w["hwnd"]):
-                    logger.info(f"Auto-bound to {w['process']} (HWND: {w['hwnd']}, PID: {w['pid']})")
+                    logger.debug(f"Auto-bound to {w['process']} (HWND: {w['hwnd']}, PID: {w['pid']})")
                     return True
 
         # The game can own an inactive or hidden top-level window. Locate it by
@@ -902,7 +901,7 @@ class ScreenCaptureEngine:
                     continue
                 hwnd = self._find_window_for_process(int(proc.info["pid"]))
                 if hwnd and self.bind_window_by_hwnd(hwnd):
-                    logger.info(f"Auto-bound to hidden {proc.info.get('name')} window (HWND: {hwnd}, PID: {proc.info['pid']})")
+                    logger.debug(f"Auto-bound to hidden {proc.info.get('name')} window (HWND: {hwnd}, PID: {proc.info['pid']})")
                     return True
 
         if self.source == CaptureSource.REAL_GAME:
@@ -915,7 +914,7 @@ class ScreenCaptureEngine:
         for w in windows:
             if not w["is_assistant"] and "rush royale" in w["title"].lower():
                 if self.bind_window_by_hwnd(w["hwnd"]):
-                    logger.info(f"Auto-bound to window title: {w['title']}")
+                    logger.debug(f"Auto-bound to window title: {w['title']}")
                     return True
 
         return False
@@ -955,7 +954,7 @@ class ScreenCaptureEngine:
         length = _user32.GetWindowTextLengthW(hwnd)
         buff = ctypes.create_unicode_buffer(length + 1)
         _user32.GetWindowTextW(hwnd, buff, length + 1)
-        title = buff.value
+        title = buff.value.replace("\r", "").replace("\n", "").strip()
 
         crect = wintypes.RECT()
         _user32.GetClientRect(hwnd, ctypes.byref(crect))

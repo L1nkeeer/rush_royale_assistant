@@ -12,9 +12,8 @@ import os
 import time
 from typing import Any, Dict, Optional, Tuple
 
-import numpy as np
 from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
-from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
+from PyQt6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import QWidget
 
 from ai.archetypes import ArchetypeEngine
@@ -84,7 +83,9 @@ class InGameTacticalOverlay(QWidget):
         super().__init__(parent)
         self.config = config
         self._target_hwnd: int = 0
+        self._session_active: bool = False
         self._recommendation: Any = None
+        self._recommendations: list[Any] = []
         self._state: Any = None
         self._calib: Any = None
         self._viewport_offset: Optional[Tuple[int, int, int, int]] = None
@@ -144,6 +145,18 @@ class InGameTacticalOverlay(QWidget):
             self._last_target_geom = None
             self._sync_geometry()
 
+    def set_session_active(self, active: bool) -> None:
+        """Controls whether an assistant monitoring/recording session is active."""
+        self._session_active = bool(active)
+        if not self._session_active:
+            self._recommendation = None
+            self._recommendations = []
+            self._state = None
+            if self.isVisible():
+                self.hide()
+        else:
+            self._sync_geometry()
+
     def update_tactical(
         self,
         recommendation: Any,
@@ -151,11 +164,20 @@ class InGameTacticalOverlay(QWidget):
         calib: Any = None,
         target_hwnd: int = 0,
         viewport_offset: Optional[Tuple[int, int, int, int]] = None,
+        recommendations: Optional[list[Any]] = None,
     ) -> None:
-        """Pushes latest tactical recommendation and board state to overlay."""
-        if target_hwnd > 0:
+        """Pushes latest tactical recommendations and board state to overlay."""
+        if target_hwnd > 0 and target_hwnd != int(self.winId()):
             self._target_hwnd = target_hwnd
-        self._recommendation = recommendation
+        if recommendations is not None:
+            self._recommendations = [r for r in recommendations if r is not None]
+            self._recommendation = self._recommendations[0] if self._recommendations else recommendation
+        elif recommendation is not None:
+            self._recommendations = [recommendation]
+            self._recommendation = recommendation
+        else:
+            self._recommendations = []
+            self._recommendation = None
         self._state = state
         if calib is not None:
             self._calib = calib
@@ -237,6 +259,11 @@ class InGameTacticalOverlay(QWidget):
         if not IS_WINDOWS:
             return
 
+        if not self._session_active:
+            if self.isVisible():
+                self.hide()
+            return
+
         if not bool(getattr(self.config, "in_game_overlay_enabled", True)):
             if self.isVisible():
                 self.hide()
@@ -295,10 +322,10 @@ class InGameTacticalOverlay(QWidget):
                     self.hide()
                 return
 
-            target_geom = (x, y, w, h)
+            target_geom = self._physical_to_logical_geometry(x, y, w, h)
             if self._last_target_geom != target_geom:
                 self._last_target_geom = target_geom
-                self.setGeometry(x, y, w, h)
+                self.setGeometry(*target_geom)
 
             if not self.isVisible():
                 self.show()
@@ -310,6 +337,35 @@ class InGameTacticalOverlay(QWidget):
                 logger.exception(
                     "Overlay geometry sync failed (target HWND=%s)", self._target_hwnd
                 )
+
+    def _physical_to_logical_geometry(self, x: int, y: int, w: int, h: int) -> Tuple[int, int, int, int]:
+        """Converts Win32 physical client-rect coordinates into Qt logical coordinates."""
+        cx = x + w / 2.0
+        cy = y + h / 2.0
+        matched_screen = None
+        for scr in QGuiApplication.screens():
+            g = scr.geometry()
+            sdpr = float(scr.devicePixelRatio() or 1.0)
+            if sdpr <= 0.0:
+                sdpr = 1.0
+            sx0 = g.x() * sdpr
+            sy0 = g.y() * sdpr
+            sx1 = sx0 + g.width() * sdpr
+            sy1 = sy0 + g.height() * sdpr
+            if sx0 <= cx <= sx1 and sy0 <= cy <= sy1:
+                matched_screen = scr
+                break
+        if matched_screen is None:
+            matched_screen = self.screen() or QGuiApplication.primaryScreen()
+        dpr = float(matched_screen.devicePixelRatio()) if matched_screen is not None else float(self.devicePixelRatioF() or 1.0)
+        if dpr <= 0.0:
+            dpr = 1.0
+        return (
+            int(round(x / dpr)),
+            int(round(y / dpr)),
+            max(1, int(round(w / dpr))),
+            max(1, int(round(h / dpr))),
+        )
 
     def _board_geometry(self, w: int, h: int) -> Tuple[float, float, float, float, int, int]:
         """Calculates board pixel position (bx, by, bw, bh) and grid size."""
@@ -338,8 +394,9 @@ class InGameTacticalOverlay(QWidget):
             bw_ratio = getattr(calib, "board_width", 0.651)
             bh_ratio = getattr(calib, "board_height", 0.230)
 
-        rows = getattr(calib, "rows", 3) or 3
-        cols = getattr(calib, "cols", 5) or 5
+        st_board = getattr(self._state, "board", None) if self._state is not None else None
+        rows = int(getattr(st_board, "rows", 0) or getattr(calib, "rows", 3) or 3)
+        cols = int(getattr(st_board, "cols", 0) or getattr(calib, "cols", 5) or 5)
 
         # Viewport inside client
         if self._viewport_offset and len(self._viewport_offset) == 4:
@@ -352,6 +409,46 @@ class InGameTacticalOverlay(QWidget):
         bw = bw_ratio * vw
         bh = bh_ratio * vh
         return bx, by, bw, bh, rows, cols
+
+    def _roi_rect(
+        self,
+        w: int,
+        h: int,
+        roi_name: str,
+        fallback: Tuple[float, float, float, float],
+    ) -> QRectF:
+        """Converts a calibrated normalized ROI into overlay widget pixel coordinates."""
+        calib = self._calib or getattr(self.config, "calibration", None)
+        roi_obj = None
+        alias_map = {"deck": ("deck", "deck_cards"), "track": ("track", "enemy_track")}
+        candidates = alias_map.get(roi_name, (roi_name,))
+        for cand in candidates:
+            if hasattr(calib, "profile") and hasattr(calib.profile, cand):
+                roi_obj = getattr(calib.profile, cand)
+                break
+            if hasattr(calib, f"{cand}_roi"):
+                roi_obj = getattr(calib, f"{cand}_roi")
+                break
+            if hasattr(calib, cand):
+                roi_obj = getattr(calib, cand)
+                break
+
+        if roi_obj is not None and hasattr(roi_obj, "x"):
+            rx = float(getattr(roi_obj, "x", fallback[0]))
+            ry = float(getattr(roi_obj, "y", fallback[1]))
+            rw = float(getattr(roi_obj, "w", fallback[2]))
+            rh = float(getattr(roi_obj, "h", fallback[3]))
+        elif isinstance(roi_obj, (list, tuple)) and len(roi_obj) >= 4:
+            rx, ry, rw, rh = float(roi_obj[0]), float(roi_obj[1]), float(roi_obj[2]), float(roi_obj[3])
+        else:
+            rx, ry, rw, rh = fallback
+
+        if self._viewport_offset and len(self._viewport_offset) == 4:
+            vx, vy, vw, vh = self._viewport_offset
+        else:
+            vx, vy, vw, vh = 0, 0, w, h
+
+        return QRectF(vx + rx * vw, vy + ry * vh, rw * vw, rh * vh)
 
     def paintEvent(self, event) -> None:
         w = self.width()
@@ -556,15 +653,78 @@ class InGameTacticalOverlay(QWidget):
                                     painter.setPen(QColor(245, 158, 11, 245))
                                     painter.drawText(QRectF(start_x - 14, start_y - 8, 20, 10), Qt.AlignmentFlag.AlignCenter, "MAX")
 
-            # 2. Active AI Recommendation (Neon Directional Arrow)
-            rec = self._recommendation
-            if rec is not None:
+            # 2. Active AI Recommendations (Arrows for Merges + Highlights for Summon/Upgrade/Hero/Spell)
+            recs_to_draw = list(self._recommendations[:3]) if self._recommendations else (
+                [self._recommendation] if self._recommendation is not None else []
+            )
+            for rec_idx, rec in enumerate(recs_to_draw):
+                is_primary = (rec_idx == 0)
                 action_type = str(getattr(rec, "action_type", "")).upper()
                 src_lbl = getattr(rec, "source_cell", "")
                 tgt_lbl = getattr(rec, "target_cell", "")
                 is_shaman = "shaman" in str(getattr(rec, "unit_type", "")).lower()
                 palette_key = "shaman_boost" if is_shaman else str(getattr(rec, "merge_kind", "standard"))
-                accent, glow = _MERGE_PALETTE.get(palette_key, _MERGE_DEFAULT)
+                base_accent, base_glow = _MERGE_PALETTE.get(palette_key, _MERGE_DEFAULT)
+
+                if is_primary:
+                    accent = base_accent
+                    glow = base_glow
+                    cur_line_w = line_w
+                else:
+                    accent = QColor(base_accent.red(), base_accent.green(), base_accent.blue(), 135)
+                    glow = QColor(base_glow.red(), base_glow.green(), base_glow.blue(), 32)
+                    cur_line_w = max(1.5, line_w * 0.65)
+
+                # Non-merge actions: Summon, Hero Ability, Battle Spell, Unit Upgrade
+                if "SUMMON" in action_type:
+                    s_rect = self._roi_rect(w, h, "summon", (0.46, 0.82, 0.16, 0.06))
+                    painter.setPen(QPen(QColor(16, 185, 129, 235 if is_primary else 140), cur_line_w))
+                    painter.setBrush(QColor(16, 185, 129, 45 if is_primary else 20))
+                    painter.drawRoundedRect(s_rect, 8, 8)
+                    if is_primary:
+                        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                        painter.setPen(QColor(220, 255, 240, 245))
+                        painter.drawText(s_rect.adjusted(0, -18, 0, -s_rect.height()), Qt.AlignmentFlag.AlignCenter, "ПРИЗВАТЬ")
+                    continue
+
+                if "HERO" in action_type:
+                    h_btn_rect = self._roi_rect(w, h, "hero", (0.55, 0.82, 0.18, 0.08))
+                    painter.setPen(QPen(QColor(245, 158, 11, 235 if is_primary else 140), cur_line_w))
+                    painter.setBrush(QColor(245, 158, 11, 45 if is_primary else 20))
+                    painter.drawRoundedRect(h_btn_rect, 8, 8)
+                    if is_primary:
+                        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                        painter.setPen(QColor(254, 243, 199, 245))
+                        painter.drawText(h_btn_rect.adjusted(0, -18, 0, -h_btn_rect.height()), Qt.AlignmentFlag.AlignCenter, "ГЕРОЙ")
+                    continue
+
+                if "ABILITY" in action_type or "SPELL" in action_type:
+                    sp_rect = self._roi_rect(w, h, "battle_spell", (0.712, 0.828, 0.130, 0.075))
+                    painter.setPen(QPen(QColor(168, 85, 247, 235 if is_primary else 140), cur_line_w))
+                    painter.setBrush(QColor(168, 85, 247, 45 if is_primary else 20))
+                    painter.drawRoundedRect(sp_rect, 8, 8)
+                    if is_primary:
+                        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                        painter.setPen(QColor(243, 232, 255, 245))
+                        painter.drawText(sp_rect.adjusted(0, -18, 0, -sp_rect.height()), Qt.AlignmentFlag.AlignCenter, "ЗАКЛИНАНИЕ")
+                    continue
+
+                if "UPGRADE" in action_type:
+                    deck_rect = self._roi_rect(w, h, "deck", (0.08, 0.90, 0.84, 0.09))
+                    slot_idx = getattr(rec, "slot_index", None)
+                    if isinstance(slot_idx, int) and 0 <= slot_idx < 5:
+                        sw = deck_rect.width() / 5.0
+                        up_rect = QRectF(deck_rect.left() + slot_idx * sw, deck_rect.top(), sw, deck_rect.height())
+                    else:
+                        up_rect = deck_rect
+                    painter.setPen(QPen(QColor(56, 189, 248, 235 if is_primary else 140), cur_line_w))
+                    painter.setBrush(QColor(56, 189, 248, 40 if is_primary else 18))
+                    painter.drawRoundedRect(up_rect, 8, 8)
+                    if is_primary:
+                        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                        painter.setPen(QColor(224, 242, 254, 245))
+                        painter.drawText(up_rect.adjusted(0, -18, 0, -up_rect.height()), Qt.AlignmentFlag.AlignCenter, "АПГРЕЙД")
+                    continue
 
                 # For clearance (Scrapper / Dragon consume):
                 # Ensure arrow strictly points from the sacrificial food pawn INTO the dragon/scrapper,
@@ -589,19 +749,19 @@ class InGameTacticalOverlay(QWidget):
 
                     # Highlight Source cell (solid neon outline)
                     if src_info:
-                        painter.setPen(QPen(accent, line_w, Qt.PenStyle.SolidLine))
+                        painter.setPen(QPen(accent, cur_line_w, Qt.PenStyle.SolidLine if is_primary else Qt.PenStyle.DashLine))
                         painter.setBrush(glow)
                         painter.drawRoundedRect(src_info[2].adjusted(3, 3, -3, -3), 8, 8)
 
                     # Highlight Target cell (dashed neon outline)
                     if tgt_info and tgt_lbl != src_lbl:
-                        painter.setPen(QPen(accent, max(1.5, line_w - 0.5), Qt.PenStyle.DashLine))
-                        painter.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 35))
+                        painter.setPen(QPen(accent, max(1.5, cur_line_w - 0.5), Qt.PenStyle.DashLine))
+                        painter.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 35 if is_primary else 15))
                         painter.drawRoundedRect(tgt_info[2].adjusted(3, 3, -3, -3), 8, 8)
 
                         # Rank Preview (Tiny star indicator in corner of target cell, non-intrusive)
                         # Disabled for clearance consumes since the target is consuming, not ranking up
-                        if not is_clearance and bool(getattr(self.config, "in_game_overlay_rank_preview", True)):
+                        if is_primary and not is_clearance and bool(getattr(self.config, "in_game_overlay_rank_preview", True)):
                             cur_rank = 1
                             if self._state and hasattr(self._state, "board") and self._state.board:
                                 c_tgt = self._state.board.get_cell_by_label(tgt_lbl)
@@ -626,24 +786,25 @@ class InGameTacticalOverlay(QWidget):
                         tx, ty, _ = tgt_info
 
                         # Outer glow line
-                        painter.setPen(QPen(glow, line_w * 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                        painter.setPen(QPen(glow, cur_line_w * 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                         painter.drawLine(int(sx), int(sy), int(tx), int(ty))
 
                         # Sharp neon core line
-                        painter.setPen(QPen(accent, line_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                        line_style = Qt.PenStyle.SolidLine if is_primary else Qt.PenStyle.DashLine
+                        painter.setPen(QPen(accent, cur_line_w, line_style, Qt.PenCapStyle.RoundCap))
                         painter.drawLine(int(sx), int(sy), int(tx), int(ty))
 
-                        # Flowing animated particle pulse along the arrow
-                        if bool(getattr(self.config, "in_game_overlay_animated_pulse", True)):
+                        # Flowing animated particle pulse along the primary arrow
+                        if is_primary and bool(getattr(self.config, "in_game_overlay_animated_pulse", True)):
                             px = sx + (tx - sx) * self._anim_phase
                             py = sy + (ty - sy) * self._anim_phase
                             painter.setPen(QPen(QColor(255, 255, 255, 230), 1.5))
                             painter.setBrush(QColor(255, 255, 255, 255))
-                            painter.drawEllipse(QPointF(px, py), line_w + 1.5, line_w + 1.5)
+                            painter.drawEllipse(QPointF(px, py), cur_line_w + 1.5, cur_line_w + 1.5)
 
                         # Arrowhead
                         angle = math.atan2(ty - sy, tx - sx)
-                        arrow_size = min(cell_w, cell_h) * 0.28
+                        arrow_size = min(cell_w, cell_h) * (0.28 if is_primary else 0.21)
                         tip_x = tx - math.cos(angle) * (arrow_size * 0.35)
                         tip_y = ty - math.sin(angle) * (arrow_size * 0.35)
                         a1 = angle - math.pi / 6.0
@@ -654,7 +815,7 @@ class InGameTacticalOverlay(QWidget):
                         p3 = QPointF(tip_x - arrow_size * math.cos(a2), tip_y - arrow_size * math.sin(a2))
 
                         painter.setBrush(accent)
-                        painter.setPen(QPen(QColor(255, 255, 255, 200), 1))
+                        painter.setPen(QPen(QColor(255, 255, 255, 200 if is_primary else 110), 1))
                         painter.drawPolygon(QPolygonF([p1, p2, p3]))
 
             # 3. Minimalist Per-Pawn DPS Indicator on cells
@@ -719,7 +880,6 @@ class InGameTacticalOverlay(QWidget):
             painter.drawRoundedRect(chip_rect, 4, 4)
 
             auto_k = getattr(self.config, "hotkey_auto_merge", "F9") or "F9"
-            emg_k = getattr(self.config, "hotkey_emergency_stop", "F10") or "F10"
             is_auto = getattr(self.config, "merge_mode", None)
             is_auto_active = str(getattr(is_auto, "value", str(is_auto))).upper() == "AUTO"
 
@@ -804,22 +964,6 @@ class InGameTacticalOverlay(QWidget):
                 painter.setBrush(QColor(15, 23, 42, 215))
                 painter.setPen(QPen(QColor(16, 185, 129, 180) if my_ready else QColor(51, 65, 85, 180), 1))
                 painter.drawRoundedRect(h_rect, 4, 4)
-
-                if my_ready:
-                    h_text = "HERO READY"
-                    h_color = QColor("#10B981")
-                elif my_cd is not None:
-                    h_text = f"HERO {int(my_cd)}s"
-                    h_color = QColor("#94A3B8")
-                else:
-                    h_text = "HERO —"
-                    h_color = QColor("#64748B")
-
-                painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-                painter.setPen(h_color)
-                painter.drawText(h_rect, Qt.AlignmentFlag.AlignCenter, h_text)
-                painter.setPen(QPen(QColor(16, 185, 129, 160) if my_ready else QColor(45, 55, 72, 160), 1))
-                painter.drawRoundedRect(h_rect, 3, 3)
 
                 if my_ready:
                     h_text = "HERO READY"

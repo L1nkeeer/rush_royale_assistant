@@ -124,6 +124,7 @@ class BoardCalibration:
     coop_endless_roi: Tuple[float, float, float, float] = (0.2, 0.5, 0.6, 0.08)
     coop_battle_roi: Tuple[float, float, float, float] = (0.36, 0.66, 0.3, 0.06)
     coop_random_partner_roi: Tuple[float, float, float, float] = (0.52, 0.37, 0.36, 0.06)
+    results_popup_continue_roi: Tuple[float, float, float, float] = (0.55, 0.54, 0.22, 0.07)
 
     def __post_init__(self) -> None:
         try:
@@ -134,6 +135,40 @@ class BoardCalibration:
             self.cols = max(1, min(10, int(self.cols)))
         except (TypeError, ValueError):
             self.cols = 5
+
+        def _clamp_f(val: object, default: float, lo: float = 0.0, hi: float = 1.0) -> float:
+            try:
+                v = float(val)
+                if v != v:  # NaN
+                    return default
+                return max(lo, min(hi, v))
+            except (TypeError, ValueError):
+                return default
+
+        self.board_top_left_x = _clamp_f(self.board_top_left_x, 0.178, 0.0, 0.99)
+        self.board_top_left_y = _clamp_f(self.board_top_left_y, 0.588, 0.0, 0.99)
+        self.board_width = _clamp_f(self.board_width, 0.651, 0.01, 1.0)
+        self.board_height = _clamp_f(self.board_height, 0.23, 0.01, 1.0)
+
+        defaults = type(self).__dataclass_fields__
+        for fname, fdef in defaults.items():
+            if not fname.endswith("_roi"):
+                continue
+            raw = getattr(self, fname, None)
+            def_tuple = fdef.default
+            if isinstance(raw, (list, tuple)) and len(raw) >= 4:
+                setattr(
+                    self,
+                    fname,
+                    (
+                        _clamp_f(raw[0], def_tuple[0], 0.0, 0.99),
+                        _clamp_f(raw[1], def_tuple[1], 0.0, 0.99),
+                        _clamp_f(raw[2], def_tuple[2], 0.01, 1.0),
+                        _clamp_f(raw[3], def_tuple[3], 0.01, 1.0),
+                    ),
+                )
+            else:
+                setattr(self, fname, def_tuple)
 
 
 @dataclass
@@ -181,7 +216,7 @@ class AssistantConfig:
     ui_brightness: float = 1.0
     ui_font_scale: float = 1.0
     ui_density: str = "normal"
-    hidden_buttons: tuple[str, ...] = field(default_factory=lambda: ("frame", "replay", "scan"))
+    hidden_buttons: list[str] = field(default_factory=lambda: ["frame", "replay", "scan"])
     hotkey_auto_merge: str = "F9"
     hotkey_single_merge: str = "F8"
     hotkey_single_summon: str = "F7"
@@ -217,6 +252,7 @@ class AssistantConfig:
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     telegram_proxy: str = "http://127.0.0.1:9697"
+    telegram_notify_victories: bool = True
 
     @property
     def is_mock(self) -> bool:
@@ -383,6 +419,15 @@ class AssistantConfig:
         def _clamped_float(key: str, default: float, low: float, high: float) -> float:
             try:
                 val = float(data.get(key, default))
+                if val != val:
+                    val = default
+            except (TypeError, ValueError):
+                val = default
+            return max(low, min(high, val))
+
+        def _clamped_int(key: str, default: int, low: int, high: int) -> int:
+            try:
+                val = int(float(data.get(key, default)))
             except (TypeError, ValueError):
                 val = default
             return max(low, min(high, val))
@@ -403,6 +448,61 @@ class AssistantConfig:
         data["ui_density"] = "compact" if density_raw == "compact" else "normal"
 
         data["memory_poll_hz"] = _clamped_float("memory_poll_hz", 10.0, 1.0, 60.0)
+        data["confidence_threshold"] = _clamped_float("confidence_threshold", 0.7, 0.05, 0.99)
+        data["rolling_buffer_seconds"] = _clamped_float("rolling_buffer_seconds", 5.0, 0.5, 60.0)
+        data["auto_farm_delay_sec"] = _clamped_float("auto_farm_delay_sec", 4.0, 0.5, 120.0)
+        data["background_video_dim"] = _clamped_float("background_video_dim", 0.55, 0.0, 1.0)
+        data["in_game_overlay_opacity"] = _clamped_float("in_game_overlay_opacity", 0.85, 0.1, 1.0)
+
+        data["capture_fps"] = _clamped_int("capture_fps", 60, 1, 240)
+        data["preview_fps"] = _clamped_int("preview_fps", 60, 1, 240)
+        data["vision_fps"] = _clamped_int("vision_fps", 15, 1, 120)
+        data["ai_fps"] = _clamped_int("ai_fps", 10, 1, 60)
+        data["replay_frame_fps"] = _clamped_int("replay_frame_fps", 15, 1, 60)
+        data["replay_save_stride"] = _clamped_int("replay_save_stride", 2, 1, 30)
+        data["replay_jpeg_quality"] = _clamped_int("replay_jpeg_quality", 85, 10, 100)
+        data["min_cell_contour_area"] = _clamped_int("min_cell_contour_area", 400, 10, 50000)
+        data["auto_farm_max_matches"] = _clamped_int("auto_farm_max_matches", 0, 0, 10000)
+        data["in_game_overlay_line_width"] = _clamped_int("in_game_overlay_line_width", 3, 1, 12)
+        data["window_width"] = _clamped_int("window_width", 1280, 400, 7680)
+        data["window_height"] = _clamped_int("window_height", 800, 300, 4320)
+        if "window_x" in data:
+            data["window_x"] = _clamped_int("window_x", -1, -16000, 16000)
+        if "window_y" in data:
+            data["window_y"] = _clamped_int("window_y", -1, -16000, 16000)
+
+        deck_raw = data.get("deck_units", [])
+        if isinstance(deck_raw, (list, tuple)):
+            data["deck_units"] = [str(u).strip() for u in deck_raw if isinstance(u, str) and str(u).strip()]
+        else:
+            data["deck_units"] = []
+
+        proc_raw = data.get("target_process_names", ["winrr"])
+        if isinstance(proc_raw, (list, tuple)):
+            cleaned_procs = [str(p).strip().lower() for p in proc_raw if isinstance(p, str) and str(p).strip()]
+            data["target_process_names"] = cleaned_procs or ["winrr"]
+        else:
+            data["target_process_names"] = ["winrr"]
+
+        for str_key, str_def in (
+            ("classifier_model", "unitcnn"),
+            ("auto_farm_mode", "COOP_CHAPTER_6"),
+            ("deck_archetype", "AUTO"),
+            ("target_window_title", "Rush Royale"),
+            ("background_video_path", "assets/video/background_loop.mp4"),
+            ("hotkey_auto_merge", "F9"),
+            ("hotkey_single_merge", "F8"),
+            ("hotkey_single_summon", "F7"),
+            ("hotkey_emergency_stop", "F10"),
+            ("hotkey_toggle_overlay", "F6"),
+            ("db_name", "assistant_history.sqlite3"),
+            ("screenshots_dirname", "screenshots"),
+            ("telegram_bot_token", ""),
+            ("telegram_chat_id", ""),
+            ("telegram_proxy", "http://127.0.0.1:9697"),
+        ):
+            if str_key in data and not isinstance(data[str_key], str):
+                data[str_key] = str(data[str_key]) if data[str_key] is not None else str_def
 
         hidden_raw = data.get("hidden_buttons", ["frame", "replay", "scan"])
         if isinstance(hidden_raw, str):

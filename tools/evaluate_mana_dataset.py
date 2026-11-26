@@ -98,21 +98,25 @@ class ManaDatasetEvaluator:
 
             for m_id, m_bef, m_aft, s_bef, s_aft in rows:
                 if s_bef:
-                    stem_bef = os.path.splitext(os.path.basename(s_bef))[0]
-                    fname_b = f"{m_id}_{stem_bef}_mana.png"
-                    labels[fname_b] = {
+                    base_bef = os.path.basename(s_bef)
+                    stem_bef = os.path.splitext(base_bef)[0]
+                    rec_b = {
                         "mana": int(m_bef),
                         "match_id": m_id,
                         "cohort": "LOW" if int(m_bef) < 100 else ("4-DIGIT" if int(m_bef) >= 1000 else "3-DIGIT"),
                     }
+                    for cand_b in (f"{m_id}_{stem_bef}_mana.png", f"{stem_bef}_mana.png", base_bef):
+                        labels.setdefault(cand_b, rec_b)
                 if s_aft and m_aft is not None:
-                    stem_aft = os.path.splitext(os.path.basename(s_aft))[0]
-                    fname_a = f"{m_id}_{stem_aft}_mana.png"
-                    labels[fname_a] = {
+                    base_aft = os.path.basename(s_aft)
+                    stem_aft = os.path.splitext(base_aft)[0]
+                    rec_a = {
                         "mana": int(m_aft),
                         "match_id": m_id,
                         "cohort": "LOW" if int(m_aft) < 100 else ("4-DIGIT" if int(m_aft) >= 1000 else "3-DIGIT"),
                     }
+                    for cand_a in (f"{m_id}_{stem_aft}_mana.png", f"{stem_aft}_mana.png", base_aft):
+                        labels.setdefault(cand_a, rec_a)
         return labels
 
     def evaluate(self, limit: Optional[int] = None) -> Dict[str, Any]:
