@@ -20,6 +20,39 @@ from typing import Any, Callable, List, Optional, Tuple
 
 logger = logging.getLogger("AutoFarmController")
 
+try:
+    import cv2  # type: ignore
+    import numpy as np  # type: ignore
+    _HAS_CV = True
+except Exception:  # pragma: no cover - optional runtime guard
+    cv2 = None  # type: ignore
+    np = None  # type: ignore
+    _HAS_CV = False
+
+# Canonical normalized ROIs calibrated against live Rush Royale 9:16 client captures
+_DEFAULT_BATTLE_BUTTON_ROI = (0.35, 0.77, 0.34, 0.07)
+_DEFAULT_RESULTS_CONTINUE_ROI = (0.37, 0.932, 0.17, 0.036)
+_DEFAULT_RESULTS_POPUP_CONTINUE_ROI = (0.55, 0.555, 0.22, 0.055)
+_DEFAULT_RESULTS_FALLBACK_ROI = (0.35, 0.50, 0.30, 0.15)
+_DEFAULT_COOP_TAB_ROI = (0.76, 0.76, 0.18, 0.07)
+_DEFAULT_COOP_CHAPTER6_ROI = (0.20, 0.39, 0.60, 0.08)
+_DEFAULT_COOP_ENDLESS_ROI = (0.20, 0.50, 0.60, 0.08)
+_DEFAULT_COOP_BATTLE_ROI = (0.38, 0.648, 0.24, 0.042)
+_DEFAULT_COOP_RANDOM_PARTNER_ROI = (0.55, 0.378, 0.28, 0.044)
+_DEFAULT_COOP_CONFIRM_DIALOG_ROI = (0.38, 0.55, 0.24, 0.08)
+
+
+class _LobbyScreen:
+    UNKNOWN = "UNKNOWN"
+    RESULTS_CONTINUE = "RESULTS_CONTINUE"
+    MODAL_AD_CONTINUE = "MODAL_AD_CONTINUE"
+    MODAL_CONFIRM = "MODAL_CONFIRM"
+    MODAL_GENERIC = "MODAL_GENERIC"
+    MODAL_DARK = "MODAL_DARK"
+    LOBBY_MAIN = "LOBBY_MAIN"
+    DUNGEON_SCREEN = "DUNGEON_SCREEN"
+    PARTNER_SCREEN = "PARTNER_SCREEN"
+
 
 class FarmMode(str, Enum):
     PVP = "PVP"
@@ -40,6 +73,142 @@ class FarmState(str, Enum):
     MATCH_ENDED = "MATCH_ENDED"
     LEAVING_RESULTS = "LEAVING_RESULTS"
     COOLDOWN = "COOLDOWN"
+
+
+def _crop_norm_hsv(hsv: Any, roi: Tuple[float, float, float, float]) -> Any:
+    h, w = hsv.shape[:2]
+    rx, ry, rw, rh = roi
+    x1 = max(0, min(w - 1, int(rx * w)))
+    y1 = max(0, min(h - 1, int(ry * h)))
+    x2 = max(x1 + 1, min(w, int((rx + rw) * w)))
+    y2 = max(y1 + 1, min(h, int((ry + rh) * h)))
+    return hsv[y1:y2, x1:x2]
+
+
+def _hsv_color_fraction(
+    hsv_roi: Any,
+    h_lo: int,
+    h_hi: int,
+    min_s: int,
+    min_v: int,
+    wrap_red: bool = False,
+) -> float:
+    if hsv_roi is None or hsv_roi.size == 0:
+        return 0.0
+    ch_h = hsv_roi[:, :, 0]
+    ch_s = hsv_roi[:, :, 1]
+    ch_v = hsv_roi[:, :, 2]
+    if wrap_red:
+        hue_mask = (ch_h <= h_lo) | (ch_h >= h_hi)
+    else:
+        hue_mask = (ch_h >= h_lo) & (ch_h <= h_hi)
+    mask = hue_mask & (ch_s >= min_s) & (ch_v >= min_v)
+    return float(np.mean(mask))
+
+
+def _find_modal_close_roi(hsv: Any) -> Optional[Tuple[float, float, float, float]]:
+    """Finds the red circular 'X' button on the upper-right edge of a darkened modal."""
+    h, w = hsv.shape[:2]
+    rx1, ry1 = int(0.82 * w), int(0.18 * h)
+    rx2, ry2 = min(w, int(0.96 * w)), min(h, int(0.46 * h))
+    if rx2 <= rx1 or ry2 <= ry1:
+        return None
+    sub = hsv[ry1:ry2, rx1:rx2]
+    mask = (
+        ((sub[:, :, 0] <= 9) | (sub[:, :, 0] >= 168))
+        & (sub[:, :, 1] >= 125)
+        & (sub[:, :, 2] >= 115)
+    ).astype(np.uint8)
+    n_labels, _, stats, centroids = cv2.connectedComponentsWithStats(mask)
+    best_roi: Optional[Tuple[float, float, float, float]] = None
+    best_area = 0
+    for lbl in range(1, n_labels):
+        area = int(stats[lbl, cv2.CC_STAT_AREA])
+        bw = int(stats[lbl, cv2.CC_STAT_WIDTH])
+        bh = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+        if area >= 15 and 0.45 <= (bw / max(1, bh)) <= 2.0 and area > best_area:
+            best_area = area
+            cx = (rx1 + float(centroids[lbl][0])) / float(w)
+            cy = (ry1 + float(centroids[lbl][1])) / float(h)
+            best_roi = (
+                max(0.0, min(0.95, round(cx - 0.02, 4))),
+                max(0.0, min(0.95, round(cy - 0.02, 4))),
+                0.04,
+                0.04,
+            )
+    return best_roi
+
+
+def inspect_lobby_screen(
+    frame: Optional[Any],
+    viewport_offset: Optional[Tuple[int, int, int, int]] = None,
+) -> Tuple[str, Optional[Tuple[float, float, float, float]]]:
+    """
+    Lightweight HSV screen classifier for Rush Royale post-match and lobby screens.
+    Returns (screen_kind, modal_close_roi).
+    """
+    if not _HAS_CV or frame is None or not hasattr(frame, "shape") or getattr(frame, "size", 0) == 0:
+        return _LobbyScreen.UNKNOWN, None
+
+    fh, fw = frame.shape[:2]
+    if fh < 80 or fw < 80:
+        return _LobbyScreen.UNKNOWN, None
+
+    vp = frame
+    if viewport_offset and len(viewport_offset) == 4:
+        vx, vy, vw, vh = [int(v) for v in viewport_offset]
+        if vw > 40 and vh > 40 and vx >= 0 and vy >= 0 and (vx + vw) <= fw and (vy + vh) <= fh:
+            vp = frame[vy : vy + vh, vx : vx + vw]
+    else:
+        aspect = fw / float(fh)
+        if aspect > 0.70:
+            game_w = int(fh * (9.0 / 16.0))
+            if 40 < game_w <= fw:
+                vx = (fw - game_w) // 2
+                vp = frame[:, vx : vx + game_w]
+
+    try:
+        hsv = cv2.cvtColor(vp, cv2.COLOR_BGR2HSV)
+    except Exception:
+        return _LobbyScreen.UNKNOWN, None
+
+    top_band = _crop_norm_hsv(hsv, (0.10, 0.04, 0.80, 0.12))
+    top_v = float(np.mean(top_band[:, :, 2])) if top_band.size else 128.0
+
+    ad_blue = _hsv_color_fraction(_crop_norm_hsv(hsv, _DEFAULT_RESULTS_POPUP_CONTINUE_ROI), 94, 122, 100, 100)
+    confirm_roi = _crop_norm_hsv(hsv, _DEFAULT_COOP_CONFIRM_DIALOG_ROI)
+    confirm_blue = _hsv_color_fraction(confirm_roi, 94, 122, 100, 100)
+    confirm_green = _hsv_color_fraction(confirm_roi, 42, 85, 100, 100)
+
+    if top_v < 75.0:
+        if ad_blue >= 0.40:
+            return _LobbyScreen.MODAL_AD_CONTINUE, _find_modal_close_roi(hsv)
+        if max(confirm_blue, confirm_green) >= 0.35:
+            return _LobbyScreen.MODAL_CONFIRM, _find_modal_close_roi(hsv)
+        close_roi = _find_modal_close_roi(hsv)
+        if close_roi is not None:
+            return _LobbyScreen.MODAL_GENERIC, close_roi
+        return _LobbyScreen.MODAL_DARK, None
+
+    pvp_yellow = _hsv_color_fraction(_crop_norm_hsv(hsv, _DEFAULT_BATTLE_BUTTON_ROI), 15, 34, 120, 130)
+    coop_blue = _hsv_color_fraction(_crop_norm_hsv(hsv, _DEFAULT_COOP_TAB_ROI), 94, 122, 100, 100)
+    if pvp_yellow >= 0.50 and coop_blue >= 0.30:
+        return _LobbyScreen.LOBBY_MAIN, None
+
+    bot_blue = _hsv_color_fraction(_crop_norm_hsv(hsv, _DEFAULT_RESULTS_CONTINUE_ROI), 94, 122, 100, 100)
+    if bot_blue >= 0.40:
+        return _LobbyScreen.RESULTS_CONTINUE, None
+
+    dung_yellow = _hsv_color_fraction(_crop_norm_hsv(hsv, _DEFAULT_COOP_BATTLE_ROI), 15, 34, 120, 130)
+    if dung_yellow >= 0.40:
+        return _LobbyScreen.DUNGEON_SCREEN, None
+
+    partner_blue = _hsv_color_fraction(_crop_norm_hsv(hsv, _DEFAULT_COOP_RANDOM_PARTNER_ROI), 94, 122, 100, 100)
+    partner_x_red = _hsv_color_fraction(_crop_norm_hsv(hsv, (0.88, 0.025, 0.08, 0.055)), 9, 168, 120, 110, wrap_red=True)
+    if partner_blue >= 0.40 and partner_x_red >= 0.12:
+        return _LobbyScreen.PARTNER_SCREEN, None
+
+    return _LobbyScreen.UNKNOWN, None
 
 
 class AutoFarmController:
@@ -85,7 +254,7 @@ class AutoFarmController:
         self.match_exit_debounce_sec: float = 1.5
         self.results_reentry_debounce_sec: float = 1.5
 
-        # Results screen dismissals (stats table -> quest/reward popup -> ad decline popup)
+        # Results screen dismissals (decks -> damage stats -> rewards -> ad modal -> optional promo)
         self.max_results_clicks: int = 4
         self._results_clicks_done: int = 0
         self._no_maps_confirmed: bool = False
@@ -234,25 +403,28 @@ class AutoFarmController:
             callbacks.append((self.on_state_changed, (new_state, msg)))
 
     def _is_in_match(self, state: Optional[Any], board_source: Optional[Any] = None) -> bool:
-        # Exact memory truth takes absolute precedence when available
+        screen_state = getattr(state, "game_screen_state", "") if state is not None else ""
+        occupied = getattr(state, "occupied_cells_count", 0) if state is not None else 0
+
+        # Exact memory truth takes precedence, but allow 0-unit match start when live HUD is confirmed
         if board_source is not None:
             mode = str(getattr(board_source, "mode", "CV") or "").upper()
             st = getattr(board_source, "state", "")
             if mode != "CV" and st == "ready":
-                return getattr(board_source, "units", 0) > 0
+                if getattr(board_source, "units", 0) > 0:
+                    return True
+                if occupied == 0 and screen_state == "IN_MATCH":
+                    return True
+                return False
 
         if state is None:
             return False
 
-        # In CV mode: require game_screen_state == "IN_MATCH" or recognized HUD,
-        # never just occupied_cells_count > 0 which triggers on victory/defeat screens
-        screen_state = getattr(state, "game_screen_state", "")
         if screen_state == "IN_MATCH":
             return True
 
         mana = getattr(state, "mana", None)
         wave = getattr(state, "wave", None)
-        occupied = getattr(state, "occupied_cells_count", 0)
         if occupied > 0 and (mana is not None or wave is not None):
             return True
         return False
@@ -322,13 +494,13 @@ class AutoFarmController:
         calib: Any,
         viewport_offset: Optional[Tuple[int, int, int, int]] = None,
         board_source: Optional[Any] = None,
+        frame: Optional[Any] = None,
     ) -> None:
         """Called periodically (e.g., every 100-250 ms) to drive the state machine."""
         with self._lock:
             if not self.enabled:
                 return
 
-        # Keep controller target_hwnd fresh and check panic outside self._lock
         if self.auto_controller is not None and hasattr(self.auto_controller, "_update_target_hwnd"):
             self.auto_controller._update_target_hwnd(target_hwnd)
 
@@ -344,12 +516,17 @@ class AutoFarmController:
         should_disable_auto_ctrl = False
         pending_click: Optional[Callable[[], None]] = None
 
+        in_match = self._is_in_match(state, board_source=board_source)
+        screen_kind = _LobbyScreen.UNKNOWN
+        modal_close_roi: Optional[Tuple[float, float, float, float]] = None
+        if frame is not None and not in_match and not self._action_in_flight:
+            screen_kind, modal_close_roi = inspect_lobby_screen(frame, viewport_offset)
+
         with self._lock:
             if not self.enabled:
                 return
 
             now = time.monotonic()
-            in_match = self._is_in_match(state, board_source=board_source)
             if in_match:
                 self._last_in_match_seen = now
                 if self._in_match_streak_start <= 0.0:
@@ -357,7 +534,6 @@ class AutoFarmController:
             else:
                 self._in_match_streak_start = 0.0
 
-            # Guard against a lost on_completed callback freezing the state machine
             if self._action_in_flight and (now - self._action_started_time) > self.action_timeout_sec:
                 logger.warning(
                     "AutoFarm click action timed out after %.1f s in state %s; clearing in-flight flag",
@@ -389,6 +565,18 @@ class AutoFarmController:
                             f"Лимит матчей ({self.max_matches}) достигнут",
                             callbacks,
                         )
+                    elif screen_kind == _LobbyScreen.RESULTS_CONTINUE:
+                        pending_click = self._prepare_visual_screen_click_locked(
+                            screen_kind, modal_close_roi, target_hwnd, calib, viewport_offset, stay_in_lobby=True
+                        )
+                    elif screen_kind in (_LobbyScreen.MODAL_AD_CONTINUE, _LobbyScreen.MODAL_CONFIRM, _LobbyScreen.MODAL_GENERIC):
+                        pending_click = self._prepare_visual_screen_click_locked(
+                            screen_kind, modal_close_roi, target_hwnd, calib, viewport_offset, stay_in_lobby=True
+                        )
+                    elif self.farm_mode != FarmMode.PVP and screen_kind == _LobbyScreen.DUNGEON_SCREEN:
+                        pending_click = self._prepare_click_coop_battle_locked(target_hwnd, calib, viewport_offset)
+                    elif self.farm_mode != FarmMode.PVP and screen_kind == _LobbyScreen.PARTNER_SCREEN:
+                        pending_click = self._prepare_click_random_partner_locked(target_hwnd, calib, viewport_offset)
                     elif self.farm_mode == FarmMode.PVP:
                         pending_click = self._prepare_click_battle_locked(target_hwnd, calib, viewport_offset)
                     else:
@@ -398,26 +586,50 @@ class AutoFarmController:
                 if in_match:
                     should_enable_auto_ctrl = self._start_match_locked(now, callbacks)
                 elif self._can_attempt_click_locked(now) and elapsed_in_state >= self.step_delay_sec:
-                    pending_click = self._prepare_click_floor_locked(target_hwnd, calib, viewport_offset)
+                    if screen_kind == _LobbyScreen.LOBBY_MAIN:
+                        pending_click = self._prepare_click_coop_tab_locked(target_hwnd, calib, viewport_offset)
+                    elif screen_kind == _LobbyScreen.MODAL_GENERIC and modal_close_roi is not None:
+                        pending_click = self._prepare_click_modal_close_locked(
+                            modal_close_roi, target_hwnd, viewport_offset, stay_in_state=True
+                        )
+                    elif screen_kind == _LobbyScreen.DUNGEON_SCREEN:
+                        pending_click = self._prepare_click_coop_battle_locked(target_hwnd, calib, viewport_offset)
+                    elif screen_kind == _LobbyScreen.PARTNER_SCREEN:
+                        pending_click = self._prepare_click_random_partner_locked(target_hwnd, calib, viewport_offset)
+                    else:
+                        pending_click = self._prepare_click_floor_locked(target_hwnd, calib, viewport_offset)
 
             elif self.state == FarmState.SELECTING_FLOOR:
                 if in_match:
                     should_enable_auto_ctrl = self._start_match_locked(now, callbacks)
                 elif self._can_attempt_click_locked(now) and elapsed_in_state >= self.step_delay_sec:
-                    pending_click = self._prepare_click_coop_battle_locked(target_hwnd, calib, viewport_offset)
+                    if screen_kind == _LobbyScreen.LOBBY_MAIN:
+                        pending_click = self._prepare_click_coop_tab_locked(target_hwnd, calib, viewport_offset)
+                    elif screen_kind == _LobbyScreen.PARTNER_SCREEN:
+                        pending_click = self._prepare_click_random_partner_locked(target_hwnd, calib, viewport_offset)
+                    else:
+                        pending_click = self._prepare_click_coop_battle_locked(target_hwnd, calib, viewport_offset)
 
             elif self.state == FarmState.CLICKING_BATTLE:
                 if in_match:
                     should_enable_auto_ctrl = self._start_match_locked(now, callbacks)
                 elif self._can_attempt_click_locked(now) and elapsed_in_state >= self.step_delay_sec:
                     if self.farm_mode in (FarmMode.COOP_CHAPTER_6, FarmMode.COOP_ENDLESS):
-                        pending_click = self._prepare_click_random_partner_locked(target_hwnd, calib, viewport_offset)
+                        if screen_kind == _LobbyScreen.DUNGEON_SCREEN:
+                            pending_click = self._prepare_click_coop_battle_locked(target_hwnd, calib, viewport_offset)
+                        elif screen_kind == _LobbyScreen.LOBBY_MAIN:
+                            pending_click = self._prepare_click_coop_tab_locked(target_hwnd, calib, viewport_offset)
+                        else:
+                            pending_click = self._prepare_click_random_partner_locked(target_hwnd, calib, viewport_offset)
                     else:
-                        self._set_state_locked(
-                            FarmState.MATCHMAKING,
-                            f"Поиск боя (матч #{self.matches_started + 1})...",
-                            callbacks,
-                        )
+                        if screen_kind == _LobbyScreen.LOBBY_MAIN and elapsed_in_state >= 2.0:
+                            pending_click = self._prepare_click_battle_locked(target_hwnd, calib, viewport_offset)
+                        else:
+                            self._set_state_locked(
+                                FarmState.MATCHMAKING,
+                                f"Поиск боя (матч #{self.matches_started + 1})...",
+                                callbacks,
+                            )
 
             elif self.state == FarmState.CONFIRMING_PARTNER:
                 if in_match:
@@ -437,6 +649,28 @@ class AutoFarmController:
                     logger.warning("Matchmaking timed out after %.1f s", elapsed_in_state)
                     self._no_maps_confirmed = False
                     self._set_state_locked(FarmState.LOBBY_WAITING, "Таймаут поиска. Повторная попытка...", callbacks)
+                elif frame is not None:
+                    if self._can_attempt_click_locked(now):
+                        if screen_kind in (_LobbyScreen.MODAL_AD_CONTINUE, _LobbyScreen.MODAL_CONFIRM) and not self._no_maps_confirmed:
+                            roi = (
+                                _DEFAULT_RESULTS_POPUP_CONTINUE_ROI
+                                if screen_kind == _LobbyScreen.MODAL_AD_CONTINUE
+                                else _DEFAULT_COOP_CONFIRM_DIALOG_ROI
+                            )
+                            pending_click = self._prepare_click_confirm_dialog_locked(
+                                target_hwnd, calib, viewport_offset, override_roi=roi
+                            )
+                        elif screen_kind == _LobbyScreen.MODAL_GENERIC and modal_close_roi is not None:
+                            pending_click = self._prepare_click_modal_close_locked(
+                                modal_close_roi, target_hwnd, viewport_offset, stay_in_state=True
+                            )
+                        elif screen_kind == _LobbyScreen.PARTNER_SCREEN and elapsed_in_state >= 3.0:
+                            pending_click = self._prepare_click_random_partner_locked(target_hwnd, calib, viewport_offset)
+                        elif screen_kind == _LobbyScreen.DUNGEON_SCREEN and elapsed_in_state >= 4.0:
+                            pending_click = self._prepare_click_coop_battle_locked(target_hwnd, calib, viewport_offset)
+                        elif screen_kind == _LobbyScreen.LOBBY_MAIN and elapsed_in_state >= 4.0:
+                            self._no_maps_confirmed = False
+                            self._set_state_locked(FarmState.LOBBY_WAITING, "Возврат в лобби...", callbacks)
                 elif (
                     self.farm_mode in (FarmMode.COOP_CHAPTER_6, FarmMode.COOP_ENDLESS)
                     and not self._no_maps_confirmed
@@ -481,14 +715,32 @@ class AutoFarmController:
             elif self.state == FarmState.MATCH_ENDED:
                 if reentry_confirmed:
                     should_enable_auto_ctrl = self._start_match_locked(now, callbacks)
+                elif frame is not None and screen_kind == _LobbyScreen.LOBBY_MAIN:
+                    self._set_state_locked(FarmState.COOLDOWN, "Возврат в лобби...", callbacks)
                 elif elapsed_in_state >= self.results_settle_delay_sec and self._can_attempt_click_locked(now):
-                    pending_click = self._prepare_click_continue_locked(target_hwnd, calib, viewport_offset)
+                    if screen_kind in (_LobbyScreen.RESULTS_CONTINUE, _LobbyScreen.MODAL_AD_CONTINUE, _LobbyScreen.MODAL_GENERIC):
+                        pending_click = self._prepare_visual_screen_click_locked(
+                            screen_kind, modal_close_roi, target_hwnd, calib, viewport_offset, stay_in_lobby=False
+                        )
+                    else:
+                        pending_click = self._prepare_click_continue_locked(target_hwnd, calib, viewport_offset)
 
             elif self.state == FarmState.LEAVING_RESULTS:
                 if reentry_confirmed:
                     should_enable_auto_ctrl = self._start_match_locked(now, callbacks)
                 elif not self._action_in_flight:
-                    if self._results_clicks_done < self.max_results_clicks:
+                    if frame is not None and screen_kind == _LobbyScreen.LOBBY_MAIN:
+                        self._set_state_locked(FarmState.COOLDOWN, "Возврат в лобби...", callbacks)
+                    elif (
+                        frame is not None
+                        and screen_kind in (_LobbyScreen.RESULTS_CONTINUE, _LobbyScreen.MODAL_AD_CONTINUE, _LobbyScreen.MODAL_GENERIC)
+                        and self._results_clicks_done < max(self.max_results_clicks, 10)
+                    ):
+                        if elapsed_in_state >= self.results_dismiss_interval_sec and self._can_attempt_click_locked(now):
+                            pending_click = self._prepare_visual_screen_click_locked(
+                                screen_kind, modal_close_roi, target_hwnd, calib, viewport_offset, stay_in_lobby=False
+                            )
+                    elif self._results_clicks_done < self.max_results_clicks:
                         if elapsed_in_state >= self.results_dismiss_interval_sec and self._can_attempt_click_locked(now):
                             pending_click = self._prepare_click_continue_locked(target_hwnd, calib, viewport_offset)
                     elif elapsed_in_state >= self.results_dismiss_interval_sec:
@@ -622,10 +874,66 @@ class AutoFarmController:
 
         return _dispatch
 
+    def _prepare_visual_screen_click_locked(
+        self,
+        screen_kind: str,
+        modal_close_roi: Optional[Tuple[float, float, float, float]],
+        target_hwnd: int,
+        calib: Any,
+        viewport_offset: Optional[Tuple[int, int, int, int]],
+        stay_in_lobby: bool = False,
+    ) -> Optional[Callable[[], None]]:
+        """Dispatches a click tailored to the visually identified screen."""
+        if screen_kind == _LobbyScreen.MODAL_GENERIC and modal_close_roi is not None:
+            return self._prepare_click_modal_close_locked(
+                modal_close_roi, target_hwnd, viewport_offset, stay_in_state=stay_in_lobby
+            )
+        if screen_kind == _LobbyScreen.MODAL_AD_CONTINUE:
+            roi = self._resolve_roi(calib, "results_popup_continue", _DEFAULT_RESULTS_POPUP_CONTINUE_ROI)
+            desc = "Подтверждение модального окна..."
+            action_name = "results_continue"
+        elif screen_kind == _LobbyScreen.MODAL_CONFIRM:
+            roi = self._resolve_roi(calib, "coop_confirm_dialog", _DEFAULT_COOP_CONFIRM_DIALOG_ROI)
+            desc = "Подтверждение диалога..."
+            action_name = "coop_confirm_dialog"
+        else:
+            roi = self._resolve_roi(calib, "results_continue", _DEFAULT_RESULTS_CONTINUE_ROI)
+            desc = "Клик «Продолжить»..."
+            action_name = "results_continue"
+
+        def _on_ok(cbs: List[Tuple[Callable[..., Any], Tuple[Any, ...]]]) -> None:
+            if stay_in_lobby:
+                self._set_state_locked(FarmState.LOBBY_WAITING, desc, cbs)
+            else:
+                self._results_clicks_done += 1
+                self._set_state_locked(
+                    FarmState.LEAVING_RESULTS,
+                    f"Клик «Далее» ({self._results_clicks_done}) / пропуск наград...",
+                    cbs,
+                )
+
+        return self._prepare_click_locked(roi, target_hwnd, action_name, viewport_offset, _on_ok)
+
+    def _prepare_click_modal_close_locked(
+        self,
+        modal_close_roi: Tuple[float, float, float, float],
+        target_hwnd: int,
+        viewport_offset: Optional[Tuple[int, int, int, int]],
+        stay_in_state: bool = True,
+    ) -> Optional[Callable[[], None]]:
+        def _on_ok(cbs: List[Tuple[Callable[..., Any], Tuple[Any, ...]]]) -> None:
+            if stay_in_state:
+                self._state_entered_time = time.monotonic()
+            else:
+                self._results_clicks_done += 1
+                self._set_state_locked(FarmState.LEAVING_RESULTS, "Закрытие промо-окна...", cbs)
+
+        return self._prepare_click_locked(modal_close_roi, target_hwnd, "modal_close", viewport_offset, _on_ok)
+
     def _prepare_click_coop_tab_locked(
         self, target_hwnd: int, calib: Any, viewport_offset: Optional[Tuple[int, int, int, int]]
     ) -> Optional[Callable[[], None]]:
-        roi = self._resolve_roi(calib, "coop_tab", (0.60, 0.73, 0.28, 0.08))
+        roi = self._resolve_roi(calib, "coop_tab", _DEFAULT_COOP_TAB_ROI)
 
         def _on_ok(cbs: List[Tuple[Callable[..., Any], Tuple[Any, ...]]]) -> None:
             self._set_state_locked(FarmState.NAVIGATING_COOP, "Переход во вкладку «Подземелья»...", cbs)
@@ -636,12 +944,11 @@ class AutoFarmController:
         self, target_hwnd: int, calib: Any, viewport_offset: Optional[Tuple[int, int, int, int]]
     ) -> Optional[Callable[[], None]]:
         if self.farm_mode == FarmMode.COOP_ENDLESS:
-            # Note: calibrate profile.coop_endless / coop_endless_roi if button position differs from coop_battle
-            roi = self._resolve_roi(calib, "coop_endless", (0.35, 0.62, 0.30, 0.08))
+            roi = self._resolve_roi(calib, "coop_endless", _DEFAULT_COOP_ENDLESS_ROI)
             action_desc = "Выбор режима «Бесконечный»..."
             name = "coop_endless"
         else:
-            roi = self._resolve_roi(calib, "coop_chapter6", (0.20, 0.39, 0.60, 0.08))
+            roi = self._resolve_roi(calib, "coop_chapter6", _DEFAULT_COOP_CHAPTER6_ROI)
             action_desc = "Выбор «Главы 6» (Этажи 11-13)..."
             name = "coop_chapter6"
 
@@ -653,7 +960,7 @@ class AutoFarmController:
     def _prepare_click_coop_battle_locked(
         self, target_hwnd: int, calib: Any, viewport_offset: Optional[Tuple[int, int, int, int]]
     ) -> Optional[Callable[[], None]]:
-        roi = self._resolve_roi(calib, "coop_battle", (0.35, 0.62, 0.30, 0.08))
+        roi = self._resolve_roi(calib, "coop_battle", _DEFAULT_COOP_BATTLE_ROI)
 
         def _on_ok(cbs: List[Tuple[Callable[..., Any], Tuple[Any, ...]]]) -> None:
             self._set_state_locked(FarmState.CLICKING_BATTLE, "Клик по кнопке «Играть в подземелье»...", cbs)
@@ -663,7 +970,7 @@ class AutoFarmController:
     def _prepare_click_random_partner_locked(
         self, target_hwnd: int, calib: Any, viewport_offset: Optional[Tuple[int, int, int, int]]
     ) -> Optional[Callable[[], None]]:
-        roi = self._resolve_roi(calib, "coop_random_partner", (0.55, 0.35, 0.25, 0.08))
+        roi = self._resolve_roi(calib, "coop_random_partner", _DEFAULT_COOP_RANDOM_PARTNER_ROI)
 
         def _on_ok(cbs: List[Tuple[Callable[..., Any], Tuple[Any, ...]]]) -> None:
             self._set_state_locked(FarmState.CONFIRMING_PARTNER, "Выбор «Случайный игрок»...", cbs)
@@ -673,7 +980,7 @@ class AutoFarmController:
     def _prepare_click_battle_locked(
         self, target_hwnd: int, calib: Any, viewport_offset: Optional[Tuple[int, int, int, int]]
     ) -> Optional[Callable[[], None]]:
-        roi = self._resolve_roi(calib, "battle_button", (0.32, 0.78, 0.40, 0.09))
+        roi = self._resolve_roi(calib, "battle_button", _DEFAULT_BATTLE_BUTTON_ROI)
 
         def _on_ok(cbs: List[Tuple[Callable[..., Any], Tuple[Any, ...]]]) -> None:
             self._set_state_locked(FarmState.CLICKING_BATTLE, "Клик по кнопке «В бой»...", cbs)
@@ -684,17 +991,18 @@ class AutoFarmController:
         self, target_hwnd: int, calib: Any, viewport_offset: Optional[Tuple[int, int, int, int]]
     ) -> Optional[Callable[[], None]]:
         next_idx = self._results_clicks_done + 1
-        # Sequence of post-match dismissal:
-        # 1. First results screen -> click bottom Continue (0.35, 0.91, 0.30, 0.06)
-        # 2. Stats / quest popup -> click bottom Continue (0.35, 0.91, 0.30, 0.06)
-        # 3. Ad confirmation popup -> click blue 'Продолжить' (0.55, 0.54, 0.22, 0.07)
-        # 4. Fallback center click if modal is still open
-        if next_idx == 3:
-            roi = self._resolve_roi(calib, "results_popup_continue", (0.55, 0.54, 0.22, 0.07))
-        elif next_idx >= 4:
-            roi = self._resolve_roi(calib, "results_fallback_continue", (0.35, 0.50, 0.30, 0.15))
+        # Fallback sequence when no frame is supplied:
+        # 1. Decks screen -> bottom Continue
+        # 2. Damage stats screen -> bottom Continue
+        # 3. Rewards screen -> bottom Continue
+        # 4. Ad decline popup -> right blue Continue
+        # 5+. Center fallback click
+        if next_idx == 4:
+            roi = self._resolve_roi(calib, "results_popup_continue", _DEFAULT_RESULTS_POPUP_CONTINUE_ROI)
+        elif next_idx >= 5:
+            roi = self._resolve_roi(calib, "results_fallback_continue", _DEFAULT_RESULTS_FALLBACK_ROI)
         else:
-            roi = self._resolve_roi(calib, "results_continue", (0.35, 0.91, 0.30, 0.06))
+            roi = self._resolve_roi(calib, "results_continue", _DEFAULT_RESULTS_CONTINUE_ROI)
 
         def _on_ok(cbs: List[Tuple[Callable[..., Any], Tuple[Any, ...]]]) -> None:
             self._results_clicks_done += 1
@@ -707,9 +1015,13 @@ class AutoFarmController:
         return self._prepare_click_locked(roi, target_hwnd, "results_continue", viewport_offset, _on_ok)
 
     def _prepare_click_confirm_dialog_locked(
-        self, target_hwnd: int, calib: Any, viewport_offset: Optional[Tuple[int, int, int, int]]
+        self,
+        target_hwnd: int,
+        calib: Any,
+        viewport_offset: Optional[Tuple[int, int, int, int]],
+        override_roi: Optional[Tuple[float, float, float, float]] = None,
     ) -> Optional[Callable[[], None]]:
-        roi = self._resolve_roi(calib, "coop_confirm_dialog", (0.42, 0.58, 0.20, 0.07))
+        roi = override_roi or self._resolve_roi(calib, "coop_confirm_dialog", _DEFAULT_COOP_CONFIRM_DIALOG_ROI)
 
         def _on_ok(cbs: List[Tuple[Callable[..., Any], Tuple[Any, ...]]]) -> None:
             self._no_maps_confirmed = True

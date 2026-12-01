@@ -120,8 +120,13 @@ class FrameValidator:
             )
         passed.append("hwnd_recursion")
 
-        # OPTIMIZATION: Use 8x strided sample for ultra-fast checks (240x135 instead of 1920x1080)
-        step = 8 if (w >= 640 and h >= 640) else 1
+        # OPTIMIZATION: Use 8x strided sample for ultra-fast checks (portrait or landscape)
+        if max(w, h) >= 640 and min(w, h) >= 240:
+            step = 8
+        elif max(w, h) >= 320 and min(w, h) >= 120:
+            step = 4
+        else:
+            step = 1
         sampled_raw = frame[::step, ::step]
         sh, sw = sampled_raw.shape[:2]
         total_sampled = max(1, sh * sw)

@@ -159,6 +159,18 @@ if IS_WINDOWS:
     _user32.OpenDesktopW.restype = wintypes.HANDLE
     _user32.SetThreadDesktop.argtypes = [wintypes.HANDLE]
     _user32.SetThreadDesktop.restype = wintypes.BOOL
+    _user32.GetProcessWindowStation.argtypes = []
+    _user32.GetProcessWindowStation.restype = wintypes.HANDLE
+    _user32.GetThreadDesktop.argtypes = [wintypes.DWORD]
+    _user32.GetThreadDesktop.restype = wintypes.HANDLE
+    _user32.GetUserObjectInformationW.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    _user32.GetUserObjectInformationW.restype = wintypes.BOOL
 
     _gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
     _gdi32.CreateCompatibleDC.restype = wintypes.HDC
@@ -255,6 +267,25 @@ def _dpi_aware(func):
     return wrapper
 
 
+def _user_object_name(handle: object) -> str:
+    """Returns the WinSta/Desktop name for a Win32 user object handle."""
+    if not IS_WINDOWS or not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(128)
+        needed = wintypes.DWORD(0)
+        ok = _user32.GetUserObjectInformationW(
+            wintypes.HANDLE(handle),
+            2,  # UOI_NAME
+            ctypes.byref(buf),
+            ctypes.sizeof(buf),
+            ctypes.byref(needed),
+        )
+        return str(buf.value).strip() if ok else ""
+    except Exception:
+        return ""
+
+
 def attach_windows_desktop_station() -> bool:
     """Attaches current thread to winsta0\\default desktop station on Windows."""
     if not IS_WINDOWS:
@@ -262,6 +293,16 @@ def attach_windows_desktop_station() -> bool:
     if getattr(_desktop_attachment, "attempted", False):
         return bool(getattr(_desktop_attachment, "attached", False))
     _desktop_attachment.attempted = True
+    try:
+        cur_winsta = _user_object_name(_user32.GetProcessWindowStation())
+        cur_desk = _user_object_name(
+            _user32.GetThreadDesktop(ctypes.windll.kernel32.GetCurrentThreadId())
+        )
+        if cur_winsta.lower() == "winsta0" and cur_desk.lower() == "default":
+            _desktop_attachment.attached = True
+            return True
+    except Exception:
+        pass
     try:
         hwinsta = _user32.OpenWindowStationW("winsta0", False, 0x037F)
         if hwinsta:
@@ -821,7 +862,8 @@ class ScreenCaptureEngine:
                                 pname = "unknown"
 
                             is_assistant = (self.assistant_hwnd != 0 and hwnd == self.assistant_hwnd) or (
-                                "rush royale ai" in title.lower() and "assistant" in title.lower()
+                                "rushcode" in title.lower()
+                                or ("rush royale ai" in title.lower() and "assistant" in title.lower())
                             )
 
                             windows.append({

@@ -1,13 +1,13 @@
 @echo off
 setlocal
-set "APP_EXE=%~dp0dist\RushRoyaleAI\RushRoyaleAI.exe"
-set "APP_DIR=%~dp0dist\RushRoyaleAI"
+set "APP_EXE=%~dp0dist\Rushcode\Rushcode.exe"
+set "APP_DIR=%~dp0dist\Rushcode"
 if not exist "%APP_EXE%" (
-  set "APP_EXE=%~dp0dist\RushRoyaleAI.exe"
+  set "APP_EXE=%~dp0dist\Rushcode.exe"
   set "APP_DIR=%~dp0dist"
 )
 if not exist "%APP_EXE%" (
-  set "APP_EXE=%~dp0RushRoyaleAI.exe"
+  set "APP_EXE=%~dp0Rushcode.exe"
   set "APP_DIR=%~dp0"
 )
 if exist "%APP_EXE%" (

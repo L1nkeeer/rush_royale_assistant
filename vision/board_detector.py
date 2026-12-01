@@ -70,6 +70,8 @@ class BoardDetector:
         deck_units: Optional[list[str]] = None,
         classifier_model: str = "unitcnn",
     ):
+        if calibration is not None and hasattr(calibration, "calibration"):
+            calibration = calibration.calibration
         if isinstance(calibration, CalibrationSystem):
             self.calib = calibration
         elif calibration is not None:
@@ -191,35 +193,71 @@ class BoardDetector:
         vx, vy, vw, vh = self.calib.detect_game_viewport(frame)
         self.last_viewport = (vx, vy, vw, vh)
         viewport = frame[vy : vy + vh, vx : vx + vw]
-        debug_frame = frame.copy()
-
-        # Draw viewport boundary if letterboxed
-        if (vx, vy, vw, vh) != (0, 0, frame.shape[1], frame.shape[0]):
-            cv2.rectangle(debug_frame, (vx, vy), (vx + vw, vy + vh), (0, 230, 255), 2)
 
         if skip_cells:
-            # Memory source is active: skip all 15 cell crops, rank detection, template matching,
-            # and OCR passes. Only track / danger analysis is needed.
+            # Memory source is active: skip heavy cell crops/templates, while checking
+            # lightweight HUD visibility so 0-unit match starts trigger auto-summon and
+            # early-match mana/hero readiness before memory heap discovery completes.
             track_crop = self._crop_roi(viewport, getattr(self.calib.profile, "track", None))
             enemy_count, danger = (
                 self.enemy_detector.detect_enemies_and_danger(track_crop) if track_crop is not None else (0, 0.0)
             )
+            in_match_hud = self._is_in_match_hud(viewport)
+            detected_mana = None
+            summon_cost = None
+            hero_ability = None
+            hero_ready_val: Optional[bool] = None
+            upgrade_levels: Dict[str, int] = {}
+            if in_match_hud:
+                mana_crop = self._crop_roi(viewport, getattr(self.calib, "mana_roi", None))
+                if mana_crop is not None:
+                    detected_mana, mana_conf = self.mana_detector.detect_mana(mana_crop, save_debug=False)
+                    if mana_conf < self.MANA_MIN_CONFIDENCE:
+                        detected_mana = None
+                summon_crop = self._crop_roi(viewport, getattr(self.calib.profile, "summon", None))
+                if summon_crop is not None:
+                    summon_cost, s_conf = self.summon_detector.detect_mana(summon_crop, save_debug=False)
+                    if s_conf < self.SUMMON_MIN_CONFIDENCE or summon_cost is None or summon_cost <= 0:
+                        summon_cost = None
+                deck_crop = self._crop_roi(viewport, getattr(self.calib.profile, "deck", None))
+                if deck_crop is not None:
+                    try:
+                        upgrade_levels = self.upgrade_detector.detect_all_upgrades(deck_crop)
+                    except Exception:
+                        upgrade_levels = {}
+                hero_crop = self._crop_roi(viewport, getattr(self.calib, "hero_roi", None))
+                if hero_crop is not None:
+                    hero_ability = self._detect_hero_ability(hero_crop)
+                    if hero_ability == "READY":
+                        hero_ready_val = True
+                    elif hero_ability == "COOLDOWN":
+                        hero_ready_val = False
+
             state = GameState(
-                game_screen_state="UNKNOWN",
+                game_screen_state="IN_MATCH" if in_match_hud else "UNKNOWN",
                 timestamp=time.time(),
                 frame_id=frame_id,
                 board=Board(rows=self.calib.rows, cols=self.calib.cols),
-                mana=None,
+                mana=detected_mana,
+                summon_cost=summon_cost,
                 wave=None,
                 hero="UNKNOWN",
-                hero_ability=None,
+                hero_ability=hero_ability,
+                hero_ability_ready=hero_ready_val,
+                upgrade_levels=upgrade_levels,
                 enemies=enemy_count,
                 danger_level=danger,
                 danger_known=track_crop is not None,
                 overall_confidence=1.0,
                 is_stable=True,
             )
-            return state, debug_frame
+            return state, frame
+
+        debug_frame = frame.copy()
+
+        # Draw viewport boundary if letterboxed
+        if (vx, vy, vw, vh) != (0, 0, frame.shape[1], frame.shape[0]):
+            cv2.rectangle(debug_frame, (vx, vy), (vx + vw, vy + vh), (0, 230, 255), 2)
 
         # 2. Extract cell ROIs inside viewport
         cell_rois = self.calib.get_cell_rois(vw, vh)
@@ -254,15 +292,19 @@ class BoardDetector:
             # recognised.  Unknown cells are periodically refreshed below so a
             # later high quality frame can still promote their identity.
             prev_det = self.previous_cell_results[label][0] if label in self.previous_cell_results else None
+            prev_status = getattr(prev_det, "status", "") if prev_det is not None else ""
             is_prev_unknown = prev_det is not None and (
-                getattr(prev_det, "status", "") == "UNKNOWN"
+                prev_status == "UNKNOWN"
                 or getattr(prev_det, "unit", "") == "UNKNOWN"
             )
             if is_prev_unknown:
                 self.last_unknown_refresh.setdefault(label, self._process_sequence)
             refresh_unknown = (
-                is_prev_unknown
-                and self._process_sequence - self.last_unknown_refresh.get(label, self._process_sequence) >= self.UNKNOWN_REFRESH_INTERVAL
+                prev_status == "OCCUPIED_BY_HISTORY"
+                or (
+                    is_prev_unknown
+                    and self._process_sequence - self.last_unknown_refresh.get(label, self._process_sequence) >= self.UNKNOWN_REFRESH_INTERVAL
+                )
             )
             if refresh_unknown:
                 self.last_unknown_refresh[label] = self._process_sequence
@@ -366,12 +408,17 @@ class BoardDetector:
                 if is_occupied and det_res.unit in ("EMPTY", "NONE", ""):
                     det_res.unit = "UNKNOWN"
                     det_res.status = "OCCUPIED_BY_HISTORY"
-                raw_rank, raw_rank_conf = self.rank_detector.detect_rank(cell_crop, is_occupied)
-                if is_occupied:
-                    voted_rank, voted_conf = self.rank_voter.update(label, raw_rank, raw_rank_conf)
+                    det_res.confidence = 0.0
+                if det_res.status == "OCCUPIED_BY_HISTORY":
+                    raw_rank, raw_rank_conf = 0, 0.0
+                    voted_rank, voted_conf = 0, 0.0
                 else:
-                    self.rank_voter.clear(label)
-                    voted_rank, voted_conf = 0, 1.0
+                    raw_rank, raw_rank_conf = self.rank_detector.detect_rank(cell_crop, is_occupied)
+                    if is_occupied:
+                        voted_rank, voted_conf = self.rank_voter.update(label, raw_rank, raw_rank_conf)
+                    else:
+                        self.rank_voter.clear(label)
+                        voted_rank, voted_conf = 0, 1.0
 
                 rank = voted_rank if (is_occupied and voted_conf >= self.confidence_threshold) else 0
 
@@ -379,7 +426,13 @@ class BoardDetector:
                 # recent confirmed rank while the tile remains occupied so a
                 # merge is not lost just because one sampled frame has no pips.
                 cached_rank = self.verified_rank_cache.get(label)
-                if is_occupied and rank == 0 and cached_rank is not None and cache_frame_idx - cached_rank[1] <= self.VERIFIED_CACHE_FRAMES:
+                if (
+                    is_occupied
+                    and det_res.status != "OCCUPIED_BY_HISTORY"
+                    and rank == 0
+                    and cached_rank is not None
+                    and cache_frame_idx - cached_rank[1] <= self.VERIFIED_CACHE_FRAMES
+                ):
                     rank = cached_rank[0]
                 if is_occupied and rank > 0:
                     self.verified_rank_cache[label] = (rank, cache_frame_idx)
@@ -388,7 +441,8 @@ class BoardDetector:
                 det_res.confidence = round(cell_conf, 2)
                 if det_res.confidence < self.confidence_threshold and det_res.unit != "EMPTY":
                     det_res.unit = "UNKNOWN"
-                    det_res.status = "UNKNOWN"
+                    if det_res.status != "OCCUPIED_BY_HISTORY":
+                        det_res.status = "UNKNOWN"
 
                 # Reuse a recent verified label only while the tile is still
                 # occupied.  This is temporal smoothing, not a new prediction:
@@ -398,6 +452,7 @@ class BoardDetector:
                 if (
                     is_occupied
                     and det_res.unit == "UNKNOWN"
+                    and det_res.status != "OCCUPIED_BY_HISTORY"
                     and not force_identity_refresh
                     and cached_identity is not None
                     and cache_frame_idx - cached_identity[2] <= self.VERIFIED_CACHE_FRAMES
@@ -424,8 +479,8 @@ class BoardDetector:
                 else:
                     self.last_unknown_refresh.pop(label, None)
 
-                # Cache result
-                if current_thumbnail is not None:
+                # Cache result (do not lock an empty tile's thumbnail as OCCUPIED_BY_HISTORY)
+                if current_thumbnail is not None and det_res.status != "OCCUPIED_BY_HISTORY":
                     self.previous_cell_crops[label] = current_thumbnail
                 self.previous_cell_results[label] = (det_res, rank, cell_conf, is_occupied)
 
@@ -543,8 +598,18 @@ class BoardDetector:
 
         # Require board evidence together with a recognizable HUD before tracking moves.
         known_units = sum(c.occupied and c.is_known for c in board.cells)
+        confirmed_occupied = sum(
+            1
+            for c, d in zip(board.cells, unit_detections)
+            if c.occupied and getattr(d, "status", "") != "OCCUPIED_BY_HISTORY"
+        )
         hud_signals = sum((detected_mana is not None, detected_wave is not None, hero_ability in ("READY", "ACTIVE")))
-        board_present = board.occupied_count > 0
+        board_present = confirmed_occupied > 0
+        if not board_present:
+            if hasattr(self.mana_detector, "reset"):
+                self.mana_detector.reset()
+            if hasattr(self.summon_detector, "reset"):
+                self.summon_detector.reset()
         # Unit identity confidence must not decide whether a match is open. With a
         # new deck, occupied cells are deliberately UNKNOWN until the user labels
         # templates, while the board and multiple HUD fields are still reliable
@@ -597,16 +662,45 @@ class BoardDetector:
 
         return state, debug_frame
 
+    @staticmethod
+    def _is_in_match_hud(viewport: Optional[np.ndarray]) -> bool:
+        """Fast HSV check for the yellow in-match summon button (0-unit start safe)."""
+        if viewport is None or getattr(viewport, "size", 0) == 0:
+            return False
+        h, w = viewport.shape[:2]
+        if h < 120 or w < 80:
+            return False
+        # Avoid allocating full-frame HSV: inspect only the bottom summon strip & right coop corner
+        y1, y2 = max(0, int(0.84 * h)), min(h, int(0.895 * h))
+        x1, x2 = max(0, int(0.41 * w)), min(w, int(0.59 * w))
+        if y2 <= y1 or x2 <= x1:
+            return False
+        summon_roi = viewport[y1:y2, x1:x2]
+        hsv_s = cv2.cvtColor(summon_roi, cv2.COLOR_BGR2HSV)
+        yel = float(np.mean((hsv_s[:, :, 0] >= 15) & (hsv_s[:, :, 0] <= 34) & (hsv_s[:, :, 1] >= 120) & (hsv_s[:, :, 2] >= 130)))
+        if yel < 0.25:
+            return False
+        # Ensure we're not on main lobby (which has Co-Op blue tab at bottom-right)
+        cy1, cy2 = max(0, int(0.76 * h)), min(h, int(0.83 * h))
+        cx1, cx2 = max(0, int(0.76 * w)), min(w, int(0.94 * w))
+        if cy2 > cy1 and cx2 > cx1:
+            coop_hsv = cv2.cvtColor(viewport[cy1:cy2, cx1:cx2], cv2.COLOR_BGR2HSV)
+            coop_blue = float(np.mean((coop_hsv[:, :, 0] >= 94) & (coop_hsv[:, :, 0] <= 122) & (coop_hsv[:, :, 1] >= 100) & (coop_hsv[:, :, 2] >= 100)))
+            if coop_blue >= 0.30:
+                return False
+        return True
+
     def _detect_hero_ability(self, hero_crop: np.ndarray) -> str:
         """
-        Extracts hero ability state: READY, ACTIVE, COOLDOWN, or UNKNOWN.
-        Zero False Data: Returns UNKNOWN if no hero ROI evidence.
+        Extracts hero ability state: READY, COOLDOWN, or UNKNOWN.
+        Checks radial perimeter sectors so a partial yellow charge arc + blue uncharged
+        arc on cooldown is never mistaken for READY.
         """
         if hero_crop is None or hero_crop.size == 0:
             return "UNKNOWN"
 
         h, w = hero_crop.shape[:2]
-        if h < 10 or w < 10:
+        if h < 12 or w < 12:
             return "UNKNOWN"
 
         hsv = cv2.cvtColor(hero_crop, cv2.COLOR_BGR2HSV)
@@ -614,20 +708,51 @@ class BoardDetector:
         sat = hsv[:, :, 1]
         hue = hsv[:, :, 0]
 
-        # In Rush Royale, READY hero button glows bright green/teal or gold
-        # Ready has high brightness (V > 180) and vivid saturation (S > 100)
+        total_px = float(max(1, h * w))
         green_mask = (hue >= 35) & (hue <= 85) & (sat > 80) & (val > 150)
-        green_ratio = float(np.count_nonzero(green_mask)) / float(max(1, hero_crop.size // 3))
+        green_ratio = float(np.count_nonzero(green_mask)) / total_px
 
-        bright_gold = (hue < 30) & (sat > 100) & (val > 200)
-        gold_ratio = float(np.count_nonzero(bright_gold)) / float(max(1, hero_crop.size // 3))
-        if green_ratio > self.HERO_READY_GREEN_RATIO or gold_ratio > self.HERO_READY_GOLD_RATIO:
+        bright_gold = (hue <= 32) & (sat > 105) & (val > 190)
+        gold_ratio = float(np.count_nonzero(bright_gold)) / total_px
+
+        # Inspect outer portrait ring across 8 angular sectors to distinguish a partial
+        # cooldown charge arc (gold + blue rim) from a full 360° READY glow.
+        cy, cx = h * 0.5, w * 0.5
+        s = float(min(h, w))
+        r_in, r_out = (0.31 * s) ** 2, (0.49 * s) ** 2
+        yy, xx = np.ogrid[:h, :w]
+        dist2 = (yy - cy) ** 2 + (xx - cx) ** 2
+        ring_mask = (dist2 >= r_in) & (dist2 <= r_out)
+
+        lit_sectors = 0
+        blue_sectors = 0
+        if np.count_nonzero(ring_mask) >= 16:
+            angles = np.arctan2(yy - cy, xx - cx)
+            sector_idx = np.floor((angles + np.pi) / (np.pi / 4.0)).astype(np.int32) % 8
+            charge_px = bright_gold | green_mask
+            blue_uncharged = (hue >= 90) & (hue <= 132) & (sat >= 75) & (val >= 90)
+            for sec in range(8):
+                sec_mask = ring_mask & (sector_idx == sec)
+                n_sec = int(np.count_nonzero(sec_mask))
+                if n_sec <= 0:
+                    continue
+                if float(np.count_nonzero(charge_px & sec_mask)) / n_sec >= 0.08:
+                    lit_sectors += 1
+                if float(np.count_nonzero(blue_uncharged & sec_mask)) / n_sec >= 0.12:
+                    blue_sectors += 1
+
+        if blue_sectors >= 1 and lit_sectors < 7:
+            return "COOLDOWN"
+        if green_ratio > self.HERO_READY_GREEN_RATIO and blue_sectors == 0:
             return "READY"
+        if lit_sectors >= 7 and blue_sectors == 0 and gold_ratio > self.HERO_READY_GOLD_RATIO:
+            return "READY"
+        if gold_ratio > 0.03 and lit_sectors < 6:
+            return "COOLDOWN"
 
-        # Cooldown is desaturated and darker
         mean_val = float(np.mean(val))
         mean_sat = float(np.mean(sat))
-        if mean_val > 40 and mean_sat < 50:
+        if mean_val > 40 and mean_sat < 55:
             return "COOLDOWN"
 
         return "UNKNOWN"

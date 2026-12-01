@@ -18,6 +18,7 @@ dist/
 # --- local runtime state ----------------------------------------------------
 # config.json is tracked app state; only its rolling backup is local.
 config.json.bak
+config.local.json
 *.sqlite3
 data/screenshots/
 debug/*.log
@@ -53,3 +54,5 @@ debug/*.txt
 rust_core/target/
 *.pyd
 
+# --- Node / prototypes ---
+node_modules/

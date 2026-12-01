@@ -1,5 +1,5 @@
 {
-  "timestamp": 1795460667.5306606,
+  "timestamp": 1796164987.2020192,
   "ROI": [
     0,
     0,
@@ -9,7 +9,7 @@
   "backend": "CANONICAL_MANA_DETECTOR",
   "recognized_candidates": "",
   "confidence": 0.0,
-  "previous_value": null,
+  "previous_value": 9309,
   "current_candidate": null,
   "reason_for_rejection": "NO_DIGITS_FOUND"
 }

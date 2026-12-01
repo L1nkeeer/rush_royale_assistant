@@ -17,6 +17,8 @@ datas = [
     (str(ROOT_DIR / 'dataset' / 'real_samples'), 'dataset/real_samples'),
     (str(ROOT_DIR / 'models'), 'models'),
 ]
+if (ROOT_DIR / 'ui' / 'web_dist').is_dir():
+    datas.append((str(ROOT_DIR / 'ui' / 'web_dist'), 'ui/web_dist'))
 binaries = []
 for _pyd_rel, _pyd_dest in (('rr_core.pyd', '.'), ('memory/rr_core.pyd', 'memory')):
     _pyd_path = ROOT_DIR / _pyd_rel
@@ -46,8 +48,10 @@ hiddenimports = [
     'vision.unit_detector', 'vision.upgrade_detector', 'vision.wave_detector',
     'ui.asset_scanner_dialog', 'ui.autolabel_dialog', 'ui.calibration_dialog',
     'ui.debug_overlay', 'ui.game_preview_widget', 'ui.icons', 'ui.in_game_overlay',
-    'ui.labeling_dialog', 'ui.main_window', 'ui.qt_image', 'ui.replay_view',
+    'ui.labeling_dialog', 'ui.main_window', 'ui.mini_hud_widget', 'ui.qt_image', 'ui.replay_view',
     'ui.settings_dialog', 'ui.theme', 'ui.video_background', 'ui.window_picker_dialog',
+    'ui.hybrid_bridge', 'ui.hybrid_shell',
+    'PyQt6.QtWebChannel', 'PyQt6.QtWebEngineCore', 'PyQt6.QtWebEngineWidgets',
 ]
 tmp_ret = collect_all('bettercam')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]

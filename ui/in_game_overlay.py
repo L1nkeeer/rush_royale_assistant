@@ -31,6 +31,8 @@ if IS_WINDOWS:
 
     _user32 = ctypes.windll.user32
 
+WDA_EXCLUDEFROMCAPTURE = 0x00000011
+
 ROW_LETTERS = ["A", "B", "C", "D", "E"]
 _ROW_INDEX = {ch: i for i, ch in enumerate(ROW_LETTERS)}
 
@@ -91,6 +93,7 @@ class InGameTacticalOverlay(QWidget):
         self._viewport_offset: Optional[Tuple[int, int, int, int]] = None
         self._last_target_geom: Optional[Tuple[int, int, int, int]] = None
         self._click_through_applied: bool = False
+        self._capture_excluded_hwnd: int = 0
         self._last_sync_error_at: float = 0.0
         self._anim_phase: float = 0.0
 
@@ -169,7 +172,14 @@ class InGameTacticalOverlay(QWidget):
         """Pushes latest tactical recommendations and board state to overlay."""
         if target_hwnd > 0 and target_hwnd != int(self.winId()):
             self._target_hwnd = target_hwnd
-        if recommendations is not None:
+        in_match = (
+            state is not None
+            and str(getattr(state, "game_screen_state", "") or "").upper() == "IN_MATCH"
+        )
+        if state is not None and not in_match:
+            self._recommendations = []
+            self._recommendation = None
+        elif recommendations is not None:
             self._recommendations = [r for r in recommendations if r is not None]
             self._recommendation = self._recommendations[0] if self._recommendations else recommendation
         elif recommendation is not None:
@@ -185,6 +195,31 @@ class InGameTacticalOverlay(QWidget):
             self._viewport_offset = viewport_offset
         if self.isVisible():
             self.update()
+
+    def _apply_exclude_from_capture(self) -> None:
+        """Excludes this overlay window from DXGI/BitBlt screen capture (Win10 2004+)."""
+        if not IS_WINDOWS:
+            return
+        try:
+            set_affinity = getattr(_user32, "SetWindowDisplayAffinity", None)
+            if set_affinity is None:
+                return
+            hwnd = int(self.winId())
+            if not hwnd or self._capture_excluded_hwnd == hwnd:
+                return
+            if not getattr(set_affinity, "argtypes", None):
+                set_affinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+                set_affinity.restype = wintypes.BOOL
+            # Never fall back to WDA_MONITOR (0x1): that renders a solid black box
+            # over the game client in DXGI captures.
+            if set_affinity(hwnd, WDA_EXCLUDEFROMCAPTURE):
+                self._capture_excluded_hwnd = hwnd
+        except Exception as exc:
+            logger.debug(f"Could not apply WDA_EXCLUDEFROMCAPTURE: {exc}")
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._setup_click_through()
 
     def _setup_click_through(self) -> None:
         """Applies Windows extended styles to guarantee transparent click-through."""
@@ -203,6 +238,7 @@ class InGameTacticalOverlay(QWidget):
                 self._click_through_applied = True
         except Exception as exc:
             logger.debug(f"Could not apply click-through flags: {exc}")
+        self._apply_exclude_from_capture()
 
     def _find_target_hwnd(self) -> int:
         """Dynamically locates the WinRR.exe game window handle if not explicitly bound."""
@@ -367,6 +403,21 @@ class InGameTacticalOverlay(QWidget):
             max(1, int(round(h / dpr))),
         )
 
+    def _logical_viewport(self, w: int, h: int) -> Tuple[float, float, float, float]:
+        """Maps physical capture viewport offsets into logical widget coordinates."""
+        if self._viewport_offset and len(self._viewport_offset) == 4:
+            vx, vy, vw, vh = self._viewport_offset
+            if vw > 0 and vh > 0:
+                if vx == 0 and vy == 0:
+                    return 0.0, 0.0, float(w), float(h)
+                if vy == 0 and vx > 0:
+                    scale = float(h) / float(vh)
+                    return vx * scale, 0.0, vw * scale, float(h)
+                if vx == 0 and vy > 0:
+                    scale = float(w) / float(vw)
+                    return 0.0, vy * scale, float(w), vh * scale
+        return 0.0, 0.0, float(w), float(h)
+
     def _board_geometry(self, w: int, h: int) -> Tuple[float, float, float, float, int, int]:
         """Calculates board pixel position (bx, by, bw, bh) and grid size."""
         calib = self._calib or getattr(self.config, "calibration", None)
@@ -398,11 +449,7 @@ class InGameTacticalOverlay(QWidget):
         rows = int(getattr(st_board, "rows", 0) or getattr(calib, "rows", 3) or 3)
         cols = int(getattr(st_board, "cols", 0) or getattr(calib, "cols", 5) or 5)
 
-        # Viewport inside client
-        if self._viewport_offset and len(self._viewport_offset) == 4:
-            vx, vy, vw, vh = self._viewport_offset
-        else:
-            vx, vy, vw, vh = 0, 0, w, h
+        vx, vy, vw, vh = self._logical_viewport(w, h)
 
         bx = vx + bt_x * vw
         by = vy + bt_y * vh
@@ -443,10 +490,7 @@ class InGameTacticalOverlay(QWidget):
         else:
             rx, ry, rw, rh = fallback
 
-        if self._viewport_offset and len(self._viewport_offset) == 4:
-            vx, vy, vw, vh = self._viewport_offset
-        else:
-            vx, vy, vw, vh = 0, 0, w, h
+        vx, vy, vw, vh = self._logical_viewport(w, h)
 
         return QRectF(vx + rx * vw, vy + ry * vh, rw * vw, rh * vh)
 
@@ -469,6 +513,18 @@ class InGameTacticalOverlay(QWidget):
             cell_w = bw / max(1, cols)
             cell_h = bh / max(1, rows)
 
+            board_obj = getattr(self._state, "board", None) if self._state is not None else None
+            board_occupied = (
+                sum(1 for c in getattr(board_obj, "cells", []) if not getattr(c, "is_empty", True))
+                if board_obj is not None
+                else 0
+            )
+            in_match = (
+                self._state is not None
+                and str(getattr(self._state, "game_screen_state", "") or "").upper() == "IN_MATCH"
+                and board_occupied > 0
+            )
+
             def get_cell_rect(lbl: str) -> Optional[Tuple[float, float, QRectF]]:
                 lbl = (lbl or "").strip().upper()
                 if len(lbl) < 2:
@@ -487,7 +543,7 @@ class InGameTacticalOverlay(QWidget):
                 return x0 + cell_w / 2.0, y0 + cell_h / 2.0, QRectF(x0, y0, cell_w, cell_h)
 
             # 1. Golden Keystone Protection Aura
-            if bool(getattr(self.config, "in_game_overlay_keystone_aura", True)):
+            if in_match and bool(getattr(self.config, "in_game_overlay_keystone_aura", True)):
                 if self._state and hasattr(self._state, "board") and self._state.board:
                     # Determine active archetype protected cells
                     arch_preset = str(getattr(self.config, "deck_archetype", "AUTO") or "AUTO").upper()
@@ -519,7 +575,7 @@ class InGameTacticalOverlay(QWidget):
                             continue
 
             # 1.5. Dodge Helper: Boss Threat & Targeted Cell Emergency Evacuation
-            if bool(getattr(self.config, "in_game_overlay_dodge_helper", True)):
+            if in_match and bool(getattr(self.config, "in_game_overlay_dodge_helper", True)):
                 targeted_map = getattr(self._state, "targeted_cells", {}) or {}
                 if self._state and hasattr(self._state, "board") and self._state.board:
                     for cell in getattr(self._state.board, "cells", []):
@@ -579,7 +635,7 @@ class InGameTacticalOverlay(QWidget):
                                                 break
 
             # 1.8. Stack Counter: Scrapper Absorbs (Progress Ring) & Enchanted Sword Orbs
-            if bool(getattr(self.config, "in_game_overlay_stacks_enabled", True)):
+            if in_match and bool(getattr(self.config, "in_game_overlay_stacks_enabled", True)):
                 pawn_stacks = getattr(self._state, "pawn_stacks", {}) or {}
                 if self._state and hasattr(self._state, "board") and self._state.board:
                     for cell in getattr(self._state.board, "cells", []):
@@ -654,9 +710,15 @@ class InGameTacticalOverlay(QWidget):
                                     painter.drawText(QRectF(start_x - 14, start_y - 8, 20, 10), Qt.AlignmentFlag.AlignCenter, "MAX")
 
             # 2. Active AI Recommendations (Arrows for Merges + Highlights for Summon/Upgrade/Hero/Spell)
-            recs_to_draw = list(self._recommendations[:3]) if self._recommendations else (
-                [self._recommendation] if self._recommendation is not None else []
+            recs_to_draw = (
+                (list(self._recommendations[:3]) if self._recommendations else (
+                    [self._recommendation] if self._recommendation is not None else []
+                ))
+                if in_match
+                else []
             )
+            has_primary_summon_rec = False
+            has_primary_hero_rec = False
             for rec_idx, rec in enumerate(recs_to_draw):
                 is_primary = (rec_idx == 0)
                 action_type = str(getattr(rec, "action_type", "")).upper()
@@ -677,22 +739,24 @@ class InGameTacticalOverlay(QWidget):
 
                 # Non-merge actions: Summon, Hero Ability, Battle Spell, Unit Upgrade
                 if "SUMMON" in action_type:
-                    s_rect = self._roi_rect(w, h, "summon", (0.46, 0.82, 0.16, 0.06))
+                    s_rect = self._roi_rect(w, h, "summon", (0.525, 0.852, 0.11, 0.04))
                     painter.setPen(QPen(QColor(16, 185, 129, 235 if is_primary else 140), cur_line_w))
                     painter.setBrush(QColor(16, 185, 129, 45 if is_primary else 20))
                     painter.drawRoundedRect(s_rect, 8, 8)
                     if is_primary:
+                        has_primary_summon_rec = True
                         painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
                         painter.setPen(QColor(220, 255, 240, 245))
                         painter.drawText(s_rect.adjusted(0, -18, 0, -s_rect.height()), Qt.AlignmentFlag.AlignCenter, "ПРИЗВАТЬ")
                     continue
 
                 if "HERO" in action_type:
-                    h_btn_rect = self._roi_rect(w, h, "hero", (0.55, 0.82, 0.18, 0.08))
+                    h_btn_rect = self._roi_rect(w, h, "hero", (0.795, 0.908, 0.163, 0.083))
                     painter.setPen(QPen(QColor(245, 158, 11, 235 if is_primary else 140), cur_line_w))
                     painter.setBrush(QColor(245, 158, 11, 45 if is_primary else 20))
                     painter.drawRoundedRect(h_btn_rect, 8, 8)
                     if is_primary:
+                        has_primary_hero_rec = True
                         painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
                         painter.setPen(QColor(254, 243, 199, 245))
                         painter.drawText(h_btn_rect.adjusted(0, -18, 0, -h_btn_rect.height()), Qt.AlignmentFlag.AlignCenter, "ГЕРОЙ")
@@ -710,7 +774,7 @@ class InGameTacticalOverlay(QWidget):
                     continue
 
                 if "UPGRADE" in action_type:
-                    deck_rect = self._roi_rect(w, h, "deck", (0.08, 0.90, 0.84, 0.09))
+                    deck_rect = self._roi_rect(w, h, "deck", (0.037, 0.897, 0.747, 0.095))
                     slot_idx = getattr(rec, "slot_index", None)
                     if isinstance(slot_idx, int) and 0 <= slot_idx < 5:
                         sw = deck_rect.width() / 5.0
@@ -819,7 +883,7 @@ class InGameTacticalOverlay(QWidget):
                         painter.drawPolygon(QPolygonF([p1, p2, p3]))
 
             # 3. Minimalist Per-Pawn DPS Indicator on cells
-            if bool(getattr(self.config, "in_game_overlay_dps_enabled", True)):
+            if in_match and bool(getattr(self.config, "in_game_overlay_dps_enabled", True)):
                 pawn_damage = getattr(self._state, "pawn_damage", None) or {}
                 if pawn_damage and self._state and hasattr(self._state, "board") and self._state.board:
                     for cell in getattr(self._state.board, "cells", []):
@@ -851,17 +915,19 @@ class InGameTacticalOverlay(QWidget):
                                 painter.drawText(d_rect, Qt.AlignmentFlag.AlignCenter, dmg_str)
 
             # 4. Minimalist Summon Counter above summon button (+N)
-            if bool(getattr(self.config, "in_game_overlay_summon_counter", True)):
+            if in_match and bool(getattr(self.config, "in_game_overlay_summon_counter", True)):
                 mana = getattr(self._state, "mana", None)
                 cost = getattr(self._state, "summon_cost", None) or 100
                 if mana is not None:
                     avail = calc_available_summons(mana, cost)
                     if avail > 0:
-                        btn_cx = bx + (bw * 0.5)
-                        btn_cy = by + (bh * 1.55)
+                        s_rect = self._roi_rect(w, h, "summon", (0.525, 0.852, 0.11, 0.04))
                         chip_w = 34.0
                         chip_h = 18.0
-                        chip_rect = QRectF(btn_cx - chip_w / 2.0, btn_cy - 44.0, chip_w, chip_h)
+                        chip_x = max(6.0, min(w - chip_w - 6.0, s_rect.center().x() - chip_w / 2.0))
+                        y_offset = -22.0 if has_primary_summon_rec else -4.0
+                        chip_y = max(6.0, min(h - chip_h - 4.0, s_rect.top() - chip_h + y_offset))
+                        chip_rect = QRectF(chip_x, chip_y, chip_w, chip_h)
 
                         painter.setBrush(QColor(10, 16, 26, 210))
                         painter.setPen(QPen(QColor(16, 185, 129, 210), 1.2))
@@ -872,7 +938,7 @@ class InGameTacticalOverlay(QWidget):
                         painter.drawText(chip_rect, Qt.AlignmentFlag.AlignCenter, f"+{avail}")
 
             # 5. Compact In-Game Status Chip (top right corner of game window)
-            chip_w = 185
+            chip_w = min(185, max(120, int(w * 0.32)))
             chip_h = 24
             chip_rect = QRectF(w - chip_w - 12, 12, chip_w, chip_h)
             painter.setBrush(QColor(12, 15, 22, 190))
@@ -908,14 +974,16 @@ class InGameTacticalOverlay(QWidget):
             )
 
             # 6. Opponent / Teammate Spy HUD Chip (top left corner of game window)
-            opp_mana = getattr(self._state, "opponent_mana", None)
-            opp_ready = getattr(self._state, "opponent_hero_ready", None)
-            opp_cd = getattr(self._state, "opponent_hero_cooldown_sec", None)
+            opp_mana = getattr(self._state, "opponent_mana", None) if in_match else None
+            opp_ready = getattr(self._state, "opponent_hero_ready", None) if in_match else None
+            opp_cd = getattr(self._state, "opponent_hero_cooldown_sec", None) if in_match else None
 
-            if opp_mana is not None or opp_cd is not None or opp_ready is not None:
-                spy_w = 175
-                spy_h = 22
+            spy_right = 12.0
+            if in_match and (opp_mana is not None or opp_cd is not None or opp_ready is not None):
+                spy_w = min(175.0, max(125.0, chip_rect.left() - 20.0))
+                spy_h = 22.0
                 spy_rect = QRectF(12, 12, spy_w, spy_h)
+                spy_right = spy_rect.right()
                 painter.setBrush(QColor(15, 23, 42, 215))
                 painter.setPen(QPen(QColor(51, 65, 85, 190), 1))
                 painter.drawRoundedRect(spy_rect, 4, 4)
@@ -952,14 +1020,16 @@ class InGameTacticalOverlay(QWidget):
                     ability_text,
                 )
 
-            # 7. Local Hero Cooldown Chip (above bottom hero widget)
-            my_ready = getattr(self._state, "hero_ability_ready", None)
-            my_cd = getattr(self._state, "my_hero_cooldown_sec", None)
-            if my_ready is not None or my_cd is not None:
-                h_chip_w = 86
-                h_chip_h = 18
-                h_x = bx + 8
-                h_y = by + (bh * 1.55) - 44.0
+            # 7. Local Hero Cooldown Chip (anchored above bottom-right hero button)
+            my_ready = getattr(self._state, "hero_ability_ready", None) if in_match else None
+            my_cd = getattr(self._state, "my_hero_cooldown_sec", None) if in_match else None
+            if in_match and (my_ready is not None or my_cd is not None):
+                hero_rect = self._roi_rect(w, h, "hero", (0.795, 0.908, 0.163, 0.083))
+                h_chip_w = 86.0
+                h_chip_h = 18.0
+                h_x = max(6.0, min(w - h_chip_w - 6.0, hero_rect.center().x() - h_chip_w / 2.0))
+                y_offset = -22.0 if has_primary_hero_rec else -4.0
+                h_y = max(6.0, min(h - h_chip_h - 4.0, hero_rect.top() - h_chip_h + y_offset))
                 h_rect = QRectF(h_x, h_y, h_chip_w, h_chip_h)
                 painter.setBrush(QColor(15, 23, 42, 215))
                 painter.setPen(QPen(QColor(16, 185, 129, 180) if my_ready else QColor(51, 65, 85, 180), 1))
@@ -980,20 +1050,21 @@ class InGameTacticalOverlay(QWidget):
                 painter.drawText(h_rect, Qt.AlignmentFlag.AlignCenter, h_text)
 
             # 8. Armor Destruction / Shred on Boss and Pawns
-            if bool(getattr(self.config, "in_game_overlay_armor_shred", True)):
+            if in_match and bool(getattr(self.config, "in_game_overlay_armor_shred", True)):
                 boss_shred = float(getattr(self._state, "boss_armor_broken_pct", 0.0) or 0.0)
                 upcoming_boss = str(getattr(self._state, "upcoming_boss", "") or "").strip()
                 boss_timer = getattr(self._state, "boss_timer_sec", None)
-                show_boss_shred = (boss_shred > 0) or bool(upcoming_boss) or (
+                show_boss_shred = (boss_shred > 0) or (bool(upcoming_boss) and upcoming_boss.upper() != "UNKNOWN") or (
                     boss_timer is not None and isinstance(boss_timer, (int, float)) and math.isfinite(boss_timer) and boss_timer <= 20.0
                 )
 
-                # Boss Armor Shred Badge (Top Center of game window)
+                # Boss Armor Shred Badge (Top Center on wide windows, Row 2 on narrow portrait windows)
                 if show_boss_shred:
-                    b_chip_w = 205.0
+                    b_chip_w = min(205.0, max(150.0, w - 24.0))
                     b_chip_h = 24.0
                     b_chip_x = w * 0.5 - b_chip_w / 2.0
-                    b_chip_y = 12.0
+                    fits_row1 = (b_chip_x >= spy_right + 8.0) and ((b_chip_x + b_chip_w) <= chip_rect.left() - 8.0)
+                    b_chip_y = 12.0 if fits_row1 else 40.0
                     b_chip_rect = QRectF(b_chip_x, b_chip_y, b_chip_w, b_chip_h)
 
                     painter.setBrush(QColor(10, 15, 24, 215))

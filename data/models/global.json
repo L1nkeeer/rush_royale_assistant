@@ -1,9 +1,9 @@
 {
   "deck_key": "global",
-  "matches_count": 1,
-  "samples_count": 452,
-  "top1_acc": 0.951,
-  "top3_acc": 0.996,
-  "trained_at": "2026-11-26 18:39:09",
+  "matches_count": 7,
+  "samples_count": 2729,
+  "top1_acc": 0.798,
+  "top3_acc": 0.954,
+  "trained_at": "2026-11-30 02:05:51",
   "backend": "torch_mlp"
 }

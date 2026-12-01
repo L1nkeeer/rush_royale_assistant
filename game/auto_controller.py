@@ -632,14 +632,16 @@ class AutoMergeController:
         self.total_summons_executed: int = 0
         self.auto_summon_enabled: bool = True
 
-        # Ability automation. Readiness is exact (memory), the cooldown is a
-        # floor between clicks so a missed click is retried, not spammed.
-        self.hero_ability_cooldown_seconds: float = 1.0
-        self.battle_spell_cooldown_seconds: float = 1.0
+        # Ability automation. Readiness is tracked by memory + HeroCooldownTracker;
+        # `hero_ability_cooldown_seconds` enforces a sensible minimum floor between presses.
+        self.hero_ability_cooldown_seconds: float = 12.0
+        self.battle_spell_cooldown_seconds: float = 2.0
         self.last_hero_ability_time: float = 0.0
         self.last_battle_spell_time: float = 0.0
         self.total_hero_abilities: int = 0
         self.total_battle_spells: int = 0
+        self.total_upgrades_executed: int = 0
+        self.total_barrel_feeds_executed: int = 0
         self.auto_hero_ability_enabled: bool = True
         self.auto_battle_spell_enabled: bool = True
 
@@ -1509,8 +1511,8 @@ class AutoMergeController:
             return False, f"Summon cost invalid ({summon_cost})"
         if cost_value is None:
             estimated_cost = 100 + max(0, min(14, occupied)) * 10
-            if mana >= max(250, estimated_cost):
-                cost_value = estimated_cost
+            if mana >= max(250, estimated_cost) or (occupied == 0 and mana >= 100):
+                cost_value = 100 if occupied == 0 else estimated_cost
             else:
                 return False, "Summon cost unknown"
 
@@ -2077,3 +2079,184 @@ class AutoMergeController:
                         logger.exception("Error in on_completed callback for %s", action_name)
 
         return self._launch_worker(_worker, f"AutoClickWorker_{action_name}")
+
+    def deck_slot_to_screen_coords(
+        self,
+        slot_index: int,
+        target_hwnd: int,
+        calib: Any,
+        viewport_offset: Optional[Tuple[int, int, int, int]] = None,
+    ) -> Optional[Tuple[int, int]]:
+        """Translates deck card slot `slot_index` (0..4) into screen coordinates."""
+        if not (0 <= int(slot_index) < 5):
+            return None
+        deck_roi = self._resolve_roi(calib, "deck", "deck_cards_roi") or (0.037, 0.897, 0.747, 0.095)
+        dx, dy, dw, dh = deck_roi
+        slot_w = dw / 5.0
+        card_roi = (
+            dx + (int(slot_index) + 0.22) * slot_w,
+            dy + dh * 0.18,
+            slot_w * 0.56,
+            dh * 0.64,
+        )
+        return self._roi_to_screen_coords(target_hwnd, card_roi, viewport_offset)
+
+    def execute_deck_upgrade_async(
+        self,
+        slot_index: int,
+        target_hwnd: int,
+        calib: Any,
+        viewport_offset: Optional[Tuple[int, int, int, int]] = None,
+        check_occlusion: bool = True,
+        on_completed: Optional[Callable[[bool], None]] = None,
+    ) -> bool:
+        """Clicks a deck unit card (0..4) to trigger a mana power-up upgrade."""
+        self._update_target_hwnd(target_hwnd)
+        in_progress, _ = self._is_action_in_progress()
+        if in_progress:
+            return False
+
+        with self._lock:
+            if self.is_executing:
+                return False
+            if self._stop_latch.is_set():
+                self.last_status = "ABORTED"
+                return False
+            generation = self._abort_generation
+            self.is_executing = True
+            self.is_executing_since = time.monotonic()
+
+        coords = self.deck_slot_to_screen_coords(slot_index, target_hwnd, calib, viewport_offset)
+        if not coords:
+            with self._lock:
+                self.is_executing = False
+                self.last_status = "COORDINATE_ERROR"
+            return False
+
+        if check_occlusion and not self.is_point_visible_on_window(coords[0], coords[1], target_hwnd):
+            with self._lock:
+                self.is_executing = False
+                self.last_status = "WINDOW_OBSCURED"
+            logger.warning("Auto-upgrade aborted: target window is obscured")
+            return False
+
+        stop_check = self._make_stop_check(target_hwnd, generation)
+
+        def _worker():
+            success = False
+            try:
+                if IS_WINDOWS:
+                    try:
+                        attach_windows_desktop_station()
+                    except Exception:
+                        pass
+                if self._abort_generation != generation or self._stop_latch.is_set():
+                    with self._lock:
+                        self.last_status = "ABORTED"
+                    return
+                logger.info("Executing auto-upgrade slot #%d at screen coords %s", slot_index + 1, coords)
+                success = HumanMouseController.click_at(coords[0], coords[1], stop_check=stop_check)
+                if success:
+                    with self._lock:
+                        self.total_upgrades_executed += 1
+                        self.last_status = "UPGRADED_UNIT"
+                else:
+                    with self._lock:
+                        self.last_status = "ABORTED"
+            except Exception as e:
+                with self._lock:
+                    self.last_status = f"ERROR: {e}"
+                logger.error("Error during auto-upgrade: %s", e, exc_info=True)
+            finally:
+                self._finish_worker()
+                if on_completed:
+                    try:
+                        on_completed(success)
+                    except Exception:
+                        logger.exception("Error in on_completed callback for upgrade")
+
+        return self._launch_worker(_worker, "AutoUpgradeWorker")
+
+    def execute_cell_to_roi_drag_async(
+        self,
+        source_cell: str,
+        target_roi: Tuple[float, float, float, float],
+        target_hwnd: int,
+        calib: Any,
+        action_name: str = "event_barrel_feed",
+        viewport_offset: Optional[Tuple[int, int, int, int]] = None,
+        check_occlusion: bool = True,
+        on_completed: Optional[Callable[[bool], None]] = None,
+    ) -> bool:
+        """Drags a pawn from a board cell into a target normalized ROI (e.g. Event Barrel)."""
+        self._update_target_hwnd(target_hwnd)
+        source_cell = str(source_cell).strip().upper()
+        in_progress, _ = self._is_action_in_progress()
+        if in_progress:
+            return False
+
+        with self._lock:
+            if self.is_executing:
+                return False
+            if self._stop_latch.is_set():
+                self.last_status = "ABORTED"
+                return False
+            generation = self._abort_generation
+            self.is_executing = True
+            self.is_executing_since = time.monotonic()
+
+        src_coords = self.cell_to_screen_coords(source_cell, target_hwnd, calib, viewport_offset)
+        tgt_coords = self._roi_to_screen_coords(target_hwnd, target_roi, viewport_offset)
+        if not src_coords or not tgt_coords:
+            with self._lock:
+                self.is_executing = False
+                self.last_status = "COORDINATE_ERROR"
+            return False
+
+        if check_occlusion and (
+            not self.is_point_visible_on_window(src_coords[0], src_coords[1], target_hwnd)
+            or not self.is_point_visible_on_window(tgt_coords[0], tgt_coords[1], target_hwnd)
+        ):
+            with self._lock:
+                self.is_executing = False
+                self.last_status = "WINDOW_OBSCURED"
+            logger.warning("Auto-%s aborted: target window is obscured", action_name)
+            return False
+
+        stop_check = self._make_stop_check(target_hwnd, generation)
+
+        def _worker():
+            success = False
+            try:
+                if IS_WINDOWS:
+                    try:
+                        attach_windows_desktop_station()
+                    except Exception:
+                        pass
+                if self._abort_generation != generation or self._stop_latch.is_set():
+                    with self._lock:
+                        self.last_status = "ABORTED"
+                    return
+                logger.info("Executing %s: %s -> %s (%s -> %s)", action_name, source_cell, target_roi, src_coords, tgt_coords)
+                success = HumanMouseController.drag_and_drop(
+                    src_coords[0], src_coords[1], tgt_coords[0], tgt_coords[1], stop_check=stop_check
+                )
+                with self._lock:
+                    if success:
+                        self.total_barrel_feeds_executed += 1
+                        self.last_status = f"{action_name.upper()}_COMPLETED"
+                    else:
+                        self.last_status = "ABORTED"
+            except Exception as e:
+                with self._lock:
+                    self.last_status = f"ERROR: {e}"
+                logger.error("Error during %s: %s", action_name, e, exc_info=True)
+            finally:
+                self._finish_worker()
+                if on_completed:
+                    try:
+                        on_completed(success)
+                    except Exception:
+                        logger.exception("Error in on_completed callback for %s", action_name)
+
+        return self._launch_worker(_worker, f"AutoDragWorker_{action_name}")

@@ -852,3 +852,130 @@ def test_memory_board_source_is_active_truthfulness():
     # Empty board disables it (not in match)
     _inject(src, [], age=0.1, state="ready")
     assert src.is_active() is False
+
+
+def test_post_match_empty_board_does_not_leak_stale_dps_or_signals():
+    """When memory sees 0 units and state is not IN_MATCH, stale DPS/signals must not leak."""
+    src = _source("MEMORY")
+    _inject(src, [], age=0.1, state="ready")
+    src._rate = 3_600_000.0
+    src._rate_stamp = time.monotonic()
+    src._rate_hits = 12
+    src._signals_snapshot = MatchSignals(
+        mana=1500,
+        wave=5,
+        hero_ready=True,
+        stamp=time.monotonic(),
+    )
+    state = GameState(game_screen_state="UNKNOWN")
+
+    assert src.apply_to(state) is False
+    assert state.damage_rate is None
+    assert state.mana is None
+    assert state.hero_ability_ready is None
+
+
+
+def test_is_memory_ready_in_menu_and_skip_cells_zero_copy():
+    """In MEMORY mode with 0 units (lobby/menu), is_memory_ready is True so CV skips heavy cells."""
+    import numpy as np
+    from vision.board_detector import BoardDetector
+
+    src = _source("MEMORY")
+    src._running = True
+    _inject(src, [], age=0.1, state="ready")
+    assert src.is_active() is False
+    assert src.is_memory_ready() is True
+
+    # Even stale/error/CV must disable is_memory_ready
+    src.mode = "CV"
+    assert src.is_memory_ready() is False
+    src.mode = "AUTO"
+    assert src.is_memory_ready() is False
+    src.mode = "MEMORY"
+    src.state = "connecting"
+    assert src.is_memory_ready() is False
+
+    det = BoardDetector()
+    frame = np.zeros((1047, 607, 3), dtype=np.uint8)
+    t0 = time.perf_counter()
+    st, out_frame = det.process_frame(frame, frame_id=1, skip_cells=True)
+    dt_ms = (time.perf_counter() - t0) * 1000.0
+    assert out_frame is frame
+    assert dt_ms < 50.0
+    assert st.game_screen_state == "UNKNOWN"
+
+
+def test_aux_loops_skip_heap_sweeps_when_board_empty():
+    """With 0 units (lobby/menu), aux loops must not run expensive heap scans, while token resets still run."""
+    class _CountingDps(_FakeDps):
+        def __init__(self):
+            super().__init__()
+            self.snapshots = 0
+
+        def snapshot(self):
+            self.snapshots += 1
+            return super().snapshot()
+
+    src = _source("MEMORY")
+    src._running = True
+    src._last_units = []
+    src.units = 0
+
+    dps = _CountingDps()
+    src._dps = dps
+    src._signals = _TokenSequence([0x1000, 0x2000])
+    src._damage_loop(_TickStop(2), object(), dps)
+    assert dps.snapshots == 0
+    assert dps.invalidations == 1
+
+    feed = _FakeFeed(collect_every=True)
+    src._feed = feed
+    src._rate_token = 0x1000
+    src._signals = _TokenSequence([0x1000, 0x2000])
+    src._rate_loop(_TickStop(2), feed)
+    assert feed.collections == 0
+    assert feed.resets == 1
+
+    sampler = _FakeSampler(collect_every=True)
+    src._enemies = sampler
+    src._enemy_token = 0x1000
+    src._signals = _TokenSequence([0x1000, 0x2000])
+    src._enemy_loop(_TickStop(2), sampler)
+    assert sampler.collections == 0
+    assert sampler.resets == 1
+
+
+def test_ai_worker_does_not_hold_state_lock_while_idle():
+    """Idle AI worker sleeping on last_stable_state=None must not hold _state_lock across target_interval."""
+    import threading
+    from types import SimpleNamespace
+    from data.recorder import MatchRecorder
+
+    rec = MatchRecorder.__new__(MatchRecorder)
+    rec.config = SimpleNamespace(ai_fps=4)  # target_interval = 0.25s
+    rec.watchdog = SimpleNamespace(heartbeat=lambda _name: None)
+    rec._running = True
+    rec._paused = False
+    rec._ai_gen = 1
+    rec._state_lock = threading.RLock()
+    rec.diff_tracker = SimpleNamespace(last_stable_state=None)
+
+    stop_evt = threading.Event()
+    t = threading.Thread(target=rec._ai_worker, args=(1, stop_evt), daemon=True)
+    t.start()
+    try:
+        # Give _ai_worker time to enter stop_evt.wait(0.25)
+        time.sleep(0.05)
+        t0 = time.perf_counter()
+        acquired = rec._state_lock.acquire(timeout=0.05)
+        wait_sec = time.perf_counter() - t0
+        assert acquired is True
+        try:
+            assert wait_sec < 0.04
+        finally:
+            rec._state_lock.release()
+    finally:
+        rec._running = False
+        stop_evt.set()
+        t.join(timeout=1.0)

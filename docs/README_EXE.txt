@@ -1,6 +1,6 @@
-Rush Royale AI — запуск
+Rushcode — запуск
 
-1. Запускайте START_ASSISTANT.bat или RushRoyaleAI.exe из этой папки.
+1. Запускайте START_EXE.bat, START_ASSISTANT.bat или Rushcode.exe из этой папки.
 2. Не переносите один .exe отдельно: рядом с ним обязательно должна оставаться папка _internal.
 3. Для запуска из исходников используйте START_PYTHON.bat или команду: python main.py
 

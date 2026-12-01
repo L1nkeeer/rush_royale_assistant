@@ -21,6 +21,7 @@ import numpy as np
 from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QPixmap, QResizeEvent
 from PyQt6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDoubleSpinBox,
     QFrame,
@@ -35,7 +36,11 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.config import AssistantConfig
+from app.config import (
+    AssistantConfig,
+    BoardCalibration,
+    calibration_profile_key,
+)
 from ui.qt_image import bgr_to_qimage
 from ui.theme import install_dark_titlebar
 from vision.calibration import CalibrationSystem, ViewportROI
@@ -257,6 +262,32 @@ class CalibrationDialog(QDialog):
 
         calib = self.config.calibration
 
+        # 0. RESOLUTION PROFILES Group
+        prof_frame = QFrame()
+        prof_frame.setStyleSheet("background-color: #0C1621; border: 1px solid #1E3448; border-radius: 12px;")
+        prof_layout = QVBoxLayout(prof_frame)
+        prof_layout.setContentsMargins(6, 6, 6, 6)
+        prof_layout.setSpacing(4)
+        lbl_prof = QLabel("RESOLUTION PROFILES")
+        lbl_prof.setStyleSheet("font-size: 10px; font-weight: 800; color: #F1F3F5; letter-spacing: 0.5px;")
+        prof_layout.addWidget(lbl_prof)
+
+        prof_row = QHBoxLayout()
+        prof_row.setSpacing(6)
+        self.combo_calib_profiles = QComboBox()
+        self.combo_calib_profiles.setStyleSheet(
+            "QComboBox { background-color: #151920; border: 1px solid #303642; border-radius: 5px; color: #F1F3F5; font-size: 11px; padding: 4px 6px; }"
+        )
+        prof_row.addWidget(self.combo_calib_profiles, 1)
+        self.btn_apply_profile = QPushButton("Применить")
+        self.btn_apply_profile.clicked.connect(self._on_apply_profile_clicked)
+        prof_row.addWidget(self.btn_apply_profile)
+        self.btn_delete_profile = QPushButton("Удалить")
+        self.btn_delete_profile.clicked.connect(self._on_delete_profile_clicked)
+        prof_row.addWidget(self.btn_delete_profile)
+        prof_layout.addLayout(prof_row)
+        right_layout.addWidget(prof_frame)
+
         # 1. PLAYER BOARD Group
         self.grp_board, self.lbl_board_status, (self.spin_bx, self.spin_by, self.spin_bw, self.spin_bh) = (
             self._create_roi_group("PLAYER BOARD", calib.board_top_left_x, calib.board_top_left_y, calib.board_width, calib.board_height)
@@ -366,6 +397,72 @@ class CalibrationDialog(QDialog):
         # 58% Left, 42% Right ratio
         self.splitter.setSizes([670, 470])
         main_layout.addWidget(self.splitter)
+        self._refresh_profile_combo()
+
+    def _refresh_profile_combo(self, select_key: Optional[str] = None) -> None:
+        if not hasattr(self, "combo_calib_profiles"):
+            return
+        self.combo_calib_profiles.blockSignals(True)
+        self.combo_calib_profiles.clear()
+        profiles = getattr(self.config, "calibration_profiles", {}) or {}
+        if not profiles:
+            self.combo_calib_profiles.addItem("Нет сохранённых профилей", "")
+            self.btn_apply_profile.setEnabled(False)
+            self.btn_delete_profile.setEnabled(False)
+        else:
+            for k in sorted(profiles.keys()):
+                self.combo_calib_profiles.addItem(k, k)
+            self.btn_apply_profile.setEnabled(True)
+            self.btn_delete_profile.setEnabled(True)
+            if select_key:
+                idx = self.combo_calib_profiles.findData(select_key)
+                if idx >= 0:
+                    self.combo_calib_profiles.setCurrentIndex(idx)
+        self.combo_calib_profiles.blockSignals(False)
+
+    def _apply_calibration_to_spins(self, calib: BoardCalibration) -> None:
+        groups = [
+            ((self.spin_bx, self.spin_by, self.spin_bw, self.spin_bh),
+             (calib.board_top_left_x, calib.board_top_left_y, calib.board_width, calib.board_height)),
+            ((self.spin_mx, self.spin_my, self.spin_mw, self.spin_mh), calib.mana_roi),
+            ((self.spin_sx, self.spin_sy, self.spin_sw, self.spin_sh), calib.summon_roi),
+            ((self.spin_wx, self.spin_wy, self.spin_ww, self.spin_wh), calib.wave_roi),
+            ((self.spin_hx, self.spin_hy, self.spin_hw, self.spin_hh), calib.hero_roi),
+            ((self.spin_bsx, self.spin_bsy, self.spin_bsw, self.spin_bsh), calib.battle_spell_roi),
+            ((self.spin_dx, self.spin_dy, self.spin_dw, self.spin_dh), calib.deck_cards_roi),
+            ((self.spin_ex, self.spin_ey, self.spin_ew, self.spin_eh), calib.enemy_track_roi),
+        ]
+        for spins, vals in groups:
+            for sp, val in zip(spins, vals):
+                sp.blockSignals(True)
+                sp.setValue(float(val))
+                sp.blockSignals(False)
+        self._on_param_changed()
+
+    def _on_apply_profile_clicked(self) -> None:
+        key = self.combo_calib_profiles.currentData()
+        if not key:
+            return
+        profiles = getattr(self.config, "calibration_profiles", {}) or {}
+        raw = profiles.get(key)
+        if not isinstance(raw, dict):
+            return
+        calib = BoardCalibration.from_dict(raw)
+        self._apply_calibration_to_spins(calib)
+
+    def _on_delete_profile_clicked(self) -> None:
+        key = self.combo_calib_profiles.currentData()
+        if not key:
+            return
+        profiles = getattr(self.config, "calibration_profiles", None)
+        if isinstance(profiles, dict) and key in profiles:
+            profiles.pop(key, None)
+            if getattr(self.config, "save_on_close", True):
+                try:
+                    self.config.save()
+                except Exception:
+                    pass
+            self._refresh_profile_combo()
 
     def _create_roi_group(
         self, title: str, x: float, y: float, w: float, h: float
@@ -865,6 +962,16 @@ class CalibrationDialog(QDialog):
             # Update calibration system canonically
             self.calib_system.update_profile(calib)
 
+            saved_profile_key = ""
+            if self.current_frame is not None and getattr(self.current_frame, "size", 0) > 0:
+                fh, fw = self.current_frame.shape[:2]
+                saved_profile_key = calibration_profile_key(fw, fh)
+                if saved_profile_key:
+                    if not isinstance(getattr(self.config, "calibration_profiles", None), dict):
+                        self.config.calibration_profiles = {}
+                    self.config.calibration_profiles[saved_profile_key] = calib.to_dict()
+                    self._refresh_profile_combo(select_key=saved_profile_key)
+
             # Auto-save to config.json when allowed
             if getattr(self.config, "save_on_close", True):
                 self.config.save()
@@ -873,12 +980,14 @@ class CalibrationDialog(QDialog):
             self.calib_saved.emit(self.config.calibration)
 
             res_str = f"{self.current_frame.shape[1]}x{self.current_frame.shape[0]}" if self.current_frame is not None else "1920x1080"
+            prof_line = f"Profile Key: {saved_profile_key}\n" if saved_profile_key else ""
 
             QMessageBox.information(
                 self,
                 "CALIBRATION SAVED",
                 f"CALIBRATION SAVED\n\n"
                 f"Profile: WinRR.exe\n"
+                f"{prof_line}"
                 f"Resolution: {res_str}\n"
                 f"Geometry of all ROIs: OK\n"
                 f"(only size and viewport bounds are checked,\n"

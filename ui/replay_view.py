@@ -89,7 +89,7 @@ class ReplayDialog(QDialog):
         super().__init__(parent)
         install_dark_titlebar(self)
         self.db = database
-        self.setWindowTitle("Match Replay & Action Timeline")
+        self.setWindowTitle("Rushcode — Match Replay & Action Timeline")
         self.resize(880, 560)
         self.setMinimumSize(700, 440)
 

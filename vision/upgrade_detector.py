@@ -61,14 +61,18 @@ class UpgradeDetector:
                 comps.append((int(x), int(y), int(w), int(h), int(area)))
         if not comps:
             return None, 0.0
-        total_x1 = min(c[0] for c in comps)
-        total_x2 = max(c[0] + c[2] for c in comps)
-        total_area = sum(c[4] for c in comps)
+        # Ignore thin white card-frame slivers touching the left crop edge (x <= 3, w <= 6)
+        glyphs = [c for c in comps if not (c[0] <= 3 and c[2] <= 6)]
+        if not glyphs:
+            return None, 0.0
+        total_x1 = min(c[0] for c in glyphs)
+        total_x2 = max(c[0] + c[2] for c in glyphs)
+        total_area = sum(c[4] for c in glyphs)
         # Check MAX first.  Its right-most letter can otherwise look like the
         # narrow digit 1 and incorrectly reset a maxed card to level one.
-        if total_x2 - total_x1 >= 20 and total_area >= 70:
+        if total_x2 - total_x1 >= 20 and total_area >= 95:
             return 5, 0.90
-        digit = [c for c in comps if 17 <= c[0] <= 31 and c[2] <= 9 and c[3] >= 6]
+        digit = [c for c in glyphs if 12 <= c[0] <= 31 and c[2] <= 9 and c[3] >= 6]
         if digit:
             _, _, width, _, area = max(digit, key=lambda c: c[4])
             # Small resized previews may leave only 15–17 foreground pixels

@@ -1,0 +1,9 @@
+{
+  "deck_key": "dryad_genie_scrapper_summoner_sword",
+  "matches_count": 1,
+  "samples_count": 398,
+  "top1_acc": 0.927,
+  "top3_acc": 0.992,
+  "trained_at": "2026-11-30 02:06:02",
+  "backend": "torch_mlp"
+}

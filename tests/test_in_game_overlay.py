@@ -371,3 +371,169 @@ def test_in_game_overlay_renders_multiple_and_non_merge_recommendations(tmp_path
         overlay.close()
 
 
+def test_in_game_overlay_excludes_from_capture(monkeypatch, tmp_path):
+    """_setup_click_through applies WDA_EXCLUDEFROMCAPTURE so DXGI does not recursively capture the overlay."""
+    from types import SimpleNamespace
+    from ui import in_game_overlay as overlay_module
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(base_dir=tmp_path, data_dir=tmp_path / "data", in_game_overlay_enabled=True)
+    overlay = InGameTacticalOverlay(config=cfg)
+
+    calls = []
+    fake_user32 = SimpleNamespace(
+        SetWindowDisplayAffinity=lambda hwnd, aff: calls.append((hwnd, aff)) or 1
+    )
+    monkeypatch.setattr(overlay_module, "IS_WINDOWS", True)
+    monkeypatch.setattr(overlay_module, "_user32", fake_user32, raising=False)
+    monkeypatch.setattr(
+        overlay_module,
+        "win32gui",
+        SimpleNamespace(
+            GetWindowLong=lambda hwnd, idx: 0,
+            SetWindowLong=lambda hwnd, idx, val: 0,
+        ),
+        raising=False,
+    )
+    try:
+        overlay._setup_click_through()
+        assert len(calls) == 1
+        assert calls[0][1] == overlay_module.WDA_EXCLUDEFROMCAPTURE
+    finally:
+        overlay.close()
+
+
+def test_in_game_overlay_hides_match_hud_on_empty_or_non_match_board(tmp_path):
+    """Empty post-match board / non-IN_MATCH state must clear stale recs and hide match HUD."""
+    from PyQt6.QtGui import QImage
+    import numpy as np
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(base_dir=tmp_path, data_dir=tmp_path / "data", in_game_overlay_enabled=True)
+    overlay = InGameTacticalOverlay(config=cfg)
+    overlay.resize(583, 1000)
+
+    class Rec:
+        def __init__(self, action_type):
+            self.action_type = action_type
+            self.source_cell = ""
+            self.target_cell = ""
+            self.unit_type = ""
+
+    try:
+        empty_board = Board(rows=3, cols=5)
+        post_match_state = GameState(
+            game_screen_state="UNKNOWN",
+            board=empty_board,
+            mana=2500,
+            summon_cost=100,
+            hero_ability_ready=True,
+            upcoming_boss="WARLOCK",
+            boss_timer_sec=5.0,
+            opponent_mana=591,
+            opponent_hero_cooldown_sec=46.0,
+        )
+        overlay.update_tactical(
+            recommendation=Rec("SUMMON"),
+            state=post_match_state,
+            target_hwnd=12345,
+            recommendations=[Rec("SUMMON"), Rec("HERO_ABILITY")],
+        )
+        assert overlay._recommendations == []
+        assert overlay._recommendation is None
+
+        img = QImage(583, 1000, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        overlay.render(img)
+
+        ptr = img.constBits()
+        ptr.setsize(int(img.sizeInBytes()))
+        arr = np.frombuffer(ptr, dtype=np.uint8).reshape(1000, 583, 4)
+        # Bottom area (where HERO READY, +15, summon_rect, hero_rect live) must be completely clean
+        assert int(arr[700:, :, 3].max()) == 0
+        # Top-left spy HUD area must be completely clean
+        assert int(arr[:80, :220, 3].max()) == 0
+    finally:
+        overlay.close()
+
+
+def test_in_game_overlay_dpi_viewport_and_roi_alignment(tmp_path):
+    """Physical viewport_offset (0,0,pw,ph) must not mis-scale logical widget ROIs."""
+    from PyQt6.QtGui import QImage
+    import numpy as np
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(base_dir=tmp_path, data_dir=tmp_path / "data", in_game_overlay_enabled=True)
+    overlay = InGameTacticalOverlay(config=cfg)
+    overlay.resize(583, 1000)
+
+    try:
+        board = Board(rows=3, cols=5)
+        c = board.get_cell_by_label("A1")
+        c.unit_type = "witch"
+        c.rank = 1
+        c.occupied = True
+        state = GameState(
+            game_screen_state="IN_MATCH",
+            board=board,
+            mana=500,
+            summon_cost=100,
+            hero_ability_ready=True,
+            upcoming_boss="PUPPETEER",
+            opponent_mana=591,
+            opponent_hero_cooldown_sec=46.0,
+        )
+
+        # Simulate 150% DPI physical viewport_offset passed from capture/detector
+        overlay.update_tactical(
+            recommendation=None,
+            state=state,
+            target_hwnd=12345,
+            viewport_offset=(0, 0, 875, 1500),
+        )
+        hero_rect = overlay._roi_rect(583, 1000, "hero", (0.795, 0.908, 0.163, 0.083))
+        assert abs(hero_rect.x() - 0.795 * 583) < 2.0
+        assert abs(hero_rect.y() - 0.908 * 1000) < 2.0
+
+        img = QImage(583, 1000, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        overlay.render(img)
+        ptr = img.constBits()
+        ptr.setsize(int(img.sizeInBytes()))
+        arr = np.frombuffer(ptr, dtype=np.uint8).reshape(1000, 583, 4)
+        # HERO READY chip is anchored above hero_roi (bottom-right), NOT over left deck cards (x < 300)
+        assert int(arr[840:920, 420:, 3].max()) > 0
+        assert int(arr[840:900, 80:250, 3].max()) == 0
+    finally:
+        overlay.close()
+
+
+def test_preview_widget_clears_stale_tactical_overlay_post_match():
+    """GamePreviewWidget drops active recommendation and DPS when leaving IN_MATCH."""
+    import numpy as np
+    from types import SimpleNamespace
+    from ui.game_preview_widget import GamePreviewWidget
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    widget = GamePreviewWidget()
+    widget.resize(400, 700)
+    try:
+        frame = np.full((700, 400, 3), 80, dtype=np.uint8)
+        board = Board(rows=3, cols=5)
+        board.set_cell(0, "witch", rank=1)
+        live_state = GameState(game_screen_state="IN_MATCH", board=board, damage_rate=3_600_000.0)
+        rec = SimpleNamespace(action_type="MERGE", source_cell="A1", target_cell="A2", merge_kind="standard")
+
+        widget.set_frame(frame, state=live_state, fps=30.0, backend="DXGI", screen_state="IN_MATCH")
+        widget.set_active_recommendation(rec)
+        assert widget._active_recommendation is rec
+
+        empty_state = GameState(game_screen_state="UNKNOWN", board=Board(rows=3, cols=5), damage_rate=None)
+        widget.set_frame(frame, state=empty_state, fps=30.0, backend="DXGI", screen_state="UNKNOWN")
+        assert widget._active_recommendation is None
+        assert widget.screen_state_text == "UNKNOWN"
+    finally:
+        widget.close()
+
+
+

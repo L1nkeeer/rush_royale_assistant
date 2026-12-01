@@ -67,14 +67,15 @@ class CalibrationProfile:
     deck: ViewportROI = field(default_factory=lambda: ViewportROI(0.037, 0.897, 0.747, 0.095))
     track: ViewportROI = field(default_factory=lambda: ViewportROI(0.005, 0.584, 0.166, 0.242))
     summon: ViewportROI = field(default_factory=lambda: ViewportROI(0.525, 0.852, 0.11, 0.04))
-    battle_button: ViewportROI = field(default_factory=lambda: ViewportROI(0.32, 0.78, 0.40, 0.09))
-    results_continue: ViewportROI = field(default_factory=lambda: ViewportROI(0.30, 0.86, 0.40, 0.08))
-    coop_tab: ViewportROI = field(default_factory=lambda: ViewportROI(0.75, 0.75, 0.20, 0.11))
+    battle_button: ViewportROI = field(default_factory=lambda: ViewportROI(0.35, 0.77, 0.34, 0.07))
+    results_continue: ViewportROI = field(default_factory=lambda: ViewportROI(0.37, 0.932, 0.17, 0.036))
+    coop_tab: ViewportROI = field(default_factory=lambda: ViewportROI(0.76, 0.76, 0.18, 0.07))
     coop_chapter6: ViewportROI = field(default_factory=lambda: ViewportROI(0.20, 0.39, 0.60, 0.08))
     coop_endless: ViewportROI = field(default_factory=lambda: ViewportROI(0.20, 0.50, 0.60, 0.08))
-    coop_battle: ViewportROI = field(default_factory=lambda: ViewportROI(0.36, 0.66, 0.30, 0.06))
-    coop_random_partner: ViewportROI = field(default_factory=lambda: ViewportROI(0.52, 0.37, 0.36, 0.06))
-    results_popup_continue: ViewportROI = field(default_factory=lambda: ViewportROI(0.55, 0.54, 0.22, 0.07))
+    coop_battle: ViewportROI = field(default_factory=lambda: ViewportROI(0.38, 0.648, 0.24, 0.042))
+    coop_random_partner: ViewportROI = field(default_factory=lambda: ViewportROI(0.55, 0.378, 0.28, 0.044))
+    results_popup_continue: ViewportROI = field(default_factory=lambda: ViewportROI(0.55, 0.555, 0.22, 0.055))
+    event_barrel: ViewportROI = field(default_factory=lambda: ViewportROI(0.885, 0.675, 0.095, 0.068))
     rows: int = 3
     cols: int = 5
 
@@ -107,13 +108,13 @@ class CalibrationProfile:
         deck = to_roi(getattr(calib, "deck_cards_roi", None), (0.037, 0.897, 0.747, 0.095))
         track = to_roi(getattr(calib, "enemy_track_roi", None), (0.005, 0.584, 0.166, 0.242))
         battle_button = to_roi(
-            getattr(calib, "battle_button_roi", None), (0.32, 0.78, 0.40, 0.09)
+            getattr(calib, "battle_button_roi", None), (0.35, 0.77, 0.34, 0.07)
         )
         results_continue = to_roi(
-            getattr(calib, "results_continue_roi", None), (0.30, 0.86, 0.40, 0.08)
+            getattr(calib, "results_continue_roi", None), (0.37, 0.932, 0.17, 0.036)
         )
         coop_tab = to_roi(
-            getattr(calib, "coop_tab_roi", None), (0.75, 0.75, 0.20, 0.11)
+            getattr(calib, "coop_tab_roi", None), (0.76, 0.76, 0.18, 0.07)
         )
         coop_chapter6 = to_roi(
             getattr(calib, "coop_chapter6_roi", None), (0.20, 0.39, 0.60, 0.08)
@@ -122,13 +123,16 @@ class CalibrationProfile:
             getattr(calib, "coop_endless_roi", None), (0.20, 0.50, 0.60, 0.08)
         )
         coop_battle = to_roi(
-            getattr(calib, "coop_battle_roi", None), (0.36, 0.66, 0.30, 0.06)
+            getattr(calib, "coop_battle_roi", None), (0.38, 0.648, 0.24, 0.042)
         )
         coop_random_partner = to_roi(
-            getattr(calib, "coop_random_partner_roi", None), (0.52, 0.37, 0.36, 0.06)
+            getattr(calib, "coop_random_partner_roi", None), (0.55, 0.378, 0.28, 0.044)
         )
         results_popup_continue = to_roi(
-            getattr(calib, "results_popup_continue_roi", None), (0.55, 0.54, 0.22, 0.07)
+            getattr(calib, "results_popup_continue_roi", None), (0.55, 0.555, 0.22, 0.055)
+        )
+        event_barrel = to_roi(
+            getattr(calib, "event_barrel_roi", None), (0.885, 0.675, 0.095, 0.068)
         )
 
         return cls(
@@ -149,6 +153,7 @@ class CalibrationProfile:
             coop_battle=coop_battle,
             coop_random_partner=coop_random_partner,
             results_popup_continue=results_popup_continue,
+            event_barrel=event_barrel,
             rows=_grid_size(getattr(calib, "rows", 3), 3),
             cols=_grid_size(getattr(calib, "cols", 5), 5),
         )
@@ -337,6 +342,7 @@ class CalibrationSystem:
             coop_battle=_load_roi("coop_battle", defaults.coop_battle),
             coop_random_partner=_load_roi("coop_random_partner", defaults.coop_random_partner),
             results_popup_continue=_load_roi("results_popup_continue", defaults.results_popup_continue),
+            event_barrel=_load_roi("event_barrel", defaults.event_barrel),
             rows=_grid_size(data.get("rows", 3), 3),
             cols=_grid_size(data.get("cols", 5), 5),
         )

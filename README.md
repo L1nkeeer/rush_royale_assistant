@@ -37,7 +37,7 @@ python main.py
 - `python main.py --no-banner` — запуск без консольной 3D-анимации.
 - `python main.py --mock` — синтетический прогон интерфейса и пайплайна без запущенной игры.
 - `python main.py --window "Rush Royale" --interval 67 --auto-start --debug` — дополнительные CLI-флаги (`--interval` пересчитывается в `vision_fps`).
-- `START_EXE.bat` / `RushRoyaleAI.exe` / `START_ASSISTANT.bat` — запуск собранного исполняемого файла (конфигурация `onedir`-сборки PyInstaller лежит в `packaging/RushRoyaleAI.spec`, при наличии папки `dist/RushRoyaleAI/` батники подхватывают её автоматически).
+- `START_EXE.bat` / `Rushcode.exe` / `START_ASSISTANT.bat` — запуск собранного исполняемого файла (конфигурация `onedir`-сборки PyInstaller лежит в `packaging/Rushcode.spec`, при наличии папки `dist/Rushcode/` батники подхватывают её автоматически; чистая сборка для передачи другим пользователям запускается через `python tools/build_rushcode_exe.py`).
 
 ### Основные горячие клавиши
 
@@ -131,6 +131,6 @@ python -m pytest -o "addopts=" -q      # все тесты целиком
 | `tools/` | Диагностика памяти, сбор датасетов, обучение классификаторов и imitation-модели |
 | `tests/` | Автотесты (`pytest`: 74 `test_*.py`, включая 8 модулей с `pytest.mark.slow`) |
 | `docs/` | Документация (`README.md`, `PROJECT_STRUCTURE.md`, `MEMORY.md`, `MERGE_AI_PLAN.md`, `ASSET_BRIEF.md`, `BUG_AUDIT_2026-10-27.md`, `README_EXE.txt`) |
-| `packaging/` | Спецификация PyInstaller (`RushRoyaleAI.spec`, `qt_runtime_hook.py`) |
-| `RushRoyaleAI.exe`, `START_*.bat` | Собранный бинарник и батники запуска (`START_ASSISTANT.bat`, `START_EXE.bat`, `START_PYTHON.bat`) |
+| `packaging/` | Спецификация PyInstaller (`Rushcode.spec`, `qt_runtime_hook.py`) |
+| `Rushcode.exe`, `START_*.bat` | Собранный бинарник и батники запуска (`START_ASSISTANT.bat`, `START_EXE.bat`, `START_PYTHON.bat`) |
 | `debug/`, `reports/` | Runtime-логи (`assistant.log`, `assistant_crash.log`) и отчёты оценки (`reports/README.md`) |

@@ -1,5 +1,5 @@
 """
-Window Picker Dialog for Rush Royale Assistant.
+Window Picker Dialog for Rushcode.
 Allows manual and automatic selection of the target game window.
 Zero emoji characters throughout.
 """
@@ -32,7 +32,7 @@ class WindowPickerDialog(QDialog):
         self.selected_hwnd: Optional[int] = None
         self.selected_window_info: Optional[Dict[str, Any]] = None
 
-        self.setWindowTitle("Select Target Game Window")
+        self.setWindowTitle("Rushcode — Select Target Game Window")
         self.resize(780, 460)
         self.setModal(True)
 

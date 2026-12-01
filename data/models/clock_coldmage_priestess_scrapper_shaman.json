@@ -4,6 +4,6 @@
   "samples_count": 452,
   "top1_acc": 0.951,
   "top3_acc": 0.996,
-  "trained_at": "2026-11-26 18:39:09",
+  "trained_at": "2026-11-30 02:05:53",
   "backend": "torch_mlp"
 }

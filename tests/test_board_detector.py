@@ -120,3 +120,33 @@ def test_board_detector_skip_cells_mode():
     assert state.game_screen_state == "UNKNOWN"
     assert debug_frame is not None
     assert dt_ms < 10.0, f"Expected < 10.0 ms in skip_cells mode, got {dt_ms:.2f} ms"
+
+
+def test_board_detector_clears_occupied_by_history_on_static_empty_board():
+    """Post-match empty tile must never keep 90% confidence, stale rank, or stay frozen for 30 frames."""
+    import collections
+
+    calib = CalibrationSystem()
+    detector = BoardDetector(calib)
+    detector.mana_detector.last_confirmed_mana = 1200
+    detector.mana_detector.last_confirmed_time = 1e18
+
+    # Prime B3 with 2 occupied frames so occupancy_history has [True, True]
+    detector.verified_rank_cache["B3"] = (1, 1)
+    detector.occupancy_history["B3"] = collections.deque([True, True], maxlen=3)
+    detector.previous_cell_crops["B3"] = np.full((16, 16), 200, dtype=np.uint8)
+
+    # Now the board clears to a flat empty post-match frame
+    empty_frame = np.full((960, 540, 3), 90, dtype=np.uint8)
+    st1, _ = detector.process_frame(empty_frame, frame_id=2)
+    b3_1 = st1.board.get_cell_by_label("B3")
+    assert b3_1.occupied is True  # 2-of-3 history hold on first empty frame
+    assert b3_1.confidence == 0.0  # must NOT inherit EMPTY's 0.90 confidence
+    assert b3_1.rank == 0  # must NOT carry stale R1
+    assert st1.game_screen_state == "UNKNOWN"  # unconfirmed history hold cannot trigger IN_MATCH
+
+    # Next static empty frame must immediately resolve to EMPTY (not wait 30 frames)
+    st2, _ = detector.process_frame(empty_frame, frame_id=3)
+    b3_2 = st2.board.get_cell_by_label("B3")
+    assert b3_2.occupied is False
+    assert st2.game_screen_state == "UNKNOWN"

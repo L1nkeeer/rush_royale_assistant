@@ -1,5 +1,5 @@
 """
-3D Spinning Monochrome ASCII Skull Startup Animation for Rush Royale AI Assistant.
+3D Spinning Monochrome ASCII Skull Startup Animation for Rushcode.
 Plays 60 pre-rasterized Gouraud-shaded frames of a real 3D anatomical skull mesh
 matching the classic skull54.png monochrome hacker aesthetic.
 """
@@ -36,12 +36,12 @@ _CHAR_SHADE: Dict[str, int] = {
 
 SIDE_LOGO: List[str] = [
     "",
-    r"  ___ _   _ ___ _  _   ___  _____   ___   _    ___ ",
-    r" | _ \ | | / __| || | | _ \/ _ \ \ / /_\ | |  | __|",
-    r" |   / |_| \__ \ __ | |   / (_) \ V / _ \| |__| _| ",
-    r" |_|_\\___/|___/_||_| |_|_\\___/ |_/_/ \_\____|___|",
-    r" --------------------------------------------------",
-    r"  TACTICAL AI  //  MEMORY + RUST + ESP + LEARNER",
+    r"  ___ _   _ ___ _  _  ___ ___  ___  ___  ",
+    r" | _ \ | | / __| || |/ __/ _ \|   \| __| ",
+    r" |   / |_| \__ \ __ | (_| (_) | |) | _|  ",
+    r" |_|_\\___/|___/_||_|\___\___/|___/|___| ",
+    r" ----------------------------------------",
+    r"  RUSHCODE  //  MEMORY + RUST + ESP + AI ",
     "",
 ]
 

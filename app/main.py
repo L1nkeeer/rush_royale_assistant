@@ -1,5 +1,5 @@
 """
-Rush Royale AI Game Assistant - Main Application Entrypoint.
+Rushcode - Main Application Entrypoint.
 """
 
 from __future__ import annotations
@@ -92,7 +92,7 @@ def setup_logging(level: int = logging.INFO) -> None:
     except (PermissionError, OSError):
         import tempfile
 
-        debug_dir = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "RushRoyaleAI" / "debug"
+        debug_dir = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "Rushcode" / "debug"
         debug_dir.mkdir(parents=True, exist_ok=True)
 
     log_path = debug_dir / "assistant.log"
@@ -163,7 +163,7 @@ def interval_to_vision_fps(interval_ms: int) -> int:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Rush Royale AI Game Assistant")
+    parser = argparse.ArgumentParser(description="Rushcode Game Assistant")
     parser.add_argument(
         "--mock",
         action="store_true",
@@ -196,6 +196,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Disable animated startup skull banner",
     )
+    parser.add_argument(
+        "--legacy-ui",
+        action="store_true",
+        help="Use legacy PyQt6 widgets instead of Hybrid Rushcode UI",
+    )
     return parser.parse_args()
 
 
@@ -209,7 +214,7 @@ def main() -> int:
     setup_exception_hook()
 
     logger = logging.getLogger("Main")
-    logger.info("Initializing Rush Royale AI Game Assistant...")
+    logger.info("Initializing Rushcode...")
 
     config = AssistantConfig.load()
     if args.mock:
@@ -221,18 +226,28 @@ def main() -> int:
         config.target_window_title = args.window
     if args.interval:
         config.vision_fps = interval_to_vision_fps(args.interval)
+    if getattr(args, "legacy_ui", False):
+        config.use_hybrid_ui = False
+
+    if bool(getattr(config, "use_hybrid_ui", True)):
+        try:
+            from ui.hybrid_shell import register_hybrid_scheme
+
+            register_hybrid_scheme()
+        except Exception as exc:
+            logger.warning("Hybrid WebEngine scheme registration skipped: %s", exc)
 
     if sys.platform.startswith("win"):
         try:
             import ctypes
 
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("rushroyale.ai.assistant.v1")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("rushcode.app.v1")
         except Exception:
             pass
 
     app = QApplication(sys.argv)
-    app.setApplicationName("Rush Royale AI Assistant")
-    app.setOrganizationName("Antigravity")
+    app.setApplicationName("Rushcode")
+    app.setOrganizationName("Rushcode")
     app.setStyleSheet(DARK_STYLESHEET)
 
     from PyQt6.QtGui import QIcon

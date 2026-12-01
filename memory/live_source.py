@@ -96,6 +96,8 @@ class MemoryBoardSource:
         self._last_effective = "cv"
         self._signals: Optional[SignalReader] = None
         self._signals_snapshot: Optional[MatchSignals] = None
+        # Latched game-over banner (see the read loop); reset by set_match_hint.
+        self._match_over_latched = False
         self._dps = None
         self._damage: Dict[str, float] = {}
         self._damage_stamp = 0.0
@@ -120,8 +122,18 @@ class MemoryBoardSource:
         self._last_units: list = []
         self._hand = None
         self._hand_snapshot = None
+        self._match_hint_live: bool = False
 
         self.set_mode(mode)
+
+    def set_match_hint(self, live: bool) -> None:
+        """Signals whether CV saw a live in-match HUD (e.g. before first unit summon)."""
+        self._match_hint_live = bool(live)
+        if live:
+            # A new match's HUD erases the previous game-over latch so the
+            # recorder labels THIS match's result, not the last one's.
+            with self._lock:
+                self._match_over_latched = False
 
     # ------------------------------------------------------------------ mode
     def set_mode(self, mode: str) -> None:
@@ -343,12 +355,13 @@ class MemoryBoardSource:
                             elapsed = (time.perf_counter() - t0) * 1000.0
                             if stop_evt.is_set():
                                 return
+                            board_live = bool(units) or bool(self._match_hint_live)
                             # Non-blocking: reads the cached GameScreen, kicks off a
                             # background scan when the board is live and it has none.
                             signals = None
                             if self._signals is not None:
                                 try:
-                                    signals = self._signals.read(board_live=bool(units))
+                                    signals = self._signals.read(board_live=board_live)
                                 except Exception:
                                     logger.debug("match signals read failed", exc_info=True)
                             hand = None
@@ -362,7 +375,7 @@ class MemoryBoardSource:
                                         and self._signals.status().get("discovering")
                                     )
                                     hand = self._hand.read(
-                                        board_live=bool(units) and not signals_busy
+                                        board_live=board_live and not signals_busy
                                     )
                                 except Exception:
                                     logger.debug("hand read failed", exc_info=True)
@@ -377,6 +390,25 @@ class MemoryBoardSource:
                                 self.error = ""
                                 if signals is not None:
                                     self._signals_snapshot = signals
+                                    # The game-over banner is active for only
+                                    # the last seconds of a match; latch it so
+                                    # the recorder can label the result after
+                                    # the GameScreen is gone.
+                                    if signals.game_over:
+                                        self._match_over_latched = True
+                                elif not units and not self._match_hint_live:
+                                    # Match ended / board empty and GameScreen gone: drop stale
+                                    # match-end signals, DPS, and hand so post-match screens
+                                    # never display phantom stats from the finished battle.
+                                    self._signals_snapshot = None
+                                    self._hand_snapshot = None
+                                    self._rate = None
+                                    self._rate_stamp = 0.0
+                                    self._rate_hits = 0
+                                    self._enemy_hp = []
+                                    self._enemy_hp_total = None
+                                    self._enemy_hp_stamp = 0.0
+                                    self._enemy_hp_damage = 0.0
                                 if hand is not None:
                                     self._hand_snapshot = hand
                         except Exception as exc:  # process died mid-match
@@ -485,6 +517,20 @@ class MemoryBoardSource:
                     misses = 0
                 if token:
                     last_token = token
+                with self._lock:
+                    has_board = bool(self.units > 0 or self._last_units)
+                if not has_board:
+                    now = time.monotonic()
+                    if empty_since is None:
+                        empty_since = now
+                    with self._lock:
+                        self._damage = {}
+                        self._damage_stamp = 0.0
+                    if (now - empty_since) > 5.0 and not empty_reset:
+                        dps.invalidate()
+                        empty_reset = True
+                    stop_evt.wait(1.0)
+                    continue
                 rows = dps.snapshot()
                 if rows:
                     with self._lock:
@@ -570,8 +616,10 @@ class MemoryBoardSource:
                         self._rate_hits = 0
                 if token:
                     self._rate_token = token
+                with self._lock:
+                    has_board = bool(self.units > 0 or self._last_units)
                 now = time.monotonic()
-                if feed.needs_collection(now):
+                if has_board and feed.needs_collection(now):
                     # Never compete with a board/anchor sweep for the heap lock:
                     # one 8 GB pass at a time keeps the board loop responsive.
                     if self._discovering():
@@ -629,8 +677,10 @@ class MemoryBoardSource:
                         self._enemy_hp_damage = 0.0
                 if token:
                     self._enemy_token = token
+                with self._lock:
+                    has_board = bool(self.units > 0 or self._last_units)
                 now = time.monotonic()
-                if sampler.needs_collection(now):
+                if has_board and sampler.needs_collection(now):
                     if self._discovering():
                         stop_evt.wait(0.5)
                         continue
@@ -682,6 +732,13 @@ class MemoryBoardSource:
         return board
 
     # ------------------------------------------------------------------ access
+    def is_memory_ready(self) -> bool:
+        """True when memory mode is explicitly selected and connected/ready (even in menu with 0 units)."""
+        if not self._running:
+            return False
+        with self._lock:
+            return self.mode == "MEMORY" and self.state == "ready"
+
     def is_active(self) -> bool:
         """True when the memory source has a fresh, valid board ready right now."""
         if not self._running:
@@ -753,22 +810,27 @@ class MemoryBoardSource:
             hand = self._hand_snapshot
             if applied_board:
                 self._last_effective = "memory"
+            in_match_state = applied_board or (
+                str(getattr(state, "game_screen_state", "") or "").upper() == "IN_MATCH"
+            )
             fresh_damage = (
                 dict(self._damage)
-                if self._damage and (time.monotonic() - self._damage_stamp) <= DAMAGE_STALE_SEC
+                if in_match_state and self._damage and (time.monotonic() - self._damage_stamp) <= DAMAGE_STALE_SEC
                 else {}
             )
             # Board-wide rate: same freshness rule, separate field.  It is *not*
             # per pawn and must never end up in `state.pawn_damage`.
             fresh_rate = (
                 self._rate
-                if self._rate is not None
+                if in_match_state
+                and self._rate is not None
                 and (time.monotonic() - self._rate_stamp) <= RATE_STALE_SEC
                 else None
             )
             rate_hits = self._rate_hits if fresh_rate is not None else 0
             enemy_fresh = (
-                self._enemy_hp_total is not None
+                in_match_state
+                and self._enemy_hp_total is not None
                 and self._enemy_hp_stamp > 0
                 and (time.monotonic() - self._enemy_hp_stamp) <= ENEMY_STALE_SEC
             )
@@ -842,7 +904,7 @@ class MemoryBoardSource:
         # Mana and wave are exact numbers when the GameScreen is known: the CV
         # values come from OCR and cost a crop+recognise per frame.  Only a
         # fresh snapshot is applied — a stale one would fight the CV detector.
-        if snapshot is not None and snapshot.fresh():
+        if in_match_state and snapshot is not None and snapshot.fresh():
             if snapshot.mana is not None:
                 state.mana = int(snapshot.mana)
             if snapshot.wave is not None:
@@ -904,7 +966,7 @@ class MemoryBoardSource:
         # price is otherwise OCR'd off the button every frame.  A stale hand
         # would offer a unit that is no longer available, so it follows the same
         # freshness rule as mana.
-        if hand is not None and hand.fresh():
+        if in_match_state and hand is not None and hand.fresh():
             state.hand_units = list(hand.unit_slugs())
             state.can_spawn = hand.can_spawn
             if hand.spawn_cost is not None:
@@ -998,6 +1060,7 @@ class MemoryBoardSource:
             "state": state,
             "error": error,
             "units": units,
+            "match_over": self._match_over_latched,
             "read_ms": read_ms,
             "reads": reads,
             "effective": effective,

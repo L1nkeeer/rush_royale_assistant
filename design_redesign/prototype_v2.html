@@ -1,0 +1,3453 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rush Royale ИИ — Stealth Obsidian (v2)</title>
+<style>
+/* ==========================================================================
+   1. DESIGN TOKENS — Stealth Obsidian (Game-First Ultra-Minimalism, PyQt6)
+   ========================================================================== */
+:root {
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  --font-scale: 1;
+
+  /* Matte Obsidian Surfaces (solid by default, zero blur) */
+  --bg-canvas: #08090B;
+  --bg-strip: #101114;
+  --bg-surface: #16181D;
+  --bg-hover: #1E2128;
+  --bg-pressed: #0C0D10;
+
+  --bg-strip-active: var(--bg-strip);
+  --bg-surface-active: var(--bg-surface);
+
+  /* Quiet 1px Hairline Borders */
+  --bd-subtle: #1F2229;
+  --bd-default: #292D36;
+  --bd-strong: #3A3F4B;
+  --bd-focus: var(--acc-solid);
+
+  /* High-contrast Neutral Text */
+  --tx-primary: #ECEFF4;
+  --tx-secondary: #9BA3B0;
+  --tx-muted: #6C7483;
+  --tx-disabled: #464C57;
+
+  /* Dynamic Accent — Default: Obsidian (Graphite-Silver Stealth, WCAG AA) */
+  --acc-solid: #DCE1EB;
+  --acc-hover: #EEF1F7;
+  --acc-pressed: #C4CBD8;
+  --tx-on-acc: #08090B;
+  --acc-text: #D6DCE6;
+  --acc-subtle: #1B1E25;
+  --acc-border: #383E4C;
+
+  /* Fixed Semantic Accents (never rotate with Hue) */
+  --ok-solid: #147A50;
+  --ok-hover: #188C5C;
+  --ok-on: #FFFFFF;
+  --ok-subtle: #0E2219;
+  --ok-border: #1F5D42;
+  --ok-text: #5CE0A8;
+  --ok-dot: #34D399;
+
+  --warn-solid: #C98B22;
+  --warn-hover: #DA9A2E;
+  --warn-on: #08090B;
+  --warn-subtle: #231B0E;
+  --warn-border: #614616;
+  --warn-text: #F2C666;
+  --warn-dot: #F5B73B;
+
+  --err-solid: #B93142;
+  --err-hover: #CE3B4D;
+  --err-on: #FFFFFF;
+  --err-subtle: #251115;
+  --err-border: #6F2430;
+  --err-text: #F58B97;
+  --err-dot: #EF5364;
+
+  --info-solid: #256FA8;
+  --info-on: #FFFFFF;
+  --info-subtle: #0E1C28;
+  --info-border: #245075;
+  --info-text: #79C2FA;
+  --info-dot: #54B0F5;
+
+  /* ESP Tactical Colors */
+  --esp-dryad: #10B981;
+  --esp-harlequin: #A855F7;
+  --esp-scrapper: #EC4899;
+  --esp-shaman: #F59E0B;
+  --esp-dodge: #EF4444;
+
+  /* Radii */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-pill: 999px;
+
+  /* Density (Default: Ultra-compact) */
+  --pad-panel: 10px;
+  --btn-py: 4px;
+  --btn-px: 8px;
+  --row-h: 24px;
+  --gap: 6px;
+
+  /* Type Scale */
+  --fs-2xs: calc(10px * var(--font-scale));
+  --fs-xs: calc(11px * var(--font-scale));
+  --fs-sm: calc(12px * var(--font-scale));
+  --fs-md: calc(13px * var(--font-scale));
+  --fs-lg: calc(15px * var(--font-scale));
+
+  /* MainWindow Chrome Geometry */
+  --topbar-h: 36px;
+  --dock-h: 48px;
+  --inspector-w: 300px;
+}
+
+body.density-normal {
+  --pad-panel: 14px;
+  --btn-py: 6px;
+  --btn-px: 10px;
+  --row-h: 28px;
+  --gap: 8px;
+}
+
+/* ==========================================================================
+   2. BASE & BROWSER SURFACES
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%;
+  background: #050608;
+  color: var(--tx-primary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+  line-height: 1.38;
+  -webkit-font-smoothing: antialiased;
+  caret-color: var(--acc-text);
+  overflow-x: hidden;
+}
+
+::selection { background: var(--acc-subtle); color: var(--tx-primary); }
+:focus-visible { outline: 1px solid var(--bd-focus); outline-offset: 1px; }
+
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--bd-default); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--bd-strong); }
+
+.mono, .tabular { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+svg.ic {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+svg.ic-xs { width: 12px; height: 12px; }
+svg.ic-lg { width: 18px; height: 18px; }
+
+/* ==========================================================================
+   3. PROTOTYPE HARNESS BAR (2 slim rows, ~62px total)
+   ========================================================================== */
+.proto-bar {
+  position: sticky;
+  top: 0;
+  z-index: 900;
+  background: #06070A;
+  border-bottom: 1px solid #1A1D24;
+  padding: 4px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.proto-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.proto-row::-webkit-scrollbar { display: none; }
+
+.proto-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #D2D8E3;
+  padding-right: 7px;
+  border-right: 1px solid #1E222B;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.proto-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #14161C;
+  border: 1px solid #262A34;
+  color: #9BA3B0;
+}
+.proto-grp {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.proto-lbl {
+  font-size: 10px;
+  font-weight: 600;
+  color: #6C7483;
+  white-space: nowrap;
+}
+.proto-seg {
+  display: inline-flex;
+  background: #0E1014;
+  border: 1px solid #1F222A;
+  border-radius: 5px;
+  padding: 1px;
+  gap: 1px;
+}
+.proto-seg button {
+  border: none;
+  background: transparent;
+  color: #8E97A6;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.proto-seg button:hover { color: #ECEFF4; background: #191C23; }
+.proto-seg button.active { background: var(--acc-solid); color: var(--tx-on-acc); }
+
+.proto-pill {
+  border: 1px solid #1F222A;
+  background: #0E1014;
+  color: #8E97A6;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.proto-pill:hover { background: #181B22; color: #ECEFF4; border-color: #2E3340; }
+.proto-pill.active { background: var(--acc-subtle); border-color: var(--acc-border); color: var(--acc-text); }
+.proto-pill.st-ok.active { background: var(--ok-subtle); border-color: var(--ok-border); color: var(--ok-text); }
+.proto-pill.st-warn.active { background: var(--warn-subtle); border-color: var(--warn-border); color: var(--warn-text); }
+.proto-pill.st-err.active { background: var(--err-subtle); border-color: var(--err-border); color: var(--err-text); }
+
+.proto-range-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: #0E1014;
+  border: 1px solid #1F222A;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 10px;
+  color: #8E97A6;
+  flex-shrink: 0;
+}
+.proto-range-box input[type="range"] { width: 34px; accent-color: var(--acc-solid); cursor: pointer; }
+.proto-dot-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--acc-solid);
+  border: 1px solid rgba(255,255,255,0.22);
+}
+
+/* ==========================================================================
+   4. STAGE & WINDOW FRAME
+   ========================================================================== */
+.stage {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: calc(100vh - 64px);
+}
+.screen-pane { display: none; width: 100%; justify-content: center; }
+.screen-pane.active { display: flex; }
+
+.app-window {
+  width: 1280px;
+  height: min(720px, calc(100vh - 78px));
+  min-height: 580px;
+  max-width: 100%;
+  background: var(--bg-canvas);
+  border: 1px solid var(--bd-strong);
+  border-radius: var(--r-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+.app-window.vp-1000 { width: 1000px; height: min(650px, calc(100vh - 78px)); min-height: 540px; --inspector-w: 280px; }
+.app-window.vp-1280 { width: 1280px; height: min(720px, calc(100vh - 78px)); min-height: 580px; --inspector-w: 300px; }
+.app-window.vp-1440 { width: 1440px; height: min(840px, calc(100vh - 78px)); min-height: 620px; --inspector-w: 320px; }
+.app-window.vp-fluid { width: 100%; height: calc(100vh - 78px); min-height: 580px; --inspector-w: 300px; }
+
+/* Optional background poster layer (OFF by default, NO blur) */
+.poster-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: none;
+  z-index: 0;
+  background:
+    radial-gradient(circle at 20% 25%, color-mix(in srgb, var(--acc-solid) 20%, transparent), transparent 52%),
+    radial-gradient(circle at 80% 75%, rgba(20, 122, 80, 0.14), transparent 52%),
+    linear-gradient(145deg, #07080C 0%, #0E1119 55%, #08090B 100%);
+  opacity: 0.55;
+}
+body.poster-on .poster-bg { display: block; }
+.app-window > *:not(.poster-bg) { position: relative; z-index: 1; }
+
+/* ==========================================================================
+   5. SHARED PRIMITIVES (Flat, Hairline, 0 Neon Shadow)
+   ========================================================================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.15;
+  padding: var(--btn-py) var(--btn-px);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--bd-default);
+  background: var(--bg-surface);
+  color: var(--tx-primary);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  transition: background 90ms ease, border-color 90ms ease, color 90ms ease;
+}
+.btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--bd-strong); }
+.btn:active:not(:disabled) { background: var(--bg-pressed); }
+.btn:disabled { background: var(--bg-strip); border-color: var(--bd-subtle); color: var(--tx-disabled); cursor: not-allowed; }
+.btn-xs { font-size: var(--fs-2xs); padding: 3px 6px; }
+.btn-icon { width: 26px; height: 26px; padding: 0; }
+
+.btn-primary { background: var(--acc-solid); border-color: var(--acc-solid); color: var(--tx-on-acc); }
+.btn-primary:hover:not(:disabled) { background: var(--acc-hover); border-color: var(--acc-hover); }
+
+.btn-acc { background: var(--acc-subtle); border-color: var(--acc-border); color: var(--acc-text); }
+.btn-acc:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--acc-text); color: var(--tx-primary); }
+
+.btn-ok { background: var(--ok-solid); border-color: var(--ok-solid); color: var(--ok-on); }
+.btn-ok:hover:not(:disabled) { background: var(--ok-hover); border-color: var(--ok-hover); }
+
+.btn-ok-soft { background: var(--ok-subtle); border-color: var(--ok-border); color: var(--ok-text); }
+.btn-ok-soft:hover:not(:disabled) { background: var(--ok-solid); border-color: var(--ok-solid); color: var(--ok-on); }
+
+.btn-warn { background: var(--warn-subtle); border-color: var(--warn-border); color: var(--warn-text); }
+.btn-warn:hover:not(:disabled), .btn-warn.active { background: var(--warn-solid); border-color: var(--warn-solid); color: var(--warn-on); }
+
+.btn-err { background: var(--err-subtle); border-color: var(--err-border); color: var(--err-text); }
+.btn-err:hover:not(:disabled) { background: var(--err-solid); border-color: var(--err-solid); color: var(--err-on); }
+.btn-err-solid { background: var(--err-solid); border-color: var(--err-solid); color: var(--err-on); }
+.btn-err-solid:hover:not(:disabled) { background: var(--err-hover); border-color: var(--err-hover); }
+
+.btn-ghost { background: transparent; border-color: transparent; color: var(--tx-secondary); }
+.btn-ghost:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--bd-subtle); color: var(--tx-primary); }
+.btn-ghost.active { background: var(--acc-subtle); border-color: var(--acc-border); color: var(--acc-text); }
+
+/* Toggle Pill (1-click dock switches) */
+.pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--bd-subtle);
+  background: var(--bg-canvas);
+  color: var(--tx-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 90ms ease, border-color 90ms ease, color 90ms ease;
+}
+.pill-toggle:hover { border-color: var(--bd-default); color: var(--tx-primary); }
+.pill-toggle.on {
+  background: var(--acc-subtle);
+  border-color: var(--acc-border);
+  color: var(--tx-primary);
+}
+.pill-toggle.on-ok {
+  background: var(--ok-subtle);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+/* Segmented Control */
+.seg {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-canvas);
+  border: 1px solid var(--bd-subtle);
+  border-radius: var(--r-sm);
+  padding: 2px;
+  gap: 1px;
+}
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--tx-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg-btn:hover { color: var(--tx-primary); }
+.seg-btn.active { background: var(--bg-hover); color: var(--tx-primary); }
+.seg-btn.active-danger { background: var(--err-solid); color: var(--err-on); }
+
+/* Inputs & Selects */
+.input, .select {
+  width: 100%;
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  color: var(--tx-primary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--bd-default);
+  border-radius: var(--r-sm);
+  padding: 4px 8px;
+  outline: none;
+}
+.select { cursor: pointer; }
+.input:hover, .select:hover { border-color: var(--bd-strong); }
+.input:focus, .select:focus { border-color: var(--bd-focus); }
+
+/* Switch */
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  cursor: pointer;
+  user-select: none;
+}
+.toggle-lbl { font-size: var(--fs-xs); color: var(--tx-primary); font-weight: 500; }
+.toggle-sub { font-size: var(--fs-2xs); color: var(--tx-muted); margin-top: 1px; }
+.sw { position: relative; width: 30px; height: 16px; flex-shrink: 0; }
+.sw input { opacity: 0; width: 0; height: 0; position: absolute; }
+.sw-track {
+  position: absolute; inset: 0;
+  background: var(--bg-canvas);
+  border: 1px solid var(--bd-strong);
+  border-radius: var(--r-pill);
+  transition: background 110ms ease, border-color 110ms ease;
+}
+.sw-track::after {
+  content: "";
+  position: absolute; top: 2px; left: 2px;
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--tx-secondary);
+  transition: transform 110ms ease, background 110ms ease;
+}
+.sw input:checked + .sw-track { background: var(--acc-solid); border-color: var(--acc-solid); }
+.sw input:checked + .sw-track::after { transform: translateX(14px); background: var(--tx-on-acc); }
+
+.dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; background: var(--tx-muted); }
+.dot-ok { background: var(--ok-dot); }
+.dot-warn { background: var(--warn-dot); }
+.dot-err { background: var(--err-dot); }
+.dot-info { background: var(--info-dot); }
+.dot-acc { background: var(--acc-text); }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--bd-subtle);
+  background: var(--bg-surface);
+  color: var(--tx-secondary);
+  white-space: nowrap;
+}
+.badge-ok { background: var(--ok-subtle); border-color: var(--ok-border); color: var(--ok-text); }
+.badge-warn { background: var(--warn-subtle); border-color: var(--warn-border); color: var(--warn-text); }
+.badge-err { background: var(--err-subtle); border-color: var(--err-border); color: var(--err-text); }
+.badge-info { background: var(--info-subtle); border-color: var(--info-border); color: var(--info-text); }
+.badge-acc { background: var(--acc-subtle); border-color: var(--acc-border); color: var(--acc-text); }
+
+kbd {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--bd-default);
+  color: var(--tx-secondary);
+}
+
+input[type="range"].pro-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 3px;
+  background: var(--bd-default);
+  border-radius: 2px;
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"].pro-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: var(--acc-solid);
+  border: 2px solid var(--bg-strip);
+  cursor: pointer;
+}
+
+.section-block {
+  padding: var(--pad-panel) 0;
+  border-bottom: 1px solid var(--bd-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+.section-block:first-child { padding-top: 2px; }
+.section-block:last-child { border-bottom: none; padding-bottom: 2px; }
+.section-head {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--tx-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.kv-list { display: flex; flex-direction: column; gap: 3px; }
+.kv-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-xs); min-height: 20px; }
+.kv-k { color: var(--tx-muted); }
+.kv-v { color: var(--tx-primary); font-weight: 600; text-align: right; }
+
+/* ==========================================================================
+   6. TOP MONO-STRIP (36px)
+   ========================================================================== */
+.top-strip {
+  height: var(--topbar-h);
+  min-height: var(--topbar-h);
+  background: var(--bg-strip-active);
+  border-bottom: 1px solid var(--bd-subtle);
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 30;
+}
+.ts-left, .ts-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+.brand-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--tx-primary);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.brand-gem {
+  width: 18px; height: 18px;
+  border-radius: 4px;
+  background: var(--acc-subtle);
+  border: 1px solid var(--acc-border);
+  color: var(--acc-text);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+
+/* Pipeline Trigger + Popover */
+.pop-anchor { position: relative; display: inline-flex; }
+.pipe-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--bd-subtle);
+  background: var(--bg-surface);
+  color: var(--tx-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pipe-btn:hover { border-color: var(--bd-default); color: var(--tx-primary); }
+
+.popover {
+  display: none;
+  position: absolute;
+  min-width: 256px;
+  background: var(--bg-surface);
+  border: 1px solid var(--bd-strong);
+  border-radius: var(--r-md);
+  padding: 10px;
+  z-index: 250;
+  box-shadow: 0 12px 32px rgba(0,0,0,0.65);
+}
+.popover.open { display: block; }
+.popover.down { top: calc(100% + 6px); left: 0; }
+.popover.up { bottom: calc(100% + 8px); right: 0; }
+.popover.up-left { bottom: calc(100% + 8px); left: 0; }
+
+.pipe-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 4px 0;
+  border-top: 1px solid var(--bd-subtle);
+  font-size: var(--fs-xs);
+}
+
+/* Single Horizontal Monospace Telemetry Strip (Center of Top Strip) */
+.telemetry-strip {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-2xs);
+  color: var(--tx-secondary);
+  white-space: nowrap;
+}
+.tel-item { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
+.tel-val { color: var(--tx-primary); font-weight: 700; }
+.tel-sep { color: var(--bd-strong); user-select: none; flex-shrink: 0; }
+.tel-opp {
+  padding: 1px 5px;
+  border-radius: var(--r-xs);
+  background: var(--bg-surface);
+  border: 1px solid var(--bd-subtle);
+  font-size: var(--fs-2xs);
+  color: var(--tx-muted);
+  flex-shrink: 0;
+}
+
+.win-ctrls {
+  display: inline-flex; align-items: center; gap: 1px;
+  margin-left: 2px; padding-left: 6px;
+  border-left: 1px solid var(--bd-subtle);
+}
+.win-btn {
+  width: 24px; height: 24px;
+  border: none; background: transparent;
+  color: var(--tx-muted); border-radius: 4px;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+.win-btn:hover { background: var(--bg-hover); color: var(--tx-primary); }
+.win-btn.close:hover { background: var(--err-solid); color: #FFFFFF; }
+
+/* Responsive Narrow 1000x650 adjustments */
+.app-window.vp-1000 .hide-1000 { display: none; }
+.app-window.vp-1000 .telemetry-strip { gap: 5px; font-size: var(--fs-2xs); }
+.app-window.vp-1000 .dock-bar { gap: 4px; padding: 0 6px; }
+.app-window.vp-1000 .pill-toggle { padding: 0 6px; font-size: var(--fs-2xs); }
+.app-window.vp-1000 .seg-btn { padding: 3px 6px; font-size: var(--fs-2xs); }
+
+/* ==========================================================================
+   7. CENTER GAME-FIRST WORKSPACE + SLIDE-OVER INSPECTOR DRAWER
+   ========================================================================== */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+.game-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-canvas);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 14px 44px;
+  overflow: hidden;
+}
+body.poster-on .game-stage { background: transparent; }
+
+/* Subtle Corner HUD Chips */
+.stage-corners {
+  position: absolute;
+  top: 8px; left: 10px; right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 6;
+}
+.corner-chip {
+  background: rgba(16, 17, 20, 0.90);
+  border: 1px solid var(--bd-subtle);
+  border-radius: var(--r-xs);
+  padding: 2px 7px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  color: var(--tx-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.corner-chip.rec { border-color: var(--err-border); color: var(--err-text); }
+.corner-chip.pause { border-color: var(--warn-border); color: var(--warn-text); }
+.corner-chip.auto { border-color: var(--err-border); color: var(--err-text); background: var(--err-subtle); }
+.corner-chip.farm { border-color: var(--ok-border); color: var(--ok-text); }
+
+/* Thin Top Alert Banner (ONLY in Autopilot or High Danger) */
+.stage-alert {
+  display: none;
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  background: var(--err-subtle);
+  border: 1px solid var(--err-border);
+  border-radius: var(--r-sm);
+  padding: 3px 10px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--err-text);
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.stage-alert.visible { display: inline-flex; }
+
+/* Minimalist Empty State */
+.empty-box {
+  max-width: 340px;
+  text-align: center;
+  padding: 22px 20px;
+  background: var(--bg-strip-active);
+  border: 1px solid var(--bd-subtle);
+  border-radius: var(--r-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.empty-ic {
+  width: 40px; height: 40px;
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--bd-default);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--tx-secondary);
+}
+.empty-ic.err { background: var(--err-subtle); border-color: var(--err-border); color: var(--err-text); }
+
+/* Live Game Canvas (fills stage cleanly, leaves space for bottom AI pill) */
+.live-canvas {
+  width: min(100%, 440px);
+  height: 100%;
+  max-height: 550px;
+  min-height: 0;
+  background: #0D1017;
+  border: 1px solid var(--bd-default);
+  border-radius: var(--r-md);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Floating AI Best Move Pill below the board (never overlaps 3x5) */
+.ai-move-pill {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--bd-default);
+  color: var(--tx-primary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 100ms ease, background 100ms ease;
+}
+.ai-move-pill:hover { border-color: var(--acc-border); background: var(--bg-hover); }
+.ai-move-pill.urgent { background: var(--err-subtle); border-color: var(--err-border); color: var(--err-text); }
+.ai-move-pill.muted { color: var(--tx-muted); }
+
+/* Zen Micro-Pill (ONLY in Дзен view mode) */
+.zen-pill {
+  display: none;
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--r-pill);
+  background: var(--bg-strip);
+  border: 1px solid var(--bd-strong);
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.6);
+}
+
+/* Right Slide-Over Inspector Drawer (300px, hidden in Фокус & Дзен) */
+.inspector-drawer {
+  display: none;
+  width: var(--inspector-w);
+  min-width: var(--inspector-w);
+  max-width: var(--inspector-w);
+  background: var(--bg-strip-active);
+  border-left: 1px solid var(--bd-subtle);
+  flex-direction: column;
+  overflow: hidden;
+}
+.app-window.view-inspector .inspector-drawer { display: flex; }
+
+/* Zen mode hides top strip + bottom dock + inspector + AI pill -> 96% pure game */
+.app-window.view-zen .top-strip,
+.app-window.view-zen .dock-bar,
+.app-window.view-zen .inspector-drawer,
+.app-window.view-zen .ai-move-pill { display: none; }
+.app-window.view-zen .game-stage { padding: 10px 14px 50px; }
+.app-window.view-zen .zen-pill { display: inline-flex; }
+
+.insp-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--bd-subtle);
+}
+.itab-btn {
+  flex: 1;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tx-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  padding: 4px 6px;
+  border-radius: var(--r-xs);
+  cursor: pointer;
+}
+.itab-btn:hover { color: var(--tx-primary); background: var(--bg-surface); }
+.itab-btn.active { background: var(--bg-surface); border-color: var(--bd-default); color: var(--tx-primary); }
+
+.insp-pane {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 12px;
+  flex-direction: column;
+}
+.insp-pane.active { display: flex; }
+
+.move-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--bd-default);
+}
+.move-code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: var(--acc-text);
+  background: var(--bg-canvas);
+  border: 1px solid var(--bd-default);
+  padding: 2px 7px;
+  border-radius: var(--r-xs);
+  white-space: nowrap;
+}
+.bullet-list { list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-xs); color: var(--tx-secondary); }
+.bullet-list li { display: flex; gap: 6px; align-items: flex-start; }
+.bullet-list li::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--acc-text); margin-top: 6px; flex-shrink: 0; }
+
+.feed-list { display: flex; flex-direction: column; gap: 3px; }
+.feed-item {
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--r-xs);
+  background: var(--bg-surface);
+  font-size: var(--fs-xs);
+}
+.feed-time { font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--tx-muted); flex-shrink: 0; }
+.feed-txt { color: var(--tx-primary); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pro-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+.pro-table th {
+  text-align: left; font-size: var(--fs-2xs); font-weight: 700; color: var(--tx-muted);
+  padding: 4px 5px; border-bottom: 1px solid var(--bd-default); background: var(--bg-strip);
+  position: sticky; top: 0;
+}
+.pro-table td {
+  padding: 0 5px; height: var(--row-h);
+  border-bottom: 1px solid var(--bd-subtle);
+  color: var(--tx-primary); white-space: nowrap;
+}
+.pro-table tbody tr { cursor: pointer; }
+.pro-table tbody tr:hover { background: var(--bg-hover); }
+.pro-table tbody tr.selected { background: var(--acc-subtle); }
+
+/* ==========================================================================
+   8. BOTTOM CONTROL & AUTOMATION DOCK (48px — replaces old 288px sidebar!)
+   ========================================================================== */
+.dock-bar {
+  height: var(--dock-h);
+  min-height: var(--dock-h);
+  background: var(--bg-strip-active);
+  border-top: 1px solid var(--bd-subtle);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 30;
+}
+.dock-group { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.dock-sep { width: 1px; height: 22px; background: var(--bd-subtle); flex-shrink: 0; }
+
+.farm-split {
+  display: inline-flex;
+  align-items: center;
+}
+.farm-split .pill-toggle { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: none; }
+.farm-gear {
+  height: 28px;
+  width: 24px;
+  border: 1px solid var(--bd-subtle);
+  border-top-right-radius: var(--r-sm);
+  border-bottom-right-radius: var(--r-sm);
+  background: var(--bg-canvas);
+  color: var(--tx-secondary);
+  cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.farm-gear:hover { border-color: var(--bd-default); color: var(--tx-primary); background: var(--bg-hover); }
+
+.deck-select-dock {
+  width: auto;
+  max-width: 122px;
+  height: 28px;
+  padding: 0 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  background: var(--bg-canvas);
+  border-color: var(--bd-subtle);
+}
+
+/* ==========================================================================
+   9. GAME BOARD ARENA & EXACT 500x300 SVG LAYER (Shared Preview & ESP)
+   ========================================================================== */
+.rr-arena {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 8px 10px;
+  background: linear-gradient(180deg, #121622 0%, #0D1018 48%, #0A0C12 100%);
+}
+.rr-boss-bar {
+  background: rgba(8, 9, 11, 0.88);
+  border: 1px solid #242936;
+  border-radius: 5px;
+  padding: 5px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.rr-hp-track { height: 5px; background: #1A1E27; border-radius: 3px; overflow: hidden; }
+.rr-hp-fill { height: 100%; background: #B93142; border-radius: 3px; }
+.rr-track-lane {
+  height: 32px;
+  border: 1px dashed #242A39;
+  border-radius: 5px;
+  background: #0B0E15;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 9px;
+  flex-shrink: 0;
+}
+.rr-board-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 5 / 3;
+  flex-shrink: 0;
+}
+.rr-board-grid {
+  width: 100%; height: 100%;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 4px;
+  position: relative;
+}
+.rr-cell {
+  background: #141925;
+  border: 1px solid #242B3C;
+  border-radius: 5px;
+  position: relative;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden;
+}
+.rr-cell.empty { background: #0E121B; border-color: #1B202D; }
+.rr-pawn {
+  width: 28px; height: 28px;
+  border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 800; color: #FFFFFF;
+  border: 1px solid rgba(255,255,255,0.22);
+}
+.rr-rank {
+  position: absolute; top: 2px; left: 3px;
+  font-family: var(--font-mono); font-size: 8.5px; font-weight: 700;
+  color: #E2E8F0; background: rgba(8,9,11,0.82);
+  padding: 0 3px; border-radius: 3px; z-index: 2;
+}
+.rr-bottom {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 1fr;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.rr-pad {
+  height: 40px;
+  border-radius: 6px;
+  background: #131722;
+  border: 1px solid #242B3B;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; color: #C2CDDD;
+  position: relative;
+}
+.esp-board-svg {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  pointer-events: none; z-index: 8; overflow: visible;
+}
+@keyframes espDashFlow { from { stroke-dashoffset: 34; } to { stroke-dashoffset: 0; } }
+.esp-pulse-line { animation: espDashFlow 0.85s linear infinite; }
+
+/* ==========================================================================
+   10. SCREEN 2: MINI-HUD (34px Ultra-Thin Draggable Bar)
+   ========================================================================== */
+.hud-wrap { width: 100%; max-width: 1080px; display: flex; flex-direction: column; gap: 12px; }
+.hud-stage {
+  height: 360px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--bd-default);
+  background: radial-gradient(circle at 28% 35%, #121620 0%, #0A0C11 60%, #07080B 100%);
+  position: relative;
+  overflow: hidden;
+}
+.mini-hud-bar {
+  position: absolute;
+  top: 40px; left: 50%; transform: translateX(-50%);
+  height: 34px;
+  background: rgba(16, 17, 20, 0.96);
+  border: 1px solid var(--bd-strong);
+  border-radius: var(--r-pill);
+  padding: 0 6px 0 10px;
+  display: inline-flex; align-items: center; gap: 8px;
+  cursor: grab; user-select: none; white-space: nowrap;
+  box-shadow: 0 10px 28px rgba(0,0,0,0.6);
+}
+.mini-hud-bar:active { cursor: grabbing; }
+.mh-sep { width: 1px; height: 14px; background: var(--bd-default); }
+.mh-item { font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700; color: var(--tx-primary); }
+
+/* ==========================================================================
+   11. SCREEN 3: SETTINGS (840x620, Left Nav, Flat Minimalist Sections)
+   ========================================================================== */
+.settings-win {
+  width: 840px; max-width: 100%;
+  height: min(620px, calc(100vh - 82px));
+  min-height: 490px;
+  background: var(--bg-strip);
+  border: 1px solid var(--bd-strong);
+  border-radius: var(--r-lg);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.settings-head {
+  height: 44px; padding: 0 16px;
+  border-bottom: 1px solid var(--bd-subtle);
+  display: flex; align-items: center; justify-content: space-between;
+  flex-shrink: 0;
+}
+.settings-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.settings-nav {
+  width: 186px; min-width: 186px;
+  border-right: 1px solid var(--bd-subtle);
+  background: var(--bg-canvas);
+  padding: 8px 6px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.snav-btn {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; border: 1px solid transparent; background: transparent;
+  color: var(--tx-secondary); font-family: var(--font-sans);
+  font-size: var(--fs-xs); font-weight: 600;
+  padding: 6px 9px; border-radius: var(--r-sm); cursor: pointer; text-align: left;
+}
+.snav-btn:hover { background: var(--bg-surface); color: var(--tx-primary); }
+.snav-btn.active { background: var(--acc-subtle); border-color: var(--acc-border); color: var(--acc-text); }
+.settings-main { flex: 1; min-width: 0; overflow-y: auto; padding: 12px 18px; }
+.stab-pane { display: none; flex-direction: column; }
+.stab-pane.active { display: flex; }
+.settings-foot {
+  height: 46px; padding: 0 16px;
+  border-top: 1px solid var(--bd-subtle);
+  background: var(--bg-canvas);
+  display: flex; align-items: center; justify-content: space-between;
+  flex-shrink: 0;
+}
+.preset-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.preset-btn {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px; border-radius: var(--r-sm);
+  border: 1px solid var(--bd-default); background: var(--bg-canvas);
+  color: var(--tx-primary); font-family: var(--font-sans);
+  font-size: var(--fs-xs); font-weight: 600; cursor: pointer;
+}
+.preset-btn:hover { border-color: var(--bd-strong); background: var(--bg-surface); }
+.preset-btn.active { border-color: var(--acc-solid); background: var(--acc-subtle); color: var(--acc-text); }
+.preset-sw { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.form-3col { display: grid; grid-template-columns: 136px 1fr 126px; gap: 8px; align-items: center; }
+.form-3col .mono { white-space: nowrap; }
+.hk-inp { font-family: var(--font-mono); font-weight: 700; text-align: center; cursor: pointer; }
+.hk-inp.listening { border-color: var(--warn-solid); background: var(--warn-subtle); color: var(--warn-text); }
+
+/* ==========================================================================
+   12. SCREEN 4: 6 DIALOGS & MODAL HOST
+   ========================================================================== */
+.dialogs-wrap { width: 100%; max-width: 1060px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.dlg-frame {
+  width: 100%;
+  background: var(--bg-strip);
+  border: 1px solid var(--bd-strong);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  display: flex; flex-direction: column;
+}
+.dlg-head {
+  height: 40px; padding: 0 14px;
+  border-bottom: 1px solid var(--bd-subtle);
+  background: var(--bg-canvas);
+  display: flex; align-items: center; justify-content: space-between;
+}
+.dlg-title { font-size: var(--fs-sm); font-weight: 700; color: var(--tx-primary); display: inline-flex; align-items: center; gap: 7px; }
+.dlg-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.dlg-foot {
+  padding: 8px 14px;
+  border-top: 1px solid var(--bd-subtle);
+  background: var(--bg-canvas);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.modal-bg {
+  display: none; position: fixed; inset: 0;
+  background: rgba(4, 5, 7, 0.78);
+  z-index: 1200; align-items: center; justify-content: center; padding: 16px;
+}
+.modal-bg.open { display: flex; }
+.modal-box { width: 100%; max-width: 900px; max-height: 90vh; overflow-y: auto; }
+
+/* ==========================================================================
+   13. SCREEN 5: ESP OVERLAY
+   ========================================================================== */
+.esp-grid {
+  width: 100%; max-width: 1120px;
+  display: grid; grid-template-columns: 1fr 316px;
+  gap: 12px; align-items: start;
+}
+.esp-stage {
+  background: var(--bg-strip);
+  border: 1px solid var(--bd-default);
+  border-radius: var(--r-lg);
+  padding: 10px 14px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+.esp-frame {
+  width: 100%; max-width: 460px;
+  height: 540px; max-height: calc(100vh - 178px); min-height: 475px;
+  background: #0D1017;
+  border: 1px solid var(--bd-default);
+  border-radius: var(--r-md);
+  position: relative; overflow: hidden; user-select: none;
+}
+.esp-panel {
+  background: var(--bg-strip);
+  border: 1px solid var(--bd-default);
+  border-radius: var(--r-lg);
+  padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+
+/* Toasts */
+.toast-host { position: fixed; bottom: 16px; right: 16px; z-index: 2000; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.toast {
+  background: var(--bg-surface);
+  border: 1px solid var(--bd-strong);
+  border-radius: var(--r-sm);
+  padding: 7px 11px;
+  font-size: var(--fs-xs); font-weight: 600; color: var(--tx-primary);
+  display: inline-flex; align-items: center; gap: 7px;
+  box-shadow: 0 8px 20px rgba(0,0,0,0.55);
+}
+.toast-ok { border-color: var(--ok-border); }
+.toast-warn { border-color: var(--warn-border); }
+.toast-err { border-color: var(--err-border); }
+</style>
+</head>
+<body>
+
+<!-- =========================================================================
+     PROTOTYPE HARNESS BAR (2 Compact Rows)
+     ========================================================================= -->
+<header class="proto-bar" aria-label="Панель прототипа v2">
+  <div class="proto-row">
+    <div class="proto-brand">
+      <svg class="ic" viewBox="0 0 24 24"><polygon points="12 2 22 12 12 22 2 12 12 2"/><circle cx="12" cy="12" r="2.5"/></svg>
+      <span>Stealth Obsidian</span>
+      <span class="proto-tag">v2 · PyQt6</span>
+    </div>
+
+    <div class="proto-grp">
+      <span class="proto-lbl">Экран:</span>
+      <div class="proto-seg" id="pScreens">
+        <button class="active" data-scr="main">Главное окно</button>
+        <button data-scr="minihud">Мини-HUD</button>
+        <button data-scr="settings">Настройки</button>
+        <button data-scr="dialogs">Диалоги</button>
+        <button data-scr="esp">ESP-оверлей</button>
+      </div>
+    </div>
+
+    <div class="proto-grp">
+      <span class="proto-lbl">Состояние:</span>
+      <button class="proto-pill" data-st="idle">Ожидание</button>
+      <button class="proto-pill st-ok active" data-st="recording">Запись</button>
+      <button class="proto-pill st-warn" data-st="paused">Пауза</button>
+      <button class="proto-pill st-err" data-st="autopilot">Авто-пилот</button>
+      <button class="proto-pill st-ok" data-st="autofarm">Авто-фарм</button>
+      <button class="proto-pill st-err" data-st="danger">Высокая угроза</button>
+      <button class="proto-pill" data-st="nowindow">Окно не найдено</button>
+    </div>
+  </div>
+
+  <div class="proto-row">
+    <div class="proto-grp">
+      <span class="proto-lbl">Тема:</span>
+      <div class="proto-seg" id="pPresets">
+        <button class="active" data-preset="obsidian">Обсидиан</button>
+        <button data-preset="ice">Лёд</button>
+        <button data-preset="emerald">Изумруд</button>
+        <button data-preset="amber">Янтарь</button>
+        <button data-preset="indigo">Индиго</button>
+      </div>
+    </div>
+
+    <div class="proto-range-box" title="Оттенок акцента">
+      <span class="proto-dot-swatch"></span>
+      <span>Оттенок</span>
+      <input type="range" id="pHue" min="0" max="359" value="220">
+      <span class="mono" id="pHueVal">220°</span>
+    </div>
+    <div class="proto-range-box" title="Насыщенность">
+      <span>Насыщ.</span>
+      <input type="range" id="pSat" min="10" max="160" value="14">
+      <span class="mono" id="pSatVal">14%</span>
+    </div>
+    <div class="proto-range-box" title="Яркость фона">
+      <span>Ярк.</span>
+      <input type="range" id="pBright" min="60" max="160" value="100">
+      <span class="mono" id="pBrightVal">100%</span>
+    </div>
+    <div class="proto-range-box" title="Масштаб текста">
+      <span>Шрифт</span>
+      <input type="range" id="pFont" min="80" max="140" value="100">
+      <span class="mono" id="pFontVal">100%</span>
+    </div>
+
+    <div class="proto-seg" id="pDensity">
+      <button class="active" data-dens="ultra">Ультра</button>
+      <button data-dens="normal">Обычная</button>
+    </div>
+    <button class="proto-pill" id="pPosterBtn">Фон: Выкл</button>
+
+    <div class="proto-grp" style="margin-left:auto">
+      <span class="proto-lbl">Окно:</span>
+      <div class="proto-seg" id="pViewport">
+        <button data-vp="vp-1000">1000×650</button>
+        <button class="active" data-vp="vp-1280">1280×800</button>
+        <button data-vp="vp-1440">1440×860</button>
+        <button data-vp="vp-fluid">Авто</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- =========================================================================
+     MAIN STAGE — ALL 5 SCREENS (Stealth Obsidian)
+     ========================================================================= -->
+<main class="stage">
+
+  <!-- =======================================================================
+       SCREEN 1: ГЛАВНОЕ ОКНО (Game-First: 36px Top + 85% Game + 48px Dock)
+       ======================================================================= -->
+  <section class="screen-pane active" id="scr-main">
+    <div class="app-window vp-1280" id="appWindow">
+      <div class="poster-bg" aria-hidden="true"></div>
+
+      <!-- 1. TOP MONO-STRIP (36px) -->
+      <div class="top-strip">
+        <div class="ts-left">
+          <div class="brand-chip">
+            <span class="brand-gem" aria-hidden="true">
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><polygon points="12 2 21 12 12 22 3 12 12 2"/></svg>
+            </span>
+            <span>Rush Royale</span>
+          </div>
+
+          <!-- Clickable Pipeline Trigger + 6-stage Popover -->
+          <div class="pop-anchor">
+            <button class="pipe-btn" id="pipeTrigger" aria-expanded="false">
+              <span class="dot dot-ok" id="pipeDot"></span>
+              <span id="pipeLabel">WinRR.exe · 60 FPS</span>
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+
+            <div class="popover down" id="pipePopover" role="dialog" aria-label="Статус пайплайна">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                <span style="font-size:var(--fs-xs);font-weight:700">Пайплайн захвата</span>
+                <span class="badge badge-ok" id="pipeBadge">5/6 · Активен</span>
+              </div>
+              <div id="pipeRowsHost"></div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid var(--bd-subtle)">
+                <select class="select" id="selAssistantMode" style="width:120px" title="Режим ассистента">
+                  <option value="OBSERVE">Наблюдение</option>
+                  <option value="SHADOW" selected>Тень</option>
+                  <option value="ANALYSIS">Анализ</option>
+                  <option value="COACH">Тренер</option>
+                </select>
+                <button class="btn btn-xs btn-acc" data-open-dlg="winpicker">Выбрать окно</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Center: Single Horizontal Monospace Telemetry Strip (NO 10-tile grid!) -->
+        <div class="telemetry-strip" id="telemetryStrip" title="Живая телеметрия матча">
+          <span class="tel-item">В <span class="tel-val" id="tWave">4/5</span></span>
+          <span class="tel-sep">·</span>
+          <span class="tel-item"><span class="tel-val" id="tTime">04:18</span></span>
+          <span class="tel-sep">·</span>
+          <span class="tel-item">Мана <span class="tel-val" id="tMana">840</span></span>
+          <span class="tel-sep">·</span>
+          <span class="tel-item">Поле <span class="tel-val" id="tBoard">13/15</span></span>
+          <span class="tel-sep">·</span>
+          <span class="tel-item">Угроза <span class="tel-val" id="tDanger" style="color:var(--ok-text)">24%</span></span>
+          <span class="tel-sep">·</span>
+          <span class="tel-item">DPS <span class="tel-val" id="tDps">1.4М</span></span>
+          <span class="tel-sep hide-1000">·</span>
+          <span class="tel-item hide-1000">Герой: <span class="tel-val" id="tHero" style="color:var(--ok-text)">Готов</span></span>
+          <span class="tel-opp hide-1000" id="tOpp" title="Соперник: 420 маны · ОЗ 1.4М">Соп. 420м · 1.4М</span>
+        </div>
+
+        <div class="ts-right">
+          <div class="seg" id="viewModeSeg" role="tablist" aria-label="Режим вида">
+            <button class="seg-btn active" data-view="focus" title="Фокус: 85% экран игры + нижний док">Фокус</button>
+            <button class="seg-btn" data-view="inspector" title="Открыть правую шторку ИИ / Матч / Отладка">Инспектор</button>
+            <button class="seg-btn" data-view="zen" title="Дзен: 96% чистое окно игры">Дзен</button>
+          </div>
+
+          <button class="btn btn-xs btn-ghost" id="btnTopMiniHud" title="Открыть Мини-HUD (34px)">
+            <svg class="ic ic-xs" viewBox="0 0 24 24"><rect x="2" y="8" width="20" height="8" rx="3"/><line x1="7" y1="12" x2="12" y2="12"/></svg>
+            <span class="hide-1000">Мини-HUD</span>
+          </button>
+
+          <button class="btn btn-icon btn-ghost" id="btnTopSettings" title="Настройки (Ctrl+,)" aria-label="Настройки">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+
+          <div class="win-ctrls">
+            <button class="win-btn" id="wMin" title="Свернуть"><svg class="ic ic-xs" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+            <button class="win-btn" id="wMax" title="Развернуть"><svg class="ic ic-xs" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg></button>
+            <button class="win-btn close" id="wClose" title="Закрыть"><svg class="ic ic-xs" viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. CENTER GAME-FIRST WORKSPACE + SLIDE-OVER INSPECTOR -->
+      <div class="workspace">
+        <section class="game-stage" aria-label="Игровая сцена">
+          <!-- Subtle Corner Chips -->
+          <div class="stage-corners" id="stageCorners">
+            <span class="corner-chip rec" id="cornerLeft">
+              <span class="dot dot-err" id="cornerDot"></span>
+              <span id="cornerStatus">ЗАПИСЬ 03:42</span>
+            </span>
+            <span class="corner-chip" id="cornerRight">59 FPS · DXGI</span>
+          </div>
+
+          <!-- Conditional Top Alert Banner (ONLY in Autopilot or High Danger) -->
+          <div class="stage-alert" id="stageAlert">
+            <span class="dot dot-err"></span>
+            <span id="stageAlertText">Авто-пилот активен · F10 / Esc — экстренный стоп</span>
+            <button class="btn btn-xs btn-err-solid" id="btnAlertStop">Стоп</button>
+          </div>
+
+          <!-- Clean Empty State (Ожидание / Окно не найдено) -->
+          <div class="empty-box" id="stageEmpty" style="display:none">
+            <div class="empty-ic" id="emptyIc">
+              <svg class="ic ic-lg" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            </div>
+            <div style="font-size:var(--fs-lg);font-weight:700" id="emptyHead">Готово к запуску</div>
+            <div style="font-size:var(--fs-xs);color:var(--tx-secondary)" id="emptySub">Нажмите «Старт» в нижнем доке или выберите окно WinRR.exe.</div>
+            <div style="display:flex;gap:8px;margin-top:4px">
+              <button class="btn btn-primary" id="btnEmptyRun">Запустить</button>
+              <button class="btn" data-open-dlg="winpicker">Выбрать окно</button>
+            </div>
+          </div>
+
+          <!-- Live 3x5 Game Canvas -->
+          <div class="live-canvas" id="liveCanvas"></div>
+
+          <!-- Bottom Floating AI Move Pill (never overlaps 3x5 board; clicks open Inspector -> ИИ) -->
+          <button class="ai-move-pill" id="aiMovePill" title="Открыть подробный разбор в шторке Инспектора">
+            <span class="dot dot-ok" id="pillDot"></span>
+            <span class="mono" id="pillConf" style="color:var(--ok-text)">ИИ 92%</span>
+            <span style="color:var(--bd-strong)">·</span>
+            <span id="pillMove">Слить B2 → B3 · Культист Р3</span>
+            <svg class="ic ic-xs" style="color:var(--tx-muted)" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+
+          <!-- Zen Mode Micro-Pill -->
+          <div class="zen-pill" id="zenPill">
+            <span class="dot dot-err" id="zenDot"></span>
+            <span class="mono" style="font-size:var(--fs-xs);font-weight:700" id="zenStatus">ЗАПИСЬ 03:42</span>
+            <span class="mh-sep"></span>
+            <button class="btn btn-xs" id="zenAutoBtn">Авто F9</button>
+            <button class="btn btn-xs btn-warn" id="zenPauseBtn">Пауза</button>
+            <button class="btn btn-xs btn-primary" id="zenExitBtn">Выйти из Дзен</button>
+          </div>
+        </section>
+
+        <!-- Right Slide-Over Drawer: Инспектор (300px, hidden in Фокус & Дзен) -->
+        <aside class="inspector-drawer" aria-label="Шторка Инспектора">
+          <div class="insp-tabs" role="tablist">
+            <button class="itab-btn active" data-itab="ai" role="tab">ИИ</button>
+            <button class="itab-btn" data-itab="match" role="tab">Матч</button>
+            <button class="itab-btn" data-itab="debug" role="tab">Отладка</button>
+            <button class="win-btn" id="btnCloseInspector" title="Свернуть в Фокус" style="margin-left:2px">
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+
+          <!-- TAB 1: ИИ -->
+          <div class="insp-pane active" id="itab-ai">
+            <div class="section-block">
+              <div class="section-head">
+                <span>Лучший ход</span>
+                <span class="badge badge-ok" id="aiConfBadge">92% · Готов</span>
+              </div>
+              <div class="move-callout">
+                <div>
+                  <div style="font-size:var(--fs-sm);font-weight:700" id="aiTitle">Слить Дриаду в Культиста</div>
+                  <div style="font-size:var(--fs-2xs);color:var(--tx-secondary)" id="aiSub">Усиление ключевого DPS до ранга 4</div>
+                </div>
+                <span class="move-code" id="aiCoords">B2 → B3</span>
+              </div>
+              <ul class="bullet-list" id="aiWhy"></ul>
+            </div>
+
+            <div class="section-block">
+              <div class="section-head"><span>Альтернативы</span></div>
+              <div class="kv-list" id="aiAlts"></div>
+            </div>
+
+            <div class="section-block">
+              <div class="section-head">
+                <span>Оценка хода игрока</span>
+                <span class="badge badge-ok" id="plBadge">Совпал с ИИ</span>
+              </div>
+              <div class="kv-list">
+                <div class="kv-row"><span class="kv-k">Последний ход</span><span class="kv-v mono" id="plMove">C3 → B3 (Слияние)</span></div>
+                <div class="kv-row"><span class="kv-k">Совпадение</span><span class="kv-v" id="plMatch" style="color:var(--ok-text)">Точное (#1)</span></div>
+                <div class="kv-row"><span class="kv-k">Дельта эвристики</span><span class="kv-v tabular" id="plDelta" style="color:var(--ok-text)">+18.4</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: Матч -->
+          <div class="insp-pane" id="itab-match">
+            <div class="section-block">
+              <div class="section-head">
+                <span>Запись сессии</span>
+                <span class="badge badge-ok" id="mRecBadge">Идёт запись</span>
+              </div>
+              <div class="kv-list">
+                <div class="kv-row"><span class="kv-k">Длительность / Состояний</span><span class="kv-v tabular">04:18 · 514</span></div>
+                <div class="kv-row"><span class="kv-k">Действия / Скриншоты</span><span class="kv-v tabular">38 · 76</span></div>
+                <div class="kv-row"><span class="kv-k">Слияния / Способности</span><span class="kv-v tabular">22 · 4</span></div>
+                <div class="kv-row"><span class="kv-k">Совпадение с ИИ</span><span class="kv-v tabular" style="color:var(--ok-text)">84.2%</span></div>
+                <div class="kv-row"><span class="kv-k">Буфер / Очередь БД / Ошибки</span><span class="kv-v tabular">15 с · 0 · 0</span></div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px">
+                <button class="btn btn-xs" data-open-dlg="replay">Открыть повтор</button>
+                <button class="btn btn-xs btn-acc" id="btnTrainAi">Обучить ИИ</button>
+              </div>
+              <div style="font-size:var(--fs-2xs);color:var(--tx-muted)" id="trainStat">Политика: обучена · 14 матчей</div>
+            </div>
+
+            <div class="section-block">
+              <div class="section-head"><span>Лента действий</span></div>
+              <div class="feed-list" id="feedHost"></div>
+            </div>
+          </div>
+
+          <!-- TAB 3: Отладка -->
+          <div class="insp-pane" id="itab-debug">
+            <div class="section-block">
+              <div class="section-head">
+                <span>Производительность</span>
+                <span class="badge badge-info tabular">13.8 мс</span>
+              </div>
+              <div class="kv-list">
+                <div class="kv-row"><span class="kv-k">Захват / Превью</span><span class="kv-v tabular">60.0 / 30.0 FPS</span></div>
+                <div class="kv-row"><span class="kv-k">Зрение / ИИ</span><span class="kv-v tabular">20.0 / 19.9 FPS</span></div>
+                <div class="kv-row"><span class="kv-k">Процесс / Бэкенд</span><span class="kv-v mono" id="dbgProc">WinRR.exe · DXGI</span></div>
+                <div class="kv-row"><span class="kv-k">Источник доски</span><span class="kv-v" id="dbgSrc" style="color:var(--ok-text)">Память процесса</span></div>
+              </div>
+            </div>
+
+            <div class="section-block" style="flex:1;min-height:0">
+              <div class="section-head">
+                <span>Клетки поля (3×5)</span>
+                <span style="font-size:var(--fs-2xs);color:var(--tx-muted)">2× клик — разметить</span>
+              </div>
+              <div style="max-height:270px;overflow-y:auto;border:1px solid var(--bd-subtle);border-radius:var(--r-xs)">
+                <table class="pro-table">
+                  <thead><tr><th>Кл.</th><th>Пешка</th><th>Ранг</th><th>Ул.</th><th>Увер.</th></tr></thead>
+                  <tbody id="cellsBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- 3. BOTTOM CONTROL & AUTOMATION DOCK (48px — replaces old 288px sidebar!) -->
+      <footer class="dock-bar" aria-label="Нижний док управления и автоматики">
+        <!-- Session Controls -->
+        <div class="dock-group">
+          <button class="btn btn-ok" id="btnStart">
+            <svg class="ic ic-xs" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span>Старт</span>
+          </button>
+          <button class="btn btn-warn" id="btnPause" title="Пауза">
+            <svg class="ic ic-xs" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <span class="hide-1000">Пауза</span>
+          </button>
+          <button class="btn btn-err" id="btnStop" title="Стоп">
+            <svg class="ic ic-xs" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg>
+            <span class="hide-1000">Стоп</span>
+          </button>
+        </div>
+
+        <span class="dock-sep"></span>
+
+        <!-- Hero Automation Controls -->
+        <div class="dock-group" style="flex:1;justify-content:center">
+          <div class="seg" id="mergeModeSeg" data-vis="merge_mode" title="Режим слияния">
+            <button class="seg-btn" data-mm="MANUAL">Ручной</button>
+            <button class="seg-btn active" data-mm="SEMI_AUTO">F8</button>
+            <button class="seg-btn" data-mm="AUTO">Авто F9</button>
+          </div>
+
+          <button class="btn btn-acc" id="btnMergeNow" data-vis="merge" title="Выполнить одно слияние (F8 / Пробел)">
+            <svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M8 6l4 4 4-4"/><path d="M12 10v10"/></svg>
+            <span>Слить <kbd>F8</kbd></span>
+          </button>
+
+          <button class="btn btn-ok-soft" id="btnSummonNow" data-vis="summon" title="Призвать пешку (F7)">
+            <svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Призвать <kbd>F7</kbd></span>
+          </button>
+
+          <button class="pill-toggle on" id="tglAutoSummon" data-vis="summon" title="Автоматический призыв пешек">
+            <span class="dot dot-ok"></span><span>Авто-призыв</span>
+          </button>
+          <button class="pill-toggle on" id="tglHero" data-vis="abilities" title="Авто-способность героя">
+            <span class="dot dot-ok"></span><span>Герой</span>
+          </button>
+          <button class="pill-toggle on hide-1000" id="tglSpell" data-vis="abilities" title="Авто-заклинание">
+            <span class="dot dot-ok"></span><span>Заклинание</span>
+          </button>
+
+          <!-- Split Farm Pill + Upward Popover -->
+          <div class="pop-anchor" data-vis="autofarm">
+            <div class="farm-split">
+              <button class="pill-toggle" id="tglFarm">
+                <span class="dot" id="farmDot"></span>
+                <span>Фарм</span>
+              </button>
+              <button class="farm-gear" id="farmPopBtn" title="Настройки авто-фарма" aria-expanded="false">
+                <svg class="ic ic-xs" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+              </button>
+            </div>
+            <div class="popover up" id="farmPopover" role="dialog" aria-label="Параметры авто-фарма">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                <span style="font-size:var(--fs-xs);font-weight:700">Авто-фарм (цикл боёв)</span>
+                <span class="badge" id="farmPopBadge">Выкл</span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:7px">
+                <div>
+                  <div style="font-size:var(--fs-2xs);color:var(--tx-muted);margin-bottom:3px">Режим фарма</div>
+                  <select class="select" id="selFarmMode">
+                    <option value="COOP_CHAPTER_6">Кооп: Глава 6</option>
+                    <option value="COOP_ENDLESS">Кооп: Бесконечный</option>
+                    <option value="PVP">PvP: Обычный бой</option>
+                  </select>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                  <span style="font-size:var(--fs-xs);color:var(--tx-secondary)">Лимит боёв (0 = ∞)</span>
+                  <input type="number" class="input tabular" id="inpFarmLimit" min="0" max="999" value="0" style="width:72px;text-align:right">
+                </div>
+                <div style="font-size:var(--fs-2xs);color:var(--tx-muted);padding-top:4px;border-top:1px solid var(--bd-subtle)" id="farmPopStatus">Фарм: выключен</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <span class="dock-sep"></span>
+
+        <!-- Deck Selector + Tools Popover -->
+        <div class="dock-group">
+          <select class="select deck-select-dock" id="selDeckDock" data-vis="merge_mode" title="Стратегия колоды">
+            <option value="AUTO">Авто-колода</option>
+            <option value="CULTIST" selected>Культист</option>
+            <option value="BLADE_DANCER">Танцовщица</option>
+            <option value="INQUISITOR">Инквизитор</option>
+            <option value="MONK">Монах</option>
+            <option value="DEMON_HUNTER">ДХ (40)</option>
+            <option value="GENERAL">Универсал</option>
+          </select>
+
+          <div class="pop-anchor">
+            <button class="btn" id="toolsPopBtn" aria-expanded="false">
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+              <span class="hide-1000">Инструменты</span>
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+            </button>
+
+            <div class="popover up" id="toolsPopover" role="dialog" aria-label="Инструменты и отладка">
+              <div style="font-size:var(--fs-xs);font-weight:700;margin-bottom:8px;color:var(--tx-secondary)">Инструменты</div>
+              <div style="display:flex;flex-direction:column;gap:4px">
+                <button class="btn" style="justify-content:flex-start" data-vis="calibration" data-open-dlg="calibration">Калибровка поля (3×5 и ROI)</button>
+                <button class="btn" style="justify-content:flex-start" data-vis="dataset" id="actDataset">Снимок в датасет</button>
+                <div data-vis="hud" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 0">
+                  <span style="font-size:var(--fs-xs);color:var(--tx-secondary)">Сетка:</span>
+                  <div class="seg" id="dbgGridSeg">
+                    <button class="seg-btn active" data-dbg="off">Выкл</button>
+                    <button class="seg-btn" data-dbg="compact">Кратко</button>
+                    <button class="seg-btn" data-dbg="full">Подробно</button>
+                  </div>
+                </div>
+                <button class="btn" style="justify-content:flex-start" data-vis="frame" id="actRawFrame">Сохранить сырой кадр</button>
+                <button class="btn" style="justify-content:flex-start" data-vis="replay" data-open-dlg="replay">Повторы матчей</button>
+                <button class="btn" style="justify-content:flex-start" data-vis="scan" data-open-dlg="scanner">Сканер ассетов</button>
+                <button class="btn" style="justify-content:flex-start" data-open-dlg="autolabel">Авторазметка датасета</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  </section>
+
+  <!-- =======================================================================
+       SCREEN 2: МИНИ-HUD (34px Ultra-Thin Draggable Bar)
+       ======================================================================= -->
+  <section class="screen-pane" id="scr-minihud">
+    <div class="hud-wrap">
+      <div class="hud-stage" id="hudStage">
+        <div class="mini-hud-bar" id="miniHudBar" title="Перетащите панель мышью">
+          <svg class="ic ic-xs" style="color:var(--tx-muted)" viewBox="0 0 24 24"><circle cx="9" cy="7" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="9" cy="17" r="1.2"/><circle cx="15" cy="7" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="15" cy="17" r="1.2"/></svg>
+          <span class="mh-item" id="mhWave">В 4/5 · 04:18</span>
+          <span class="mh-sep"></span>
+          <span class="mh-item" id="mhDanger" style="color:var(--ok-text)">Угроза 24%</span>
+          <span class="mh-sep"></span>
+          <span class="mh-item" id="mhDps">DPS 1.4М</span>
+          <span class="mh-sep"></span>
+          <span style="font-size:var(--fs-xs);font-weight:600;color:var(--tx-secondary)" id="mhMove">Ход: B2 → B3</span>
+          <span class="mh-sep"></span>
+          <button class="btn btn-xs" id="mhFarmBtn">Фарм: Выкл</button>
+          <button class="btn btn-xs btn-acc" id="mhToMain">Окно</button>
+          <button class="win-btn close" id="mhClose" title="Скрыть" style="width:20px;height:20px">
+            <svg class="ic ic-xs" viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+          </button>
+        </div>
+        <button class="btn btn-primary" id="mhRestore" style="display:none;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)">Показать Мини-HUD</button>
+        <div style="position:absolute;bottom:10px;left:14px;font-size:var(--fs-xs);color:var(--tx-muted)">Перетаскиваемая полоса высотой 34 px · Поверх окна игры, скрыта от захвата</div>
+      </div>
+
+      <div style="background:var(--bg-strip);border:1px solid var(--bd-subtle);border-radius:var(--r-md);padding:10px 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span style="font-size:var(--fs-xs);color:var(--tx-muted)">Пороги угрозы:</span>
+          <button class="btn btn-xs btn-ok-soft" data-mhd="24">Низкая (24%)</button>
+          <button class="btn btn-xs btn-warn" data-mhd="58">Средняя (58%)</button>
+          <button class="btn btn-xs btn-err" data-mhd="86">Критическая (86%)</button>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-xs" id="mhEndlessBtn">Режим: Волна</button>
+          <button class="btn btn-xs" id="mhResetBtn">Сбросить позицию</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =======================================================================
+       SCREEN 3: НАСТРОЙКИ (840×620, Left Navigation, Flat Sections)
+       ======================================================================= -->
+  <section class="screen-pane" id="scr-settings">
+    <div class="settings-win">
+      <div class="settings-head">
+        <div class="dlg-title">
+          <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Настройки</span>
+        </div>
+        <span class="badge" id="sContrastBadge">Контраст акцента: 14.5:1 (AA)</span>
+      </div>
+
+      <div class="settings-body">
+        <nav class="settings-nav" id="sNav" aria-label="Разделы настроек">
+          <button class="snav-btn active" data-stab="appearance">Внешний вид</button>
+          <button class="snav-btn" data-stab="buttons">Кнопки</button>
+          <button class="snav-btn" data-stab="hotkeys">Горячие клавиши</button>
+          <button class="snav-btn" data-stab="overlay">Оверлей (ESP)</button>
+          <button class="snav-btn" data-stab="source">Захват и доска</button>
+          <button class="snav-btn" data-stab="misc">Прочее</button>
+        </nav>
+
+        <div class="settings-main">
+          <!-- 1. Внешний вид -->
+          <div class="stab-pane active" id="stab-appearance">
+            <div class="section-block">
+              <div class="section-head"><span>Пресеты темы</span></div>
+              <div class="preset-row" id="sPresets">
+                <button class="preset-btn active" data-preset="obsidian"><span class="preset-sw" style="background:#DCE1EB"></span>Обсидиан</button>
+                <button class="preset-btn" data-preset="ice"><span class="preset-sw" style="background:#38BDF8"></span>Лёд</button>
+                <button class="preset-btn" data-preset="emerald"><span class="preset-sw" style="background:#34D399"></span>Изумруд</button>
+                <button class="preset-btn" data-preset="amber"><span class="preset-sw" style="background:#E5A032"></span>Янтарь</button>
+                <button class="preset-btn" data-preset="indigo"><span class="preset-sw" style="background:#5674E8"></span>Индиго</button>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <div class="section-head"><span>Оттенок, яркость и масштаб</span></div>
+              <div class="form-3col">
+                <span class="toggle-lbl">Оттенок акцента</span>
+                <input type="range" class="pro-range" id="sHue" min="0" max="359" value="220">
+                <span class="mono" style="text-align:right;font-size:var(--fs-xs)" id="sHueVal">220° · Обсидиан</span>
+
+                <span class="toggle-lbl">Насыщенность</span>
+                <input type="range" class="pro-range" id="sSat" min="10" max="160" value="14">
+                <span class="mono" style="text-align:right;font-size:var(--fs-xs)" id="sSatVal">14%</span>
+
+                <span class="toggle-lbl">Яркость фона</span>
+                <input type="range" class="pro-range" id="sBright" min="60" max="160" value="100">
+                <span class="mono" style="text-align:right;font-size:var(--fs-xs)" id="sBrightVal">100%</span>
+
+                <span class="toggle-lbl">Масштаб шрифта</span>
+                <input type="range" class="pro-range" id="sFont" min="80" max="140" value="100">
+                <span class="mono" style="text-align:right;font-size:var(--fs-xs)" id="sFontVal">100%</span>
+
+                <span class="toggle-lbl">Плотность</span>
+                <select class="select" id="sDensity" style="grid-column:span 2">
+                  <option value="ultra" selected>Ультра-компактная</option>
+                  <option value="normal">Обычная</option>
+                </select>
+              </div>
+              <div style="margin-top:4px"><button class="btn btn-xs" id="sResetTheme">Сбросить оформление</button></div>
+            </div>
+
+            <div class="section-block">
+              <div class="section-head"><span>Фоновый слой</span></div>
+              <label class="toggle-row">
+                <div>
+                  <div class="toggle-lbl">Постер / видео-фон за окном</div>
+                  <div class="toggle-sub">Выключен по умолчанию. При включении мягко затемняет панели без размытия.</div>
+                </div>
+                <span class="sw"><input type="checkbox" id="sPosterChk"><span class="sw-track"></span></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- 2. Кнопки -->
+          <div class="stab-pane" id="stab-buttons">
+            <div class="section-block">
+              <div class="section-head">
+                <span>Видимость элементов в доке и меню инструментов</span>
+                <div style="display:flex;gap:4px">
+                  <button class="btn btn-xs" data-vpre="min">Минимум</button>
+                  <button class="btn btn-xs btn-acc" data-vpre="std">Стандарт</button>
+                  <button class="btn btn-xs" data-vpre="all">Всё видно</button>
+                </div>
+              </div>
+              <div id="sBtnToggles" style="display:flex;flex-direction:column;gap:4px"></div>
+            </div>
+            <div class="section-block">
+              <div class="section-head"><span>Прямой доступ к инструментам</span></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <button class="btn" data-open-dlg="calibration">Калибровка поля</button>
+                <button class="btn" id="sToolSnap">Снимок в датасет</button>
+                <button class="btn" id="sToolRaw">Сохранить сырой кадр</button>
+                <button class="btn" data-open-dlg="replay">Повторы матчей</button>
+                <button class="btn" data-open-dlg="scanner">Сканер ассетов</button>
+                <button class="btn" data-open-dlg="winpicker">Выбрать окно игры</button>
+                <button class="btn" data-open-dlg="autolabel" style="grid-column:span 2">Авторазметка датасета</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Горячие клавиши -->
+          <div class="stab-pane" id="stab-hotkeys">
+            <div class="section-block">
+              <div class="section-head"><span>Глобальные горячие клавиши</span></div>
+              <div style="display:grid;grid-template-columns:170px 100px 1fr;gap:8px;align-items:center">
+                <span class="toggle-lbl">Авто-пилот</span>
+                <input class="input hk-inp" id="hkAuto" value="F9" readonly>
+                <span class="toggle-sub">Переключает автоматическое слияние и призыв</span>
+
+                <span class="toggle-lbl">Одиночное слияние</span>
+                <input class="input hk-inp" id="hkMerge" value="F8" readonly>
+                <span class="toggle-sub">Выполняет лучший ход ИИ</span>
+
+                <span class="toggle-lbl">Одиночный призыв</span>
+                <input class="input hk-inp" id="hkSummon" value="F7" readonly>
+                <span class="toggle-sub">Призывает одну пешку за ману</span>
+
+                <span class="toggle-lbl">Экстренный стоп</span>
+                <input class="input hk-inp" id="hkPanic" value="F10" readonly>
+                <span class="toggle-sub">Останавливает авто-пилот и фарм (Esc работает всегда)</span>
+              </div>
+              <div style="margin-top:8px"><button class="btn btn-xs" id="sResetHk">Сбросить по умолчанию</button></div>
+            </div>
+          </div>
+
+          <!-- 4. Оверлей (ESP) -->
+          <div class="stab-pane" id="stab-overlay">
+            <div class="section-block">
+              <div class="section-head"><span>Игровой оверлей (ESP)</span></div>
+              <label class="toggle-row">
+                <div>
+                  <div class="toggle-lbl">Включить прозрачный оверлей поверх Rush Royale</div>
+                  <div class="toggle-sub">Прозрачен для кликов, исключён из захвата экрана.</div>
+                </div>
+                <span class="sw"><input type="checkbox" id="sEspOn" checked><span class="sw-track"></span></span>
+              </label>
+              <div style="display:flex;align-items:center;gap:8px;margin-top:4px">
+                <span class="toggle-sub">Клавиша скрытия:</span>
+                <input class="input hk-inp" id="hkEsp" value="F6" readonly style="width:76px">
+                <span class="toggle-sub" style="margin-left:auto">Колода:</span>
+                <select class="select" id="sEspDeck" style="width:155px">
+                  <option value="AUTO">Авто-определение</option>
+                  <option value="CULTIST" selected>Культист (Кресты)</option>
+                  <option value="BLADE_DANCER">Танцовщица (Сетка)</option>
+                  <option value="INQUISITOR">Инквизитор (1/4/7/9)</option>
+                  <option value="MONK">Монах (Линии)</option>
+                  <option value="DEMON_HUNTER">ДХ (Сумма 40)</option>
+                  <option value="GENERAL">Универсал</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <div class="section-head"><span>Слои оверлея (8)</span></div>
+              <div id="sEspToggles" style="display:flex;flex-direction:column;gap:4px"></div>
+            </div>
+
+            <div class="section-block">
+              <div class="section-head"><span>Толщина линий и прозрачность</span></div>
+              <div class="form-3col">
+                <span class="toggle-lbl">Толщина линий</span>
+                <input type="range" class="pro-range" id="sEspW" min="1" max="8" value="3">
+                <span class="mono" style="text-align:right;font-size:var(--fs-xs)" id="sEspWVal">3 px</span>
+
+                <span class="toggle-lbl">Прозрачность</span>
+                <input type="range" class="pro-range" id="sEspOp" min="20" max="100" value="90">
+                <span class="mono" style="text-align:right;font-size:var(--fs-xs)" id="sEspOpVal">90%</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 5. Захват и доска -->
+          <div class="stab-pane" id="stab-source">
+            <div class="section-block">
+              <div class="section-head"><span>Захват экрана и источник доски</span></div>
+              <div style="display:grid;grid-template-columns:145px 1fr;gap:7px;align-items:center">
+                <span class="toggle-lbl">Режим захвата</span>
+                <select class="select" id="sBackend">
+                  <option value="AUTO">Авто (рекомендуется)</option>
+                  <option value="DXGI" selected>DXGI (высокий FPS)</option>
+                  <option value="PRINT">Изоляция окна (стрим)</option>
+                </select>
+                <span class="toggle-lbl">Источник доски</span>
+                <select class="select" id="sBoardSrc">
+                  <option value="AUTO">Авто (память)</option>
+                  <option value="MEMORY" selected>Память процесса (WinRR.exe)</option>
+                  <option value="CV">Анализ кадра (резервный)</option>
+                </select>
+                <span class="toggle-lbl">Классификатор</span>
+                <select class="select">
+                  <option selected>Свёрточная сеть (быстрая)</option>
+                  <option>Глубокая модель (точная)</option>
+                </select>
+              </div>
+              <label class="toggle-row" style="margin-top:4px">
+                <span class="toggle-lbl">Отключить видеозахват DXGI (максимальный FPS игры)</span>
+                <span class="sw"><input type="checkbox" id="sNoDxgi"><span class="sw-track"></span></span>
+              </label>
+              <div style="font-size:var(--fs-xs);color:var(--ok-text)" id="sMemStat">Память: подключена к WinRR.exe (20 Гц)</div>
+            </div>
+
+            <div class="section-block">
+              <div class="section-head">
+                <span>Телеграм-бот (удалённый контроль)</span>
+                <span class="badge" id="tgBadge">Не проверен</span>
+              </div>
+              <div style="display:grid;grid-template-columns:115px 1fr;gap:6px;align-items:center">
+                <span class="toggle-lbl">Токен бота</span>
+                <div style="display:flex;gap:5px">
+                  <input type="password" class="input mono" id="tgToken" value="718293401:AAH_obsidian_demo">
+                  <button class="btn btn-xs" id="tgShowBtn">Показать</button>
+                </div>
+                <span class="toggle-lbl">ID чата</span>
+                <input class="input mono" id="tgChat" value="492817304" placeholder="Пусто = авто-привязка">
+                <span class="toggle-lbl">Прокси</span>
+                <input class="input mono" id="tgProxy" placeholder="Пусто = прямое подключение">
+              </div>
+              <label class="toggle-row"><span class="toggle-lbl">Уведомлять о завершении матчей</span><span class="sw"><input type="checkbox" checked><span class="sw-track"></span></span></label>
+              <label class="toggle-row"><span class="toggle-lbl">Умные оповещения (зависание фарма, падение FPS)</span><span class="sw"><input type="checkbox" checked><span class="sw-track"></span></span></label>
+              <div style="display:flex;align-items:center;gap:6px;margin-top:4px">
+                <button class="btn btn-xs" id="tgApplyBtn">Применить</button>
+                <button class="btn btn-xs btn-acc" id="tgTestBtn">Проверить связь</button>
+                <span style="font-size:var(--fs-2xs);color:var(--tx-muted)" id="tgMsg">Готов к проверке</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 6. Прочее -->
+          <div class="stab-pane" id="stab-misc">
+            <div class="section-block">
+              <div class="section-head"><span>Буфер повторов</span></div>
+              <label class="toggle-row"><span class="toggle-lbl">Запись видеоповторов действий</span><span class="sw"><input type="checkbox"><span class="sw-track"></span></span></label>
+              <label class="toggle-row"><span class="toggle-lbl">Повторы в полном разрешении</span><span class="sw"><input type="checkbox" checked><span class="sw-track"></span></span></label>
+            </div>
+            <div class="section-block">
+              <div class="section-head"><span>Служебные папки</span></div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn btn-xs" data-folder="Логи">Открыть логи</button>
+                <button class="btn btn-xs" data-folder="Датасет">Открыть датасет</button>
+                <button class="btn btn-xs" data-folder="Конфиг">Папка конфига</button>
+              </div>
+            </div>
+            <div class="section-block">
+              <div class="section-head"><span>Сброс</span></div>
+              <div><button class="btn btn-xs btn-err" id="sResetAll">Сбросить настройки интерфейса</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-foot">
+        <span style="font-size:var(--fs-xs);color:var(--tx-muted)">Изменения сохраняются автоматически</span>
+        <button class="btn btn-primary" id="sDoneBtn">Готово</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- =======================================================================
+       SCREEN 4: ВСЕ 6 ВТОРИЧНЫХ ДИАЛОГОВ
+       ======================================================================= -->
+  <section class="screen-pane" id="scr-dialogs">
+    <div class="dialogs-wrap">
+      <div class="seg" id="dlgTabs">
+        <button class="seg-btn active" data-dlg="calibration">1. Калибровка</button>
+        <button class="seg-btn" data-dlg="replay">2. Повторы</button>
+        <button class="seg-btn" data-dlg="winpicker">3. Выбор окна</button>
+        <button class="seg-btn" data-dlg="autolabel">4. Авторазметка</button>
+        <button class="seg-btn" data-dlg="scanner">5. Сканер ассетов</button>
+        <button class="seg-btn" data-dlg="labeling">6. Разметка клетки</button>
+      </div>
+      <div id="inlineDlgHost" style="width:100%"></div>
+    </div>
+  </section>
+
+  <!-- =======================================================================
+       SCREEN 5: ESP-ОВЕРЛЕЙ
+       ======================================================================= -->
+  <section class="screen-pane" id="scr-esp">
+    <div class="esp-grid">
+      <div class="esp-stage">
+        <div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:6px">
+            <span class="badge badge-info">Поверх WinRR.exe</span>
+            <span style="font-size:var(--fs-xs);color:var(--tx-muted)">Прозрачен для кликов · Скрыт от DXGI</span>
+          </div>
+          <div class="seg" id="espModeSeg">
+            <button class="seg-btn active" data-em="all5">Все 5 типов стрелок</button>
+            <button class="seg-btn" data-em="live">Живой бой (топ-3)</button>
+          </div>
+        </div>
+        <div class="esp-frame" id="espFrame"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;font-size:var(--fs-2xs);color:var(--tx-secondary)">
+          <span style="display:inline-flex;align-items:center;gap:4px"><span class="dot" style="background:var(--esp-dryad)"></span>Дриада</span>
+          <span style="display:inline-flex;align-items:center;gap:4px"><span class="dot" style="background:var(--esp-harlequin)"></span>Арлекин</span>
+          <span style="display:inline-flex;align-items:center;gap:4px"><span class="dot" style="background:var(--esp-scrapper)"></span>Утильщик</span>
+          <span style="display:inline-flex;align-items:center;gap:4px"><span class="dot" style="background:var(--esp-shaman)"></span>Шаман</span>
+          <span style="display:inline-flex;align-items:center;gap:4px"><span class="dot" style="background:var(--acc-text)"></span>Стандарт</span>
+        </div>
+      </div>
+
+      <div class="esp-panel">
+        <div class="section-head">
+          <span>Слои ESP-оверлея</span>
+          <span class="badge badge-acc" id="espCountBadge">8 / 8</span>
+        </div>
+        <div id="espSideToggles" style="display:flex;flex-direction:column;gap:5px"></div>
+        <div style="border-top:1px solid var(--bd-subtle);padding-top:8px;margin-top:4px;display:flex;flex-direction:column;gap:7px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span class="toggle-sub">Толщина</span>
+            <input type="range" class="pro-range" id="espSideW" min="1" max="8" value="3" style="width:120px">
+            <span class="mono" style="font-size:var(--fs-xs);width:34px;text-align:right" id="espSideWVal">3 px</span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span class="toggle-sub">Прозрачность</span>
+            <input type="range" class="pro-range" id="espSideOp" min="20" max="100" value="90" style="width:120px">
+            <span class="mono" style="font-size:var(--fs-xs);width:34px;text-align:right" id="espSideOpVal">90%</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<!-- Modal Dialog Host -->
+<div class="modal-bg" id="modalBg" role="dialog" aria-modal="true">
+  <div class="modal-box" id="modalHost"></div>
+</div>
+
+<!-- Toast Host -->
+<div class="toast-host" id="toastHost" aria-live="polite"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const PRESETS = {
+    obsidian: { name: "Обсидиан", hue: 220, sat: 14, bright: 100, mono: true },
+    ice:      { name: "Лёд",      hue: 205, sat: 88, bright: 100, mono: false },
+    emerald:  { name: "Изумруд",  hue: 156, sat: 86, bright: 100, mono: false },
+    amber:    { name: "Янтарь",   hue: 36,  sat: 92, bright: 102, mono: false },
+    indigo:   { name: "Индиго",   hue: 228, sat: 90, bright: 100, mono: false },
+  };
+
+  const UNIT_META = {
+    "Культист":   { short: "КЛ", color: "#583A85", keystone: true },
+    "Дриада":     { short: "ДР", color: "#1B684C", keystone: false },
+    "Арлекин":    { short: "АР", color: "#6A3685", keystone: false },
+    "Меч":        { short: "МЧ", color: "#265A8E", keystone: false },
+    "Утильщик":   { short: "УТ", color: "#873162", keystone: false },
+    "Шаман":      { short: "ШМ", color: "#87571A", keystone: false },
+    "Инквизитор": { short: "ИН", color: "#78591F", keystone: true },
+    "Монах":      { short: "МН", color: "#2A6576", keystone: true },
+    "Пусто":      { short: "—",  color: "#181C26", keystone: false },
+  };
+
+  const CELLS = [
+    { id: "A1", unit: "Меч",      rank: 1, upgr: 2, conf: 96, dps: "3.1 тыс",  stacks: "sword:3" },
+    { id: "A2", unit: "Дриада",   rank: 3, upgr: 3, conf: 98, dps: "1.8 тыс",  stacks: "" },
+    { id: "A3", unit: "Меч",      rank: 1, upgr: 2, conf: 95, dps: "3.0 тыс",  stacks: "sword:4" },
+    { id: "A4", unit: "Утильщик", rank: 2, upgr: 2, conf: 94, dps: "2.4 тыс",  stacks: "scrap:3" },
+    { id: "A5", unit: "Пусто",    rank: 0, upgr: 0, conf: 99, dps: "",         stacks: "" },
+    { id: "B1", unit: "Культист", rank: 3, upgr: 4, conf: 97, dps: "12.6 тыс", stacks: "sword:8" },
+    { id: "B2", unit: "Культист", rank: 3, upgr: 4, conf: 99, dps: "18.4 тыс", stacks: "sword:10" },
+    { id: "B3", unit: "Культист", rank: 4, upgr: 4, conf: 98, dps: "22.1 тыс", stacks: "sword:10" },
+    { id: "B4", unit: "Культист", rank: 3, upgr: 4, conf: 93, dps: "11.2 тыс", stacks: "sword:6", bossTarget: true },
+    { id: "B5", unit: "Меч",      rank: 2, upgr: 2, conf: 91, dps: "4.6 тыс",  stacks: "armor:-20" },
+    { id: "C1", unit: "Арлекин",  rank: 3, upgr: 2, conf: 96, dps: "1.2 тыс",  stacks: "" },
+    { id: "C2", unit: "Культист", rank: 2, upgr: 4, conf: 95, dps: "6.4 тыс",  stacks: "sword:5" },
+    { id: "C3", unit: "Пусто",    rank: 0, upgr: 0, conf: 99, dps: "",         stacks: "" },
+    { id: "C4", unit: "Дриада",   rank: 1, upgr: 3, conf: 94, dps: "0.9 тыс",  stacks: "" },
+    { id: "C5", unit: "Шаман",    rank: 2, upgr: 1, conf: 92, dps: "1.5 тыс",  stacks: "" },
+  ];
+
+  const VIS_ITEMS = [
+    { key: "merge_mode",  title: "Режим слияния и колода",      desc: "Сегмент [Ручной | F8 | Авто] и селектор архетипа" },
+    { key: "merge",       title: "Кнопка «Слить F8»",           desc: "Мгновенное одиночное слияние в доке" },
+    { key: "summon",      title: "Призыв и Авто-призыв",        desc: "Кнопка F7 и пилюля авто-призыва" },
+    { key: "abilities",   title: "Герой и Заклинание",          desc: "Пилюли авто-способностей в доке" },
+    { key: "autofarm",    title: "Фарм (цикл боёв)",            desc: "Пилюля Фарм и поповер режима/лимита" },
+    { key: "calibration", title: "Калибровка",                  desc: "Пункт в меню «Инструменты»" },
+    { key: "dataset",     title: "Датасет",                     desc: "Снимок текущего кадра в датасет" },
+    { key: "hud",         title: "Сетка превью (Выкл/Кратко/Подробно)", desc: "Переключатель отладочной сетки" },
+    { key: "frame",       title: "Кадр (сырой снимок)",         desc: "Сохранение сырого кадра для отладки" },
+    { key: "replay",      title: "Повторы матчей",              desc: "Просмотрщик сохранённых матчей" },
+    { key: "scan",        title: "Сканер ассетов",              desc: "Сканер локальных файлов игры" },
+  ];
+
+  const ESP_LAYERS = [
+    { key: "pulse",    title: "Анимированный импульс",          desc: "Бегущий луч вдоль стрелок слияния" },
+    { key: "keystone", title: "Золотая аура DPS-пешек (≥3)",    desc: "Защита ключевых пешек и формации" },
+    { key: "rank",     title: "Бейдж будущего ранга",           desc: "Итоговый ранг (Р4, Р5) у цели" },
+    { key: "dps",      title: "Реальный урон на клетках (DPS)", desc: "Компактная плашка внизу клетки" },
+    { key: "summon",   title: "Счётчик призывов (+N)",          desc: "Доступные призывы над кнопкой маны" },
+    { key: "dodge",    title: "Помощник уклонения от боссов",   desc: "Рамка, метка «УДАР» и стрелка спасения" },
+    { key: "stacks",   title: "Стаки и заряды (Меч / Утильщик)", desc: "Сферы Меча и заряды Утильщика" },
+    { key: "armor",    title: "Срез брони (босс и пешки)",      desc: "Процент сломанной брони сверху и на клетках" },
+  ];
+
+  const st = {
+    screen: "main",
+    appState: "recording",
+    viewMode: "focus",
+    dbgLayer: "off",
+    inspTab: "ai",
+    settingsTab: "appearance",
+    activeDlg: "calibration",
+    boundWin: "WinRR.exe",
+    mergeMode: "SEMI_AUTO",
+    autoSummon: true,
+    autoHero: true,
+    autoSpell: true,
+    farmOn: false,
+    farmMode: "COOP_CHAPTER_6",
+    farmLimit: 0,
+    theme: { hue: 220, sat: 14, bright: 100, font: 100, density: "ultra", poster: false, preset: "obsidian" },
+    hidden: new Set(["frame", "replay", "scan"]),
+    esp: {
+      on: true, mode: "all5", width: 3, opacity: 90,
+      layers: { pulse: true, keystone: true, rank: true, dps: true, summon: true, dodge: true, stacks: true, armor: true },
+    },
+    miniHud: { danger: 24, endless: false },
+    labelCell: "B2",
+    feed: [
+      { time: "04:16", icon: "merge",  text: "Слияние C3 → B3 (Культист Р4)" },
+      { time: "04:09", icon: "summon", text: "Призыв (540 м → Дриада)" },
+      { time: "03:58", icon: "energy", text: "Герой: Русалка (щит)" },
+      { time: "03:45", icon: "merge",  text: "Слияние A1 → B1 (Меч +2 сф.)" },
+      { time: "03:32", icon: "summon", text: "Улучшение: Культист ур. 4" },
+      { time: "03:18", icon: "merge",  text: "Копия Арлекина C1 → A2" },
+    ],
+    calib: {
+      profile: "1920x1080", activeZone: "board", sug: null,
+      zones: {
+        board: { name: "Поле 3×5", x: 14, y: 40, w: 72, h: 34 },
+        mana:  { name: "Мана",     x: 34, y: 79, w: 32, h: 11 },
+        wave:  { name: "Волна",    x: 20, y: 6,  w: 60, h: 10 },
+        hero:  { name: "Герой",    x: 70, y: 79, w: 22, h: 11 },
+        deck:  { name: "Колода",   x: 10, y: 92, w: 80, h: 6  },
+      },
+    },
+    replay: {
+      sel: 0, frame: 12,
+      items: [
+        { time: "04:16", title: "Слияние C3 → B3 (Культист Р4)", match: "Совпал с ИИ", delta: "+18.4", wave: "Волна 4", mana: "840", note: "Центральный крест Культистов; прирост DPS +11.8 тыс/с.", before: ["C3: КЛ Р3", "B3: КЛ Р3"], after: ["C3: Пусто", "B3: КЛ Р4"] },
+        { time: "03:58", title: "Герой: Русалка (щит)",          match: "Совпал с ИИ", delta: "+9.2",  wave: "Волна 4", mana: "580", note: "Снят дебафф Бедлама перед выходом босса.",                before: ["Заряд: 100%", "Дебафф: B4"], after: ["Заряд: 0%", "Щит: активен"] },
+        { time: "03:45", title: "Слияние A1 → B1 (Меч)",         match: "Топ-2 ИИ",    delta: "+5.1",  wave: "Волна 3", mana: "490", note: "Добавлены 2 синие сферы на центральных DPS-пешек.",        before: ["A1: МЧ Р1", "B1: МЧ Р1"], after: ["A1: Пусто", "B1: КЛ +2 сф."] },
+        { time: "03:18", title: "Копия Арлекина C1 → A2",        match: "Совпал с ИИ", delta: "+14.0", wave: "Волна 3", mana: "310", note: "Скопирована Дриада Р3 для усиления B2.",                   before: ["C1: АР Р3", "A2: ДР Р3"], after: ["C1: ДР Р3", "A2: ДР Р3"] },
+      ],
+    },
+    autolabel: {
+      sel: 0, clips: false,
+      items: [
+        { cell: "B2", unit: "Культист", rank: 3, conf: 98, status: "pending", res: "68×68" },
+        { cell: "A2", unit: "Дриада",   rank: 3, conf: 96, status: "pending", res: "68×68" },
+        { cell: "C1", unit: "Арлекин",  rank: 3, conf: 91, status: "pending", res: "68×68" },
+        { cell: "A4", unit: "Утильщик", rank: 2, conf: 84, status: "pending", res: "68×68" },
+        { cell: "B3", unit: "Культист", rank: 4, conf: 97, status: "pending", res: "68×68" },
+        { cell: "C5", unit: "Шаман",    rank: 2, conf: 78, status: "pending", res: "68×68" },
+      ],
+    },
+    scanner: {
+      running: false, pct: 0, timer: null, files: 0, total: 1240, assets: 0, units: 0, heroes: 0, errors: 0,
+      cur: "Ожидание", log: ["Сканер готов · C:\\Games\\RushRoyale\\WinRR_Data"],
+    },
+  };
+
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = s => String(s).replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+
+  function toast(msg, kind = "info") {
+    const el = document.createElement("div");
+    el.className = "toast" + (kind === "ok" ? " toast-ok" : kind === "warn" ? " toast-warn" : kind === "err" ? " toast-err" : "");
+    const d = kind === "ok" ? "dot-ok" : kind === "warn" ? "dot-warn" : kind === "err" ? "dot-err" : "dot-acc";
+    el.innerHTML = `<span class="dot ${d}"></span><span>${esc(msg)}</span>`;
+    $("#toastHost").appendChild(el);
+    setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity 160ms"; setTimeout(() => el.remove(), 180); }, 2200);
+  }
+
+  /* =========================================================================
+     THEME ENGINE (Stealth Obsidian default + WCAG AA Guard)
+     ========================================================================= */
+  function hsl2rgb(h, s, l) {
+    h = ((h % 360) + 360) % 360 / 360;
+    s = Math.max(0, Math.min(1, s));
+    l = Math.max(0, Math.min(1, l));
+    if (s === 0) { const v = Math.round(l * 255); return [v, v, v]; }
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const f = t => {
+      if (t < 0) t += 1; if (t > 1) t -= 1;
+      if (t < 1/6) return p + (q - p) * 6 * t;
+      if (t < 1/2) return q;
+      if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+      return p;
+    };
+    return [Math.round(f(h + 1/3) * 255), Math.round(f(h) * 255), Math.round(f(h - 1/3) * 255)];
+  }
+  const rgb2hex = ([r, g, b]) => "#" + [r, g, b].map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+  function lum([r, g, b]) {
+    const c = [r, g, b].map(v => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  }
+  const cr = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+
+  function hueRu(h, sat) {
+    if (sat <= 18) return "Обсидиан";
+    const d = ((h % 360) + 360) % 360;
+    if (d < 18 || d >= 342) return "Рубин";
+    if (d < 50) return "Янтарь";
+    if (d < 120) return "Олива";
+    if (d < 175) return "Изумруд";
+    if (d < 215) return "Лёд";
+    if (d < 252) return "Индиго";
+    if (d < 295) return "Аметист";
+    return "Пурпур";
+  }
+
+  function applyTheme() {
+    const { hue, sat, bright, font, density, poster, preset } = st.theme;
+    const isObsidianMono = preset === "obsidian" || sat <= 16;
+    const satF = sat / 100;
+    const brF = Math.max(0.70, Math.min(1.35, bright / 100));
+    const sBg = isObsidianMono ? 0.05 : Math.min(0.11, 0.06 * satF);
+    const sBd = isObsidianMono ? 0.08 : Math.min(0.18, 0.10 * satF);
+    const cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+    const cCanv  = hsl2rgb(hue, sBg, cl(0.036 * brF, 0.024, 0.080));
+    const cStrip = hsl2rgb(hue, sBg, cl(0.066 * brF, 0.045, 0.115));
+    const cSurf  = hsl2rgb(hue, sBg, cl(0.098 * brF, 0.068, 0.150));
+    const cHov   = hsl2rgb(hue, sBg, cl(0.135 * brF, 0.096, 0.195));
+    const cPrs   = hsl2rgb(hue, sBg, cl(0.048 * brF, 0.030, 0.090));
+    const cBdSub = hsl2rgb(hue, sBd, cl(0.138 * brF, 0.100, 0.205));
+    const cBdDef = hsl2rgb(hue, sBd, cl(0.188 * brF, 0.140, 0.265));
+    const cBdStr = hsl2rgb(hue, sBd, cl(0.260 * brF, 0.205, 0.355));
+
+    let cAcc, cAccH, cAccP, cOnAcc, cAccTx, cAccSub, cAccBd, ratio;
+    const white = [255, 255, 255], ink = [8, 9, 11];
+
+    if (isObsidianMono) {
+      // Crisp Stealth Obsidian Graphite-Silver accent (WCAG AAA 14.5:1)
+      cAcc    = hsl2rgb(hue, 0.12, 0.88);
+      cAccH   = hsl2rgb(hue, 0.12, 0.94);
+      cAccP   = hsl2rgb(hue, 0.12, 0.78);
+      cOnAcc  = ink;
+      cAccTx  = hsl2rgb(hue, 0.14, 0.86);
+      cAccSub = hsl2rgb(hue, 0.12, cl(0.125 * brF, 0.095, 0.18));
+      cAccBd  = hsl2rgb(hue, 0.14, cl(0.260 * brF, 0.210, 0.36));
+      ratio   = cr(cAcc, cOnAcc);
+    } else {
+      const sAcc = Math.max(0.25, Math.min(0.78, 0.68 * satF));
+      let lS = 0.52;
+      cAcc = hsl2rgb(hue, sAcc, lS);
+      const crW = cr(cAcc, white), crI = cr(cAcc, ink);
+      cOnAcc = crW >= crI ? white : ink;
+      ratio = Math.max(crW, crI);
+      for (let i = 0; i < 20 && ratio < 4.55; i++) {
+        lS = cOnAcc === white ? Math.max(0.32, lS - 0.015) : Math.min(0.74, lS + 0.015);
+        cAcc = hsl2rgb(hue, sAcc, lS);
+        ratio = cr(cAcc, cOnAcc);
+      }
+      cAccH = hsl2rgb(hue, sAcc, Math.min(0.80, lS + 0.05));
+      cAccP = hsl2rgb(hue, sAcc, Math.max(0.24, lS - 0.06));
+      let lT = 0.68;
+      cAccTx = hsl2rgb(hue, Math.min(0.76, sAcc + 0.04), lT);
+      for (let i = 0; i < 20 && cr(cAccTx, cSurf) < 5.0; i++) {
+        lT = Math.min(0.88, lT + 0.015);
+        cAccTx = hsl2rgb(hue, Math.min(0.76, sAcc + 0.04), lT);
+      }
+      cAccSub = hsl2rgb(hue, Math.min(0.36, sAcc * 0.52), cl(0.145 * brF, 0.10, 0.21));
+      cAccBd  = hsl2rgb(hue, Math.min(0.54, sAcc * 0.78), cl(0.340 * brF, 0.26, 0.46));
+    }
+
+    const r = document.documentElement.style;
+    r.setProperty("--bg-canvas", rgb2hex(cCanv));
+    r.setProperty("--bg-strip", rgb2hex(cStrip));
+    r.setProperty("--bg-surface", rgb2hex(cSurf));
+    r.setProperty("--bg-hover", rgb2hex(cHov));
+    r.setProperty("--bg-pressed", rgb2hex(cPrs));
+    r.setProperty("--bd-subtle", rgb2hex(cBdSub));
+    r.setProperty("--bd-default", rgb2hex(cBdDef));
+    r.setProperty("--bd-strong", rgb2hex(cBdStr));
+    r.setProperty("--acc-solid", rgb2hex(cAcc));
+    r.setProperty("--acc-hover", rgb2hex(cAccH));
+    r.setProperty("--acc-pressed", rgb2hex(cAccP));
+    r.setProperty("--tx-on-acc", rgb2hex(cOnAcc));
+    r.setProperty("--acc-text", rgb2hex(cAccTx));
+    r.setProperty("--acc-subtle", rgb2hex(cAccSub));
+    r.setProperty("--acc-border", rgb2hex(cAccBd));
+    r.setProperty("--font-scale", String(font / 100));
+
+    if (poster) {
+      r.setProperty("--bg-strip-active", `rgba(${cStrip[0]},${cStrip[1]},${cStrip[2]},0.90)`);
+      r.setProperty("--bg-surface-active", `rgba(${cSurf[0]},${cSurf[1]},${cSurf[2]},0.92)`);
+    } else {
+      r.setProperty("--bg-strip-active", rgb2hex(cStrip));
+      r.setProperty("--bg-surface-active", rgb2hex(cSurf));
+    }
+
+    document.body.classList.toggle("density-normal", density === "normal");
+    document.body.classList.toggle("poster-on", poster);
+
+    $("#pHue").value = hue; $("#pHueVal").textContent = `${hue}°`;
+    $("#pSat").value = sat; $("#pSatVal").textContent = `${sat}%`;
+    $("#pBright").value = bright; $("#pBrightVal").textContent = `${bright}%`;
+    $("#pFont").value = font; $("#pFontVal").textContent = `${font}%`;
+    $("#pPosterBtn").textContent = `Фон: ${poster ? "Вкл" : "Выкл"}`;
+    $("#pPosterBtn").classList.toggle("active", poster);
+
+    $("#sHue").value = hue; $("#sHueVal").textContent = `${hue}° · ${hueRu(hue, sat)}`;
+    $("#sSat").value = sat; $("#sSatVal").textContent = `${sat}%`;
+    $("#sBright").value = bright; $("#sBrightVal").textContent = `${bright}%`;
+    $("#sFont").value = font; $("#sFontVal").textContent = `${font}%`;
+    $("#sDensity").value = density;
+    $("#sPosterChk").checked = poster;
+    $("#sContrastBadge").textContent = `Контраст акцента: ${ratio.toFixed(1)}:1 (AA)`;
+
+    $$("#pPresets button, #sPresets button").forEach(b => b.classList.toggle("active", b.dataset.preset === preset));
+    $$("#pDensity button").forEach(b => b.classList.toggle("active", b.dataset.dens === density));
+
+    renderEsp();
+  }
+
+  /* =========================================================================
+     EXACT 500x300 ARROW GEOMETRY (Triangular Arrowhead + Contrast Halo)
+     ========================================================================= */
+  function cell500(id) {
+    const r = { A: 0, B: 1, C: 2 }[id[0]] ?? 0;
+    const c = (parseInt(id.slice(1), 10) || 1) - 1;
+    return { x: c * 100 + 50, y: r * 100 + 50 };
+  }
+
+  function arrowSvg(x1, y1, x2, y2, mx, my, color, sw, pulse, dashed) {
+    const dx = x2 - mx, dy = y2 - my;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    const tipX = x2 - ux * 10, tipY = y2 - uy * 10;
+    const hLen = 13 + sw * 0.8, hHalf = 7 + sw * 0.45;
+    const bX = tipX - ux * hLen, bY = tipY - uy * hLen;
+    const lx = bX - uy * hHalf, ly = bY + ux * hHalf;
+    const rx = bX + uy * hHalf, ry = bY - ux * hHalf;
+    const sEndX = tipX - ux * (hLen * 0.65), sEndY = tipY - uy * (hLen * 0.65);
+    const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${sEndX.toFixed(1)} ${sEndY.toFixed(1)}`;
+    const pts = `${tipX.toFixed(1)},${tipY.toFixed(1)} ${lx.toFixed(1)},${ly.toFixed(1)} ${rx.toFixed(1)},${ry.toFixed(1)}`;
+    const dash = dashed ? `stroke-dasharray="9 6" class="esp-pulse-line"` : "";
+    const pulseEl = pulse
+      ? `<path d="${d}" fill="none" stroke="#FFFFFF" stroke-width="${Math.max(1.5, sw * 0.5)}" stroke-dasharray="10 24" stroke-linecap="round" class="esp-pulse-line" opacity="0.88"/>`
+      : "";
+    return `
+      <path d="${d}" fill="none" stroke="#08090B" stroke-width="${sw + 4}" stroke-linecap="round" opacity="0.88"/>
+      <polygon points="${pts}" fill="#08090B" stroke="#08090B" stroke-width="3.2" stroke-linejoin="round" opacity="0.88"/>
+      <path d="${d}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" ${dash}/>
+      ${pulseEl}
+      <circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="${Math.max(4, sw + 1)}" fill="${color}" stroke="#08090B" stroke-width="1.8"/>
+      <polygon points="${pts}" fill="${color}"/>`;
+  }
+
+  /* =========================================================================
+     MAIN GAME PREVIEW & APP STATE SYNC
+     ========================================================================= */
+  function renderPreview() {
+    const s = st.appState;
+    const empty = s === "idle" || s === "nowindow";
+    $("#stageEmpty").style.display = empty ? "flex" : "none";
+    $("#liveCanvas").style.display = empty ? "none" : "flex";
+    $("#stageCorners").style.display = empty ? "none" : "flex";
+    $("#aiMovePill").style.display = empty ? "none" : "inline-flex";
+
+    if (empty) {
+      const ic = $("#emptyIc");
+      if (s === "nowindow") {
+        ic.className = "empty-ic err";
+        ic.innerHTML = `<svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
+        $("#emptyHead").textContent = "Окно Rush Royale не найдено";
+        $("#emptySub").textContent = "Запустите игру или привяжите процесс WinRR.exe вручную.";
+        $("#btnEmptyRun").textContent = "Повторить поиск";
+      } else {
+        ic.className = "empty-ic";
+        ic.innerHTML = `<svg class="ic ic-lg" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
+        $("#emptyHead").textContent = "Готово к запуску";
+        $("#emptySub").textContent = "Нажмите «Старт» в нижнем доке или выберите окно WinRR.exe.";
+        $("#btnEmptyRun").textContent = "Запустить";
+      }
+      return;
+    }
+
+    const cl = $("#cornerLeft"), cd = $("#cornerDot"), cs = $("#cornerStatus");
+    if (s === "paused") { cl.className = "corner-chip pause"; cd.className = "dot dot-warn"; cs.textContent = "ПАУЗА 04:18"; }
+    else if (s === "autopilot") { cl.className = "corner-chip auto"; cd.className = "dot dot-err"; cs.textContent = "АВТО-ПИЛОТ 04:18"; }
+    else if (s === "autofarm") { cl.className = "corner-chip farm"; cd.className = "dot dot-ok"; cs.textContent = "АВТО-ФАРМ · БОЙ 3"; }
+    else if (s === "danger") { cl.className = "corner-chip rec"; cd.className = "dot dot-err"; cs.textContent = "УГРОЗА 84% · 05:02"; }
+    else { cl.className = "corner-chip rec"; cd.className = "dot dot-err"; cs.textContent = "ЗАПИСЬ 03:42"; }
+    $("#cornerRight").textContent = "59 FPS · DXGI";
+    $("#zenStatus").textContent = cs.textContent;
+    $("#zenDot").className = cd.className;
+
+    const dangerPct = s === "danger" ? 84 : s === "autofarm" ? 36 : 24;
+    const bossOz = s === "danger" ? 68 : 42;
+    const dbg = st.dbgLayer;
+
+    const cellsHtml = CELLS.map(cell => {
+      const m = UNIT_META[cell.unit] || UNIT_META["Пусто"];
+      const isEmp = cell.unit === "Пусто";
+      const bSt = dbg !== "off" ? `border-color:${isEmp ? "#475569" : "var(--acc-text)"};` : "";
+      const dbgEl = dbg === "compact"
+        ? `<span style="position:absolute;bottom:2px;right:3px;font-family:var(--font-mono);font-size:8px;color:#93C5FD">${cell.id} ${cell.conf}%</span>`
+        : dbg === "full"
+          ? `<span style="position:absolute;bottom:2px;left:2px;right:2px;font-family:var(--font-mono);font-size:8px;color:#ECEFF4;background:rgba(8,9,11,0.88);padding:0 2px;border-radius:2px;text-align:center">${cell.id}·${m.short}·${cell.conf}%</span>`
+          : "";
+      const dodgeEl = (s === "danger" && cell.bossTarget)
+        ? `<span style="position:absolute;inset:1px;border:2px dashed #EF4444;border-radius:4px;pointer-events:none"></span><span style="position:absolute;bottom:2px;left:50%;transform:translateX(-50%);background:#251115;color:#FCA5A5;border:1px solid #EF4444;font-size:8px;font-weight:800;padding:0 3px;border-radius:3px">УДАР</span>`
+        : "";
+      return `
+        <div class="rr-cell ${isEmp ? "empty" : ""}" style="${bSt}" title="${cell.id}: ${cell.unit} Р${cell.rank}">
+          ${!isEmp ? `<span class="rr-rank">Р${cell.rank}</span><div class="rr-pawn" style="background:${m.color}">${m.short}</div>` : `<span style="font-size:9px;color:#475569">${cell.id}</span>`}
+          ${dbgEl}${dodgeEl}
+        </div>`;
+    }).join("");
+
+    const aFrom = s === "danger" ? "B4" : "B2";
+    const aTo = s === "danger" ? "C4" : "B3";
+    const aCol = s === "danger" ? "#EF4444" : "#10B981";
+    const p1 = cell500(aFrom), p2 = cell500(aTo);
+    const arr = arrowSvg(p1.x, p1.y, p2.x, p2.y, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - 22, aCol, 3.6, true, s === "danger");
+
+    const roiEl = dbg === "full" ? `
+      <div style="position:absolute;inset:6px 8px auto 8px;height:40px;border:1px dashed #60A5FA;border-radius:4px;pointer-events:none">
+        <span style="position:absolute;top:-7px;left:5px;background:#08090B;color:#60A5FA;font-size:8px;padding:0 4px;font-family:var(--font-mono)">ROI: Волна</span>
+      </div>
+      <div style="position:absolute;inset:auto 8px 6px 8px;height:44px;border:1px dashed #34D399;border-radius:4px;pointer-events:none">
+        <span style="position:absolute;top:-7px;left:5px;background:#08090B;color:#34D399;font-size:8px;padding:0 4px;font-family:var(--font-mono)">ROI: Мана / Герой</span>
+      </div>` : "";
+
+    $("#liveCanvas").innerHTML = `
+      <div class="rr-arena">
+        <div class="rr-boss-bar">
+          <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:700;color:#DCE4F0">
+            <span>${s === "danger" ? "Босс: Бедлам · Атака!" : "Волна 4/5 · Трибунал"}</span>
+            <span class="tabular" style="color:${s === "danger" ? "#F58B97" : "#9BA3B0"}">${bossOz}% ОЗ</span>
+          </div>
+          <div class="rr-hp-track"><div class="rr-hp-fill" style="width:${bossOz}%"></div></div>
+        </div>
+        <div class="rr-track-lane">
+          <span style="font-size:10px;color:#6C7483;font-weight:600">Дорожка врагов</span>
+          <span class="badge ${dangerPct > 70 ? "badge-err" : "badge-ok"} tabular">Плотность ${dangerPct}%</span>
+        </div>
+        <div class="rr-board-wrap">
+          <div class="rr-board-grid">${cellsHtml}</div>
+          <svg class="esp-board-svg" viewBox="0 0 500 300" preserveAspectRatio="xMidYMid meet">${arr}</svg>
+        </div>
+        <div class="rr-bottom">
+          <div class="rr-pad"><span style="font-size:9px;color:#6C7483">Заклинание</span><span style="color:#5CE0A8">Готово</span></div>
+          <div class="rr-pad" style="border-color:var(--acc-border);background:var(--acc-subtle)"><span style="font-size:9px;color:var(--acc-text)">Призыв · 170 м</span><span class="tabular" style="font-size:11px;color:#ECEFF4">Мана: 840</span></div>
+          <div class="rr-pad"><span style="font-size:9px;color:#6C7483">Русалка</span><span style="color:#5CE0A8">Готов</span></div>
+        </div>
+        ${roiEl}
+      </div>`;
+  }
+
+  function applyAppState(next) {
+    st.appState = next;
+    $$("[data-st]").forEach(b => b.classList.toggle("active", b.dataset.st === next));
+    const live = !["idle", "nowindow"].includes(next);
+    const paused = next === "paused";
+    const auto = next === "autopilot" || next === "autofarm";
+
+    $("#btnStart").disabled = live && !paused;
+    $("#btnPause").disabled = !live;
+    $("#btnPause").classList.toggle("active", paused);
+    $("#btnStop").disabled = !live;
+
+    // Conditional top stage alert (ONLY Autopilot or High Danger)
+    const al = $("#stageAlert");
+    if (next === "autopilot") {
+      al.classList.add("visible");
+      $("#stageAlertText").textContent = "Авто-пилот активен · F10 / Esc — экстренный стоп";
+      $("#btnAlertStop").style.display = "inline-flex";
+    } else if (next === "danger") {
+      al.classList.add("visible");
+      $("#stageAlertText").textContent = "Высокая угроза 84% · Цель босса: B4 (требуется уклонение)";
+      $("#btnAlertStop").style.display = "none";
+    } else {
+      al.classList.remove("visible");
+    }
+
+    // Merge mode segmented control
+    if (auto) st.mergeMode = "AUTO";
+    else if (st.mergeMode === "AUTO") st.mergeMode = "SEMI_AUTO";
+    $$("#mergeModeSeg button").forEach(b => {
+      b.classList.remove("active", "active-danger");
+      if (b.dataset.mm === st.mergeMode) b.classList.add(st.mergeMode === "AUTO" ? "active-danger" : "active");
+    });
+
+    // Auto-farm sync
+    if (next === "autofarm") st.farmOn = true;
+    else if (!live) st.farmOn = false;
+    syncFarmUi();
+
+    // Pipeline cluster & popover
+    const pMap = {
+      idle:      { lbl: `${st.boundWin} · Ожидание`, dot: "dot-warn", b: "2/6 · Ожидание", bCls: "badge-warn", s: [1,0,1,0,0,0] },
+      recording: { lbl: `${st.boundWin} · 60 FPS`,   dot: "dot-ok",   b: "5/6 · Активен",  bCls: "badge-ok",   s: [1,1,1,1,0,1] },
+      paused:    { lbl: `${st.boundWin} · Пауза`,    dot: "dot-warn", b: "4/6 · Пауза",    bCls: "badge-warn", s: [1,0,1,1,0,1] },
+      autopilot: { lbl: `${st.boundWin} · АВТО`,     dot: "dot-err",  b: "6/6 · Авто-пилот", bCls: "badge-err", s: [1,1,1,1,1,1] },
+      autofarm:  { lbl: `${st.boundWin} · ФАРМ`,     dot: "dot-ok",   b: "6/6 · Авто-фарм", bCls: "badge-ok",  s: [1,1,1,1,1,1] },
+      danger:    { lbl: `${st.boundWin} · УГРОЗА`,   dot: "dot-err",  b: "5/6 · Тревога",  bCls: "badge-err",  s: [1,1,1,1,0,1] },
+      nowindow:  { lbl: "Окно не найдено",           dot: "dot-err",  b: "0/6 · Нет окна", bCls: "badge-err",  s: [0,0,0,0,0,0] },
+    }[next];
+    $("#pipeDot").className = `dot ${pMap.dot}`;
+    $("#pipeLabel").textContent = pMap.lbl;
+    $("#pipeBadge").textContent = pMap.b;
+    $("#pipeBadge").className = `badge ${pMap.bCls}`;
+    const names = [
+      ["Процесс WinRR.exe", pMap.s[0] ? "Подключён" : "Не найден"],
+      ["Захват DXGI",       pMap.s[1] ? "60 FPS" : "Остановлен"],
+      ["Калибровка 3×5",    pMap.s[2] ? "1920×1080" : "Не проверена"],
+      ["Наблюдение",        pMap.s[3] ? "20 Гц" : "Выкл"],
+      ["Обучение",          pMap.s[4] ? "Активно" : "В фоне"],
+      ["Теневой ИИ",        pMap.s[5] ? "13.8 мс" : "Ожидание"],
+    ];
+    $("#pipeRowsHost").innerHTML = names.map((row, i) => `
+      <div class="pipe-row">
+        <span style="display:inline-flex;align-items:center;gap:6px">
+          <span class="dot ${pMap.s[i] ? "dot-ok" : (next === "nowindow" && i === 0 ? "dot-err" : "")}"></span>
+          <span>${row[0]}</span>
+        </span>
+        <span class="mono" style="font-size:var(--fs-2xs);color:var(--tx-muted)">${row[1]}</span>
+      </div>`).join("");
+
+    // Top Horizontal Telemetry Strip & Inspector AI Card
+    const pill = $("#aiMovePill");
+    if (!live) {
+      $("#tWave").textContent = "—"; $("#tTime").textContent = "00:00"; $("#tMana").textContent = "—";
+      $("#tBoard").textContent = "0/15"; $("#tDanger").textContent = "0%"; $("#tDanger").style.color = "var(--tx-muted)";
+      $("#tDps").textContent = "—"; $("#tHero").textContent = "—"; $("#tHero").style.color = "var(--tx-muted)";
+      $("#tOpp").textContent = "Соперник: —";
+      $("#aiConfBadge").textContent = "Нет данных"; $("#aiConfBadge").className = "badge";
+      $("#aiTitle").textContent = "Ожидание матча";
+      $("#aiSub").textContent = next === "nowindow" ? "Привяжите окно WinRR.exe" : "Нажмите «Старт» для анализа";
+      $("#aiCoords").textContent = "—";
+      $("#aiWhy").innerHTML = `<li>Нет активного матча — анализ приостановлен</li><li>После запуска здесь появятся аргументы ИИ</li>`;
+      $("#aiAlts").innerHTML = `<div class="kv-row"><span class="kv-k">Альтернативы</span><span class="kv-v">—</span></div>`;
+      $("#plBadge").textContent = "Нет данных"; $("#plBadge").className = "badge";
+      $("#plMove").textContent = "Ожидание хода…";
+      $("#plMatch").textContent = "—"; $("#plMatch").style.color = "var(--tx-muted)";
+      $("#plDelta").textContent = "0.0"; $("#plDelta").style.color = "var(--tx-muted)";
+      $("#mRecBadge").textContent = "Остановлена"; $("#mRecBadge").className = "badge";
+    } else {
+      const dg = next === "danger" ? 84 : next === "autofarm" ? 36 : 24;
+      const dgCol = dg > 70 ? "var(--err-text)" : dg >= 40 ? "var(--warn-text)" : "var(--ok-text)";
+      $("#tWave").textContent = next === "danger" ? "5/5" : "4/5";
+      $("#tTime").textContent = next === "danger" ? "05:02" : "04:18";
+      $("#tMana").textContent = next === "danger" ? "310" : "840";
+      $("#tBoard").textContent = "13/15";
+      $("#tDanger").textContent = `${dg}%`; $("#tDanger").style.color = dgCol;
+      $("#tDps").textContent = next === "danger" ? "1.6М" : "1.4М";
+      $("#tHero").textContent = next === "danger" ? "КД 4с" : "Готов";
+      $("#tHero").style.color = next === "danger" ? "var(--warn-text)" : "var(--ok-text)";
+      $("#tOpp").textContent = "Соп. 420м · 1.4М";
+      $("#mRecBadge").textContent = paused ? "Пауза" : "Идёт запись";
+      $("#mRecBadge").className = paused ? "badge badge-warn" : "badge badge-ok";
+
+      if (next === "danger") {
+        pill.className = "ai-move-pill urgent";
+        $("#pillDot").className = "dot dot-err";
+        $("#pillConf").textContent = "ИИ 96%"; $("#pillConf").style.color = "var(--err-text)";
+        $("#pillMove").textContent = "Уклонение B4 → C4 · Спасти Культиста";
+        $("#aiConfBadge").textContent = "96% · Срочно"; $("#aiConfBadge").className = "badge badge-err";
+        $("#aiTitle").textContent = "Уклонение: спасти Культиста";
+        $("#aiSub").textContent = "Босс нацелился в B4 — срочное слияние";
+        $("#aiCoords").textContent = "B4 → C4";
+        $("#aiWhy").innerHTML = `<li>Босс Бедлам целится в ключевого Культиста (B4)</li><li>Угроза дорожки критическая (84%)</li><li>Слияние B4 → C4 сохраняет DPS и снимает метку</li>`;
+        $("#aiAlts").innerHTML = `<div class="kv-row"><span class="kv-k">Щит Русалки</span><span class="kv-v tabular">+24.6</span></div><div class="kv-row"><span class="kv-k">Слить Дриаду (A2 → B2)</span><span class="kv-v tabular">+12.1</span></div>`;
+        $("#plBadge").textContent = "Ждём реакцию"; $("#plBadge").className = "badge badge-warn";
+        $("#plMove").textContent = "C3 → B3 (Слияние)";
+        $("#plMatch").textContent = "Предыдущий ход"; $("#plMatch").style.color = "var(--warn-text)";
+        $("#plDelta").textContent = "+8.2"; $("#plDelta").style.color = "var(--warn-text)";
+      } else {
+        pill.className = "ai-move-pill";
+        $("#pillDot").className = "dot dot-ok";
+        $("#pillConf").textContent = "ИИ 92%"; $("#pillConf").style.color = "var(--ok-text)";
+        $("#pillMove").textContent = "Слить B2 → B3 · Культист Р3";
+        $("#aiConfBadge").textContent = "92% · Готов"; $("#aiConfBadge").className = "badge badge-ok";
+        $("#aiTitle").textContent = "Слить Культиста в центр";
+        $("#aiSub").textContent = "Усиление ключевого DPS до ранга 4";
+        $("#aiCoords").textContent = "B2 → B3";
+        $("#aiWhy").innerHTML = `<li>Центральный крест получит +34% к DPS</li><li>Ключевая формация колоды сохраняется</li><li>Низкая угроза (24%) — безопасно улучшать</li>`;
+        $("#aiAlts").innerHTML = `<div class="kv-row"><span class="kv-k">Копия Арлекина (C1 → B2)</span><span class="kv-v tabular">+14.2</span></div><div class="kv-row"><span class="kv-k">Призыв новой пешки (840 м)</span><span class="kv-v tabular">+9.8</span></div>`;
+        $("#plBadge").textContent = "Совпал с ИИ"; $("#plBadge").className = "badge badge-ok";
+        $("#plMove").textContent = "C3 → B3 (Слияние)";
+        $("#plMatch").textContent = "Точное (#1)"; $("#plMatch").style.color = "var(--ok-text)";
+        $("#plDelta").textContent = "+18.4"; $("#plDelta").style.color = "var(--ok-text)";
+      }
+    }
+    renderPreview();
+    renderMiniHud();
+  }
+
+  function syncFarmUi() {
+    const b = $("#tglFarm"), d = $("#farmDot");
+    b.className = st.farmOn ? "pill-toggle on-ok" : "pill-toggle";
+    d.className = st.farmOn ? "dot dot-ok" : "dot";
+    const lim = st.farmLimit > 0 ? st.farmLimit : "∞";
+    $("#farmPopBadge").textContent = st.farmOn ? "Активен" : "Выкл";
+    $("#farmPopBadge").className = st.farmOn ? "badge badge-ok" : "badge";
+    $("#farmPopStatus").textContent = st.farmOn ? `Бой 3 из ${lim} · 14м 22с · В бою` : "Фарм: выключен";
+    $("#farmPopStatus").style.color = st.farmOn ? "var(--ok-text)" : "var(--tx-muted)";
+    renderMiniHud();
+  }
+
+  function applyVisibility() {
+    $$("[data-vis]").forEach(el => {
+      el.style.display = st.hidden.has(el.dataset.vis) ? "none" : "";
+    });
+  }
+
+  /* =========================================================================
+     FEED, DEBUG TABLE, SETTINGS TOGGLES
+     ========================================================================= */
+  function renderFeed() {
+    const ic = {
+      merge:  `<svg class="ic ic-xs" style="color:var(--acc-text)" viewBox="0 0 24 24"><path d="M8 6l4 4 4-4"/><path d="M12 10v10"/></svg>`,
+      summon: `<svg class="ic ic-xs" style="color:var(--ok-text)" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`,
+      energy: `<svg class="ic ic-xs" style="color:var(--warn-text)" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+    };
+    $("#feedHost").innerHTML = st.feed.slice(0, 6).map(a => `
+      <div class="feed-item">
+        ${ic[a.icon] || ic.merge}
+        <span class="feed-time">${a.time}</span>
+        <span class="feed-txt" title="${esc(a.text)}">${esc(a.text)}</span>
+      </div>`).join("");
+  }
+
+  function renderCellsTable() {
+    const body = $("#cellsBody");
+    body.innerHTML = CELLS.map(c => `
+      <tr data-cid="${c.id}" title="Двойной клик — разметить клетку ${c.id}">
+        <td class="mono" style="color:var(--acc-text);font-weight:700">${c.id}</td>
+        <td>${c.unit}</td>
+        <td class="tabular">${c.rank || "—"}</td>
+        <td class="tabular">${c.upgr || "—"}</td>
+        <td class="tabular" style="color:${c.conf >= 95 ? "var(--ok-text)" : "var(--tx-secondary)"}">${c.conf}%</td>
+      </tr>`).join("");
+    $$("tr", body).forEach(tr => {
+      tr.addEventListener("click", () => { $$("tr", body).forEach(r => r.classList.remove("selected")); tr.classList.add("selected"); });
+      tr.addEventListener("dblclick", () => { st.labelCell = tr.dataset.cid; openModal("labeling"); });
+    });
+  }
+
+  function renderVisToggles() {
+    const host = $("#sBtnToggles");
+    host.innerHTML = VIS_ITEMS.map(x => `
+      <label class="toggle-row">
+        <div><div class="toggle-lbl">${x.title}</div><div class="toggle-sub">${x.desc}</div></div>
+        <span class="sw"><input type="checkbox" data-vk="${x.key}" ${!st.hidden.has(x.key) ? "checked" : ""}><span class="sw-track"></span></span>
+      </label>`).join("");
+    $$("input[data-vk]", host).forEach(i => i.addEventListener("change", () => {
+      if (i.checked) st.hidden.delete(i.dataset.vk); else st.hidden.add(i.dataset.vk);
+      applyVisibility();
+    }));
+  }
+
+  /* =========================================================================
+     MINI-HUD (34px Draggable Bar)
+     ========================================================================= */
+  function renderMiniHud() {
+    const d = st.miniHud.danger;
+    const el = $("#mhDanger");
+    el.textContent = `Угроза ${d}%`;
+    el.style.color = d < 40 ? "var(--ok-text)" : d <= 70 ? "var(--warn-text)" : "var(--err-text)";
+    $("#mhWave").textContent = st.miniHud.endless ? "Таймер 12:44" : "В 4/5 · 04:18";
+    const fb = $("#mhFarmBtn");
+    fb.textContent = st.farmOn ? "Фарм: Вкл" : "Фарм: Выкл";
+    fb.className = st.farmOn ? "btn btn-xs btn-ok-soft" : "btn btn-xs";
+  }
+
+  function initMiniHudDrag() {
+    const bar = $("#miniHudBar"), box = $("#hudStage");
+    let drag = false, sx = 0, sy = 0, ol = 0, ot = 0;
+    bar.addEventListener("pointerdown", e => {
+      if (e.target.closest("button")) return;
+      drag = true; bar.setPointerCapture(e.pointerId);
+      const r = bar.getBoundingClientRect(), c = box.getBoundingClientRect();
+      bar.style.transform = "none";
+      ol = r.left - c.left; ot = r.top - c.top;
+      bar.style.left = `${ol}px`; bar.style.top = `${ot}px`;
+      sx = e.clientX; sy = e.clientY;
+    });
+    bar.addEventListener("pointermove", e => {
+      if (!drag) return;
+      const c = box.getBoundingClientRect();
+      bar.style.left = `${Math.max(8, Math.min(c.width - bar.offsetWidth - 8, ol + e.clientX - sx))}px`;
+      bar.style.top = `${Math.max(8, Math.min(c.height - bar.offsetHeight - 8, ot + e.clientY - sy))}px`;
+    });
+    bar.addEventListener("pointerup", () => { drag = false; });
+  }
+
+  /* =========================================================================
+     ESP OVERLAY (Exact 500x300 SVG inside .rr-board-wrap, 5 arrows, 8 layers)
+     ========================================================================= */
+  function renderEspToggles() {
+    const mk = (id, pfx) => {
+      const h = $(id);
+      h.innerHTML = ESP_LAYERS.map(l => `
+        <label class="toggle-row">
+          <div><div class="toggle-lbl">${l.title}</div><div class="toggle-sub">${l.desc}</div></div>
+          <span class="sw"><input type="checkbox" data-ek="${l.key}" id="${pfx}-${l.key}" ${st.esp.layers[l.key] ? "checked" : ""}><span class="sw-track"></span></span>
+        </label>`).join("");
+      $$("input[data-ek]", h).forEach(i => i.addEventListener("change", () => {
+        st.esp.layers[i.dataset.ek] = i.checked;
+        $$(`input[data-ek="${i.dataset.ek}"]`).forEach(o => { o.checked = i.checked; });
+        renderEsp();
+      }));
+    };
+    mk("#sEspToggles", "se");
+    mk("#espSideToggles", "pe");
+  }
+
+  function renderEsp() {
+    const frame = $("#espFrame");
+    if (!frame) return;
+    const L = st.esp.layers;
+    $("#espCountBadge").textContent = `${Object.values(L).filter(Boolean).length} / 8`;
+    const accTx = getComputedStyle(document.documentElement).getPropertyValue("--acc-text").trim() || "#D6DCE6";
+    const op = st.esp.on ? st.esp.opacity / 100 : 0;
+    const sw = Math.max(2.0, st.esp.width * 1.15);
+
+    const arrows = [
+      { from: "A2", to: "B2", color: "#10B981", rank: "Р4", cx: -16, cy: 0,   bdx: 26,  bdy: -22 },
+      { from: "C1", to: "B2", color: "#A855F7", rank: "Р3", cx: -12, cy: -18, bdx: -28, bdy: 20  },
+      { from: "A4", to: "C4", color: "#EC4899", rank: "УТ", cx: -32, cy: 0,   bdx: -28, bdy: 16  },
+      { from: "C5", to: "B5", color: "#F59E0B", rank: "+1", cx: 16,  cy: 0,   bdx: 24,  bdy: -20 },
+      { from: "A1", to: "A3", color: accTx,     rank: "Р2", cx: 0,   cy: -28, bdx: 22,  bdy: -22 },
+    ];
+    const vis = st.esp.mode === "all5" ? arrows : arrows.slice(0, 3);
+
+    const cellsHtml = CELLS.map(cell => {
+      const m = UNIT_META[cell.unit] || UNIT_META["Пусто"];
+      const emp = cell.unit === "Пусто";
+      const ks = st.esp.on && L.keystone && m.keystone && cell.rank >= 3;
+      const dg = st.esp.on && L.dodge && cell.bossTarget;
+
+      let stk = "";
+      if (st.esp.on && L.stacks && cell.stacks) {
+        if (cell.stacks.startsWith("sword:")) {
+          const n = parseInt(cell.stacks.split(":")[1], 10);
+          stk = `<span style="position:absolute;top:2px;right:2px;background:rgba(8,9,11,0.92);border:1px solid #245075;color:#79C2FA;font-family:var(--font-mono);font-size:8px;font-weight:700;padding:0 3px;border-radius:3px;z-index:2">${n >= 10 ? "МАКС" : n + "/10"}</span>`;
+        } else if (cell.stacks.startsWith("scrap:")) {
+          stk = `<span style="position:absolute;top:2px;right:2px;background:rgba(8,9,11,0.92);border:1px solid #9D174D;color:#F472B6;font-family:var(--font-mono);font-size:8px;font-weight:700;padding:0 3px;border-radius:3px;z-index:2">${cell.stacks.split(":")[1]}/4</span>`;
+        }
+      }
+      const arm = (st.esp.on && L.armor && cell.stacks === "armor:-20")
+        ? `<span style="position:absolute;top:2px;right:2px;background:rgba(8,9,11,0.92);border:1px solid #614616;color:#F2C666;font-family:var(--font-mono);font-size:8px;font-weight:700;padding:0 3px;border-radius:3px;z-index:2">-20%</span>` : "";
+      const dps = (st.esp.on && L.dps && cell.dps)
+        ? `<span style="position:absolute;bottom:2px;left:50%;transform:translateX(-50%);background:rgba(8,9,11,0.92);border:1px solid #292D36;color:#ECEFF4;font-family:var(--font-mono);font-size:8px;font-weight:700;padding:0 4px;border-radius:3px;white-space:nowrap;z-index:2">${cell.dps}</span>` : "";
+      const dodge = dg
+        ? `<span style="position:absolute;inset:1px;border:2px dashed #EF4444;border-radius:4px;pointer-events:none;z-index:2"></span><span style="position:absolute;bottom:17px;left:50%;transform:translateX(-50%);background:#251115;border:1px solid #EF4444;color:#FCA5A5;font-size:8px;font-weight:800;padding:0 4px;border-radius:3px;z-index:3;line-height:1.3">УДАР</span>` : "";
+      const ksSt = ks ? "border-color:rgba(245,158,11,0.88);background:rgba(245,158,11,0.14);" : "";
+
+      return `
+        <div class="rr-cell ${emp ? "empty" : ""}" style="${ksSt}">
+          ${!emp ? `<span class="rr-rank">Р${cell.rank}</span><div class="rr-pawn" style="background:${m.color}">${m.short}</div>` : `<span style="font-size:9px;color:#475569">${cell.id}</span>`}
+          ${stk}${arm}${dps}${dodge}
+        </div>`;
+    }).join("");
+
+    const svgArrows = vis.map(a => {
+      const p1 = cell500(a.from), p2 = cell500(a.to);
+      const geom = arrowSvg(p1.x, p1.y, p2.x, p2.y, (p1.x + p2.x) / 2 + a.cx, (p1.y + p2.y) / 2 + a.cy, a.color, sw, L.pulse, false);
+      const bx = Math.max(20, Math.min(480, p2.x + a.bdx)), by = Math.max(14, Math.min(286, p2.y + a.bdy));
+      const rb = L.rank ? `
+        <g transform="translate(${bx},${by})">
+          <rect x="-15" y="-9.5" width="30" height="19" rx="4" fill="rgba(8,9,11,0.94)" stroke="${a.color}" stroke-width="1.4"/>
+          <text x="0" y="3.8" text-anchor="middle" fill="${a.color}" font-size="11" font-weight="700" font-family="Consolas, monospace">${a.rank}</text>
+        </g>` : "";
+      return geom + rb;
+    }).join("");
+
+    const dodgeArr = L.dodge ? (() => {
+      const p1 = cell500("B4"), p2 = cell500("C4");
+      return arrowSvg(p1.x, p1.y, p2.x, p2.y, p1.x + 22, (p1.y + p2.y) / 2, "#EF4444", Math.max(2.4, sw), false, true);
+    })() : "";
+
+    const bossArm = (st.esp.on && L.armor)
+      ? `<span style="background:rgba(8,9,11,0.92);border:1px solid #614616;color:#F2C666;font-family:var(--font-mono);font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px">Срез брони -35%</span>` : "";
+    const sumChip = (st.esp.on && L.summon)
+      ? `<span style="position:absolute;top:-10px;right:-6px;background:var(--ok-solid);color:#FFFFFF;border:1px solid #08090B;font-family:var(--font-mono);font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;z-index:4">+3</span>` : "";
+
+    frame.innerHTML = `
+      <div class="rr-arena">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;opacity:${op};flex-shrink:0">
+          <span style="background:rgba(8,9,11,0.9);border:1px solid #292D36;color:#9BA3B0;font-size:10px;font-weight:600;padding:2px 6px;border-radius:4px">Соперник: 420 м · КД 12с</span>
+          <span style="background:rgba(8,9,11,0.9);border:1px solid var(--acc-border);color:var(--acc-text);font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px">АВТО · Культист · Esc</span>
+        </div>
+        <div class="rr-boss-bar">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:#ECEFF4">
+            <span>Босс: Бедлам (Волна 4)</span>${bossArm}
+          </div>
+          <div class="rr-hp-track"><div class="rr-hp-fill" style="width:54%"></div></div>
+        </div>
+        <div class="rr-track-lane">
+          <span style="font-size:10px;color:#6C7483;font-weight:600">Дорожка · 11 врагов</span>
+          <span class="badge badge-warn tabular">Угроза 52%</span>
+        </div>
+        <div class="rr-board-wrap">
+          <div class="rr-board-grid">${cellsHtml}</div>
+          <svg class="esp-board-svg" viewBox="0 0 500 300" preserveAspectRatio="xMidYMid meet" style="opacity:${op}">
+            ${svgArrows}${dodgeArr}
+          </svg>
+        </div>
+        <div class="rr-bottom">
+          <div class="rr-pad"><span style="font-size:9px;color:#6C7483">Заклинание</span><span style="color:#5CE0A8">Готово</span></div>
+          <div class="rr-pad" style="border-color:var(--acc-border);background:var(--acc-subtle)">
+            ${sumChip}
+            <span style="font-size:9px;color:var(--acc-text)">Призыв · 170 м</span>
+            <span class="tabular" style="font-size:11px;color:#ECEFF4">Мана: 840</span>
+          </div>
+          <div class="rr-pad"><span style="font-size:9px;color:#6C7483">Русалка</span><span class="tabular" style="color:#F2C666">КД 6с</span></div>
+        </div>
+      </div>`;
+  }
+
+  /* =========================================================================
+     ALL 6 SECONDARY DIALOGS (Clean Flat Minimalism, fits 1280x800)
+     ========================================================================= */
+  function dlgHtml(kind, modal) {
+    const xBtn = modal
+      ? `<button class="win-btn close" data-xmodal title="Закрыть"><svg class="ic ic-xs" viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>`
+      : `<span class="badge">Предпросмотр</span>`;
+
+    if (kind === "calibration") {
+      const z = st.calib.zones[st.calib.activeZone];
+      const boxes = Object.entries(st.calib.zones).map(([k, r]) => {
+        const act = k === st.calib.activeZone;
+        const g = k === "board" ? `<div style="position:absolute;inset:0;display:grid;grid-template-columns:repeat(5,1fr);grid-template-rows:repeat(3,1fr)">${CELLS.map(c => `<div style="border:1px solid rgba(255,255,255,0.14);font-family:var(--font-mono);font-size:8px;color:rgba(255,255,255,0.68);padding:1px 2px">${c.id}</div>`).join("")}</div>` : "";
+        return `<div data-cz="${k}" style="position:absolute;left:${r.x}%;top:${r.y}%;width:${r.w}%;height:${r.h}%;border:${act ? "2px solid var(--acc-text)" : "1px solid rgba(255,255,255,0.4)"};background:${act ? "rgba(220,225,235,0.10)" : "transparent"};border-radius:4px;cursor:pointer"><span style="position:absolute;top:-14px;left:0;font-size:9px;font-weight:700;padding:0 4px;border-radius:3px;background:#08090B;color:${act ? "var(--acc-text)" : "#9BA3B0"}">${r.name}</span>${g}</div>`;
+      }).join("");
+      const sug = st.calib.sug ? `<div style="padding:6px 10px;border-radius:5px;background:var(--info-subtle);border:1px solid var(--info-border);display:flex;align-items:center;justify-content:space-between;font-size:var(--fs-xs)"><span style="color:var(--info-text)">Авто-детекция нашла сетку 3×5 (98.4%)</span><div style="display:flex;gap:5px"><button class="btn btn-xs btn-primary" data-cal-ok>Применить</button><button class="btn btn-xs" data-cal-no>Оставить</button></div></div>` : "";
+      return `
+        <div class="dlg-frame">
+          <div class="dlg-head"><div class="dlg-title">Калибровка поля и областей ROI</div>${xBtn}</div>
+          <div class="dlg-body">
+            ${sug}
+            <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:12px;align-items:start">
+              <div style="background:#0A0C12;border:1px solid var(--bd-default);border-radius:var(--r-md);height:356px;position:relative;overflow:hidden">${boxes}</div>
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <div class="section-block">
+                  <div class="section-head"><span>Профиль разрешения</span><span class="badge badge-ok">Валиден</span></div>
+                  <select class="select" data-cal-prof>
+                    <option value="1920x1080" ${st.calib.profile === "1920x1080" ? "selected" : ""}>1920×1080 (WinRR.exe)</option>
+                    <option value="1600x900" ${st.calib.profile === "1600x900" ? "selected" : ""}>1600×900 (Оконный)</option>
+                    <option value="1280x720" ${st.calib.profile === "1280x720" ? "selected" : ""}>1280×720 (Компакт)</option>
+                  </select>
+                </div>
+                <div class="section-block">
+                  <div class="section-head"><span>Активная зона ROI</span></div>
+                  <div style="display:flex;flex-wrap:wrap;gap:4px">
+                    ${Object.entries(st.calib.zones).map(([k, r]) => `<button class="btn btn-xs ${k === st.calib.activeZone ? "btn-primary" : ""}" data-cz="${k}">${r.name}</button>`).join("")}
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px">
+                    <label><span class="toggle-sub">X (%)</span><input type="number" class="input tabular" data-cc="x" value="${z.x}"></label>
+                    <label><span class="toggle-sub">Y (%)</span><input type="number" class="input tabular" data-cc="y" value="${z.y}"></label>
+                    <label><span class="toggle-sub">Ширина (%)</span><input type="number" class="input tabular" data-cc="w" value="${z.w}"></label>
+                    <label><span class="toggle-sub">Высота (%)</span><input type="number" class="input tabular" data-cc="h" value="${z.h}"></label>
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px">
+                  <button class="btn btn-acc" style="flex:1" data-cal-auto>Авто-детекция</button>
+                  <button class="btn" style="flex:1" data-cal-ref>Обновить кадр</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="dlg-foot">
+            <span style="font-size:var(--fs-xs);color:var(--ok-text)">Все 5 зон ROI в границах кадра</span>
+            <div style="display:flex;gap:6px">
+              <button class="btn" ${modal ? "data-xmodal" : `onclick="document.querySelector('[data-scr=main]').click()"`}>Закрыть</button>
+              <button class="btn btn-primary" data-cal-save>Сохранить калибровку</button>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    if (kind === "replay") {
+      const sel = st.replay.items[st.replay.sel];
+      return `
+        <div class="dlg-frame">
+          <div class="dlg-head"><div class="dlg-title">Просмотр повторов и таймлайн ходов</div>${xBtn}</div>
+          <div class="dlg-body">
+            <div style="display:grid;grid-template-columns:260px 1fr;gap:12px">
+              <div style="display:flex;flex-direction:column;gap:4px">
+                <div class="toggle-sub">Лента ходов</div>
+                ${st.replay.items.map((it, i) => `<button class="btn ${i === st.replay.sel ? "btn-acc" : ""}" data-ri="${i}" style="justify-content:flex-start;text-align:left"><span class="mono" style="color:var(--tx-muted)">${it.time}</span><span style="overflow:hidden;text-overflow:ellipsis">${it.title}</span></button>`).join("")}
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <div class="section-block">
+                  <div class="section-head"><span>${sel.title}</span><span class="badge badge-ok">${sel.match} (${sel.delta})</span></div>
+                  <div style="font-size:var(--fs-xs);color:var(--tx-secondary)">${sel.note} · ${sel.wave} · Мана ${sel.mana}</div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                  <div style="background:var(--bg-canvas);border:1px solid var(--bd-subtle);border-radius:var(--r-sm);padding:10px;display:flex;flex-direction:column;gap:6px;align-items:center">
+                    <span class="toggle-sub">Кадр до хода (-0.4 с)</span>
+                    ${sel.before.map(t => `<span class="badge">${t}</span>`).join("")}
+                  </div>
+                  <div style="background:var(--bg-canvas);border:1px solid var(--ok-border);border-radius:var(--r-sm);padding:10px;display:flex;flex-direction:column;gap:6px;align-items:center">
+                    <span class="toggle-sub">Кадр после хода (+0.4 с)</span>
+                    ${sel.after.map(t => `<span class="badge badge-ok">${t}</span>`).join("")}
+                  </div>
+                </div>
+                <div>
+                  <div style="display:flex;justify-content:space-between;font-size:var(--fs-xs);margin-bottom:4px"><span class="toggle-sub">Раскадровка клипа</span><span class="mono" data-rlbl>Кадр ${st.replay.frame} / 24</span></div>
+                  <input type="range" class="pro-range" min="1" max="24" value="${st.replay.frame}" data-rsl>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="dlg-foot">
+            <button class="btn btn-xs" data-rref>Обновить</button>
+            ${modal ? `<button class="btn btn-primary" data-xmodal>Закрыть</button>` : `<span class="toggle-sub">Матч #42 · Сохранён локально</span>`}
+          </div>
+        </div>`;
+    }
+
+    if (kind === "winpicker") {
+      const wins = [
+        { p: "WinRR.exe", pid: 14820, h: "0x001A08F4", s: "1920×1080", t: "Rush Royale", st: "Рекомендуется", m: true },
+        { p: "chrome.exe", pid: 9240, h: "0x000B0320", s: "1440×900", t: "Браузер", st: "Обычное", m: false },
+        { p: "explorer.exe", pid: 4112, h: "0x00020110", s: "1280×720", t: "Проводник", st: "Обычное", m: false },
+      ];
+      return `
+        <div class="dlg-frame">
+          <div class="dlg-head"><div class="dlg-title">Выбор целевого окна игры</div>${xBtn}</div>
+          <div class="dlg-body">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-size:var(--fs-xs);color:var(--tx-secondary)">Выберите процесс Rush Royale для привязки захвата:</span>
+              <button class="btn btn-xs" data-wpref>Обновить</button>
+            </div>
+            <div style="border:1px solid var(--bd-subtle);border-radius:var(--r-sm);overflow:hidden">
+              <table class="pro-table">
+                <thead><tr><th>Процесс</th><th>PID</th><th>HWND</th><th>Размер</th><th>Заголовок</th><th>Статус</th></tr></thead>
+                <tbody>${wins.map((w, i) => `<tr class="${i === 0 ? "selected" : ""}" data-wp="${w.p}"><td class="mono" style="font-weight:700;color:${w.m ? "var(--acc-text)" : "var(--tx-primary)"}">${w.p}</td><td class="tabular">${w.pid}</td><td class="mono" style="color:var(--tx-muted)">${w.h}</td><td class="tabular">${w.s}</td><td>${w.t}</td><td><span class="badge ${w.m ? "badge-ok" : ""}">${w.st}</span></td></tr>`).join("")}</tbody>
+              </table>
+            </div>
+          </div>
+          <div class="dlg-foot">
+            <span class="toggle-sub">WinRR.exe найден автоматически</span>
+            <div style="display:flex;gap:6px">${modal ? `<button class="btn" data-xmodal>Отмена</button>` : ""}<button class="btn btn-primary" data-wpbind>Привязать окно</button></div>
+          </div>
+        </div>`;
+    }
+
+    if (kind === "autolabel") {
+      const items = st.autolabel.items, cur = items[st.autolabel.sel];
+      const acc = items.filter(x => x.status === "accepted").length, rej = items.filter(x => x.status === "rejected").length;
+      const m = UNIT_META[cur.unit] || UNIT_META["Культист"];
+      return `
+        <div class="dlg-frame">
+          <div class="dlg-head"><div class="dlg-title">Авторазметка датасета</div>${xBtn}</div>
+          <div class="dlg-body">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <select class="select" style="width:220px"><option>Прогон 2026-11-29 · 6 кандидатов</option></select>
+              <button class="btn btn-acc" data-al95>Принять все ≥ 95%</button>
+              <label class="toggle-row" style="margin-left:auto"><span class="toggle-lbl">Клипы 32px</span><span class="sw"><input type="checkbox" data-alcl ${st.autolabel.clips ? "checked" : ""}><span class="sw-track"></span></span></label>
+            </div>
+            <div style="display:grid;grid-template-columns:230px 1fr;gap:12px">
+              <div style="display:flex;flex-direction:column;gap:4px">
+                ${items.map((it, i) => {
+                  const b = it.status === "accepted" ? `<span class="badge badge-ok">Принят</span>` : it.status === "rejected" ? `<span class="badge badge-err">Отклонён</span>` : `<span class="badge">${it.conf}%</span>`;
+                  return `<button class="btn ${i === st.autolabel.sel ? "btn-acc" : ""}" data-ali="${i}" style="justify-content:space-between"><span><strong class="mono">${it.cell}</strong> · ${it.unit} Р${it.rank}</span>${b}</button>`;
+                }).join("")}
+              </div>
+              <div style="display:flex;gap:14px;align-items:center;padding:12px;background:var(--bg-canvas);border:1px solid var(--bd-subtle);border-radius:var(--r-md)">
+                <div style="width:108px;height:108px;border-radius:var(--r-md);background:#0E121B;border:1px solid var(--bd-default);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;flex-shrink:0">
+                  <div class="rr-pawn" style="width:48px;height:48px;font-size:16px;background:${m.color}">${m.short}</div>
+                  <span class="mono" style="font-size:10px;color:var(--tx-muted)">${cur.cell} · ${cur.res}</span>
+                </div>
+                <div style="flex:1;display:flex;flex-direction:column;gap:7px">
+                  <div style="display:flex;align-items:center;gap:8px"><span style="font-size:var(--fs-lg);font-weight:700">${cur.unit} · Ранг ${cur.rank}</span><span class="badge ${cur.conf >= 95 ? "badge-ok" : "badge-warn"}">${cur.conf}%</span></div>
+                  <select class="select" data-alu>${Object.keys(UNIT_META).filter(u => u !== "Пусто").map(u => `<option value="${u}" ${u === cur.unit ? "selected" : ""}>${u}</option>`).join("")}</select>
+                  <div style="display:flex;gap:6px"><button class="btn btn-ok" data-alok>Подтвердить <kbd>Enter</kbd></button><button class="btn btn-err" data-alno>Отклонить <kbd>Del</kbd></button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="dlg-foot">
+            <span class="tabular" style="font-size:var(--fs-xs);color:var(--tx-secondary)">Принято: ${acc} · Отклонено: ${rej} · Всего: ${items.length}</span>
+            ${modal ? `<button class="btn btn-primary" data-xmodal>Закрыть</button>` : `<span class="toggle-sub">Enter — принять · Del — отклонить</span>`}
+          </div>
+        </div>`;
+    }
+
+    if (kind === "scanner") {
+      const sc = st.scanner;
+      return `
+        <div class="dlg-frame" style="max-width:560px;margin:0 auto">
+          <div class="dlg-head"><div class="dlg-title">Сканер локальных ассетов игры</div>${xBtn}</div>
+          <div class="dlg-body">
+            <div>
+              <div style="display:flex;justify-content:space-between;font-size:var(--fs-xs);margin-bottom:4px"><span class="toggle-sub">${sc.running ? "Сканирование…" : sc.pct >= 100 ? "Готово" : "Готово к запуску"}</span><span class="mono">${sc.pct}%</span></div>
+              <div style="height:5px;background:var(--bg-canvas);border-radius:3px;overflow:hidden"><div style="height:100%;width:${sc.pct}%;background:var(--acc-solid);transition:width 140ms"></div></div>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+              <div style="background:var(--bg-canvas);border:1px solid var(--bd-subtle);border-radius:5px;padding:6px 8px"><div class="toggle-sub">Файлов</div><div class="mono" style="font-weight:700">${sc.files}/${sc.total}</div></div>
+              <div style="background:var(--bg-canvas);border:1px solid var(--bd-subtle);border-radius:5px;padding:6px 8px"><div class="toggle-sub">Ассетов</div><div class="mono" style="font-weight:700">${sc.assets}</div></div>
+              <div style="background:var(--bg-canvas);border:1px solid var(--bd-subtle);border-radius:5px;padding:6px 8px"><div class="toggle-sub">Юнитов</div><div class="mono" style="font-weight:700">${sc.units}</div></div>
+              <div style="background:var(--bg-canvas);border:1px solid var(--bd-subtle);border-radius:5px;padding:6px 8px"><div class="toggle-sub">Героев</div><div class="mono" style="font-weight:700">${sc.heroes}</div></div>
+              <div style="background:var(--bg-canvas);border:1px solid var(--bd-subtle);border-radius:5px;padding:6px 8px"><div class="toggle-sub">Ошибок</div><div class="mono" style="font-weight:700">${sc.errors}</div></div>
+              <div style="background:var(--bg-canvas);border:1px solid var(--bd-subtle);border-radius:5px;padding:6px 8px"><div class="toggle-sub">Файл</div><div style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${sc.cur}</div></div>
+            </div>
+            <div class="mono" style="background:var(--bg-canvas);border:1px solid var(--bd-subtle);border-radius:5px;padding:8px;height:80px;overflow-y:auto;font-size:10px;color:var(--tx-secondary)">${sc.log.map(l => `<div>${esc(l)}</div>`).join("")}</div>
+          </div>
+          <div class="dlg-foot">
+            <div style="display:flex;gap:6px"><button class="btn btn-primary" data-sc-go ${sc.running ? "disabled" : ""}>Начать скан</button><button class="btn btn-err" data-sc-no ${!sc.running ? "disabled" : ""}>Отмена</button></div>
+            ${modal ? `<button class="btn" data-xmodal>Закрыть</button>` : ""}
+          </div>
+        </div>`;
+    }
+
+    // 6. Разметка клетки
+    const cell = CELLS.find(c => c.id === st.labelCell) || CELLS[6];
+    const m = UNIT_META[cell.unit] || UNIT_META["Культист"];
+    const names = Object.keys(UNIT_META).filter(u => u !== "Пусто");
+    return `
+      <div class="dlg-frame" style="max-width:420px;margin:0 auto">
+        <div class="dlg-head"><div class="dlg-title">Ручная разметка клетки · <span class="mono" style="color:var(--acc-text)">${cell.id}</span></div>${xBtn}</div>
+        <div class="dlg-body">
+          <div style="display:flex;justify-content:center">
+            <div style="width:116px;height:116px;border-radius:var(--r-md);background:#0E121B;border:1px solid var(--bd-default);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px">
+              <div class="rr-pawn" style="width:52px;height:52px;font-size:17px;background:${m.color}">${m.short}</div>
+              <span class="mono" style="font-size:10px;color:var(--tx-muted)">${cell.id} · Ранг ${cell.rank || 1}</span>
+            </div>
+          </div>
+          <input class="input" data-lsrch placeholder="Поиск пешки…">
+          <select class="select" data-lsel>${names.map(u => `<option value="${u}" ${u === cell.unit ? "selected" : ""}>${u}</option>`).join("")}</select>
+          <div style="display:flex;flex-wrap:wrap;gap:4px">${names.slice(0, 6).map(u => `<button class="btn btn-xs" data-lchip="${u}">${u}</button>`).join("")}</div>
+        </div>
+        <div class="dlg-foot">
+          ${modal ? `<button class="btn" data-xmodal>Отмена</button>` : `<span class="toggle-sub">Сохраняет фрагмент в датасет</span>`}
+          <button class="btn btn-primary" data-lsave>Сохранить и обучить</button>
+        </div>
+      </div>`;
+  }
+
+  function wireDlg(root, kind, modal) {
+    $$("[data-xmodal]", root).forEach(b => b.addEventListener("click", closeModal));
+    if (kind === "calibration") {
+      $$("[data-cz]", root).forEach(e => e.addEventListener("click", () => { st.calib.activeZone = e.dataset.cz; mountDlg(root, kind, modal); }));
+      $("[data-cal-prof]", root)?.addEventListener("change", e => { st.calib.profile = e.target.value; toast(`Профиль: ${st.calib.profile}`); });
+      $$("[data-cc]", root).forEach(i => i.addEventListener("input", () => { const v = parseInt(i.value, 10); if (!Number.isNaN(v)) { st.calib.zones[st.calib.activeZone][i.dataset.cc] = v; mountDlg(root, kind, modal); } }));
+      $("[data-cal-auto]", root)?.addEventListener("click", () => { st.calib.sug = { x: 13, y: 39, w: 74, h: 35 }; mountDlg(root, kind, modal); });
+      $("[data-cal-ok]", root)?.addEventListener("click", () => { Object.assign(st.calib.zones.board, st.calib.sug); st.calib.sug = null; toast("Границы ROI применены", "ok"); mountDlg(root, kind, modal); });
+      $("[data-cal-no]", root)?.addEventListener("click", () => { st.calib.sug = null; mountDlg(root, kind, modal); });
+      $("[data-cal-ref]", root)?.addEventListener("click", () => toast("Кадр обновлён из WinRR.exe"));
+      $("[data-cal-save]", root)?.addEventListener("click", () => { toast("Калибровка сохранена", "ok"); if (modal) closeModal(); });
+    }
+    if (kind === "replay") {
+      $$("[data-ri]", root).forEach(b => b.addEventListener("click", () => { st.replay.sel = parseInt(b.dataset.ri, 10); mountDlg(root, kind, modal); }));
+      $("[data-rsl]", root)?.addEventListener("input", e => { st.replay.frame = parseInt(e.target.value, 10); const l = $("[data-rlbl]", root); if (l) l.textContent = `Кадр ${st.replay.frame} / 24`; });
+      $("[data-rref]", root)?.addEventListener("click", () => toast("Таймлайн обновлён"));
+    }
+    if (kind === "winpicker") {
+      let picked = "WinRR.exe";
+      $$("tr[data-wp]", root).forEach(tr => tr.addEventListener("click", () => { $$("tr[data-wp]", root).forEach(r => r.classList.remove("selected")); tr.classList.add("selected"); picked = tr.dataset.wp; }));
+      $("[data-wpref]", root)?.addEventListener("click", () => toast("Список окон обновлён"));
+      $("[data-wpbind]", root)?.addEventListener("click", () => {
+        st.boundWin = picked;
+        if (st.appState === "nowindow") applyAppState("recording"); else applyAppState(st.appState);
+        toast(`Окно ${picked} привязано`, "ok"); if (modal) closeModal();
+      });
+    }
+    if (kind === "autolabel") {
+      $$("[data-ali]", root).forEach(b => b.addEventListener("click", () => { st.autolabel.sel = parseInt(b.dataset.ali, 10); mountDlg(root, kind, modal); }));
+      $("[data-alu]", root)?.addEventListener("change", e => { st.autolabel.items[st.autolabel.sel].unit = e.target.value; mountDlg(root, kind, modal); });
+      $("[data-alcl]", root)?.addEventListener("change", e => { st.autolabel.clips = e.target.checked; });
+      $("[data-alok]", root)?.addEventListener("click", () => actAl("accepted", root, modal));
+      $("[data-alno]", root)?.addEventListener("click", () => actAl("rejected", root, modal));
+      $("[data-al95]", root)?.addEventListener("click", () => { let n = 0; st.autolabel.items.forEach(x => { if (x.conf >= 95 && x.status === "pending") { x.status = "accepted"; n++; } }); toast(`Принято ≥ 95%: ${n}`, "ok"); mountDlg(root, kind, modal); });
+    }
+    if (kind === "scanner") {
+      $("[data-sc-go]", root)?.addEventListener("click", () => {
+        const sc = st.scanner; sc.running = true; sc.pct = 0; sc.files = 0; sc.assets = 0; sc.units = 0; sc.heroes = 0; sc.log = ["Чтение WinRR_Data…"]; mountDlg(root, kind, modal);
+        clearInterval(sc.timer);
+        sc.timer = setInterval(() => {
+          sc.pct = Math.min(100, sc.pct + 10); sc.files = Math.round(sc.total * sc.pct / 100); sc.assets = Math.round(sc.files * 2.4);
+          sc.units = Math.min(68, Math.round(sc.pct * 0.68)); sc.heroes = Math.min(14, Math.round(sc.pct * 0.14));
+          sc.cur = sc.pct < 100 ? `sharedassets_${Math.ceil(sc.pct / 12)}.assets` : "Готово";
+          sc.log.push(`[${sc.pct}%] Файлов: ${sc.files}, юнитов: ${sc.units}`);
+          if (sc.pct >= 100) { clearInterval(sc.timer); sc.running = false; toast("Сканирование завершено", "ok"); }
+          mountDlg(root, kind, modal);
+        }, 200);
+      });
+      $("[data-sc-no]", root)?.addEventListener("click", () => { clearInterval(st.scanner.timer); st.scanner.running = false; st.scanner.log.push("Отменено."); toast("Сканирование отменено", "warn"); mountDlg(root, kind, modal); });
+    }
+    if (kind === "labeling") {
+      const sel = $("[data-lsel]", root), srch = $("[data-lsrch]", root);
+      srch?.addEventListener("input", () => { const q = srch.value.trim().toLowerCase(); const m = Array.from(sel.options).find(o => o.value.toLowerCase().includes(q)); if (m) sel.value = m.value; });
+      $$("[data-lchip]", root).forEach(b => b.addEventListener("click", () => { sel.value = b.dataset.lchip; }));
+      $("[data-lsave]", root)?.addEventListener("click", () => {
+        const c = CELLS.find(x => x.id === st.labelCell);
+        if (c && sel) { c.unit = sel.value; c.conf = 100; if (!c.rank) c.rank = 1; }
+        renderCellsTable(); renderPreview(); renderEsp();
+        toast(`Клетка ${st.labelCell} → ${sel.value}`, "ok"); if (modal) closeModal();
+      });
+    }
+  }
+
+  function actAl(status, root, modal) {
+    const arr = st.autolabel.items; arr[st.autolabel.sel].status = status;
+    const nxt = arr.findIndex((x, i) => i > st.autolabel.sel && x.status === "pending");
+    if (nxt >= 0) st.autolabel.sel = nxt; else if (st.autolabel.sel < arr.length - 1) st.autolabel.sel++;
+    toast(status === "accepted" ? "Фрагмент принят" : "Фрагмент отклонён", status === "accepted" ? "ok" : "warn");
+    mountDlg(root, "autolabel", modal);
+  }
+  function mountDlg(root, kind, modal) { root.innerHTML = dlgHtml(kind, modal); wireDlg(root, kind, modal); }
+  function openModal(kind) { const h = $("#modalHost"); h.dataset.m = kind; mountDlg(h, kind, true); $("#modalBg").classList.add("open"); }
+  function closeModal() { $("#modalBg").classList.remove("open"); $("#modalHost").dataset.m = ""; }
+
+  /* =========================================================================
+     NAVIGATION, POPOVERS & EVENTS
+     ========================================================================= */
+  function setScreen(scr) {
+    st.screen = scr;
+    $$(".screen-pane").forEach(p => p.classList.toggle("active", p.id === `scr-${scr}`));
+    $$("#pScreens button").forEach(b => b.classList.toggle("active", b.dataset.scr === scr));
+    if (scr === "dialogs") mountDlg($("#inlineDlgHost"), st.activeDlg, false);
+    if (scr === "esp") renderEsp();
+  }
+
+  function setViewMode(mode) {
+    st.viewMode = mode;
+    const w = $("#appWindow");
+    w.classList.remove("view-focus", "view-inspector", "view-zen");
+    w.classList.add(`view-${mode}`);
+    $$("#viewModeSeg button").forEach(b => b.classList.toggle("active", b.dataset.view === mode));
+  }
+
+  function setInspTab(tab) {
+    st.inspTab = tab;
+    $$(".itab-btn").forEach(b => b.classList.toggle("active", b.dataset.itab === tab));
+    $$(".insp-pane").forEach(p => p.classList.toggle("active", p.id === `itab-${tab}`));
+  }
+
+  function closeAllPopovers(exceptId = "") {
+    $$(".popover").forEach(p => { if (p.id !== exceptId) p.classList.remove("open"); });
+  }
+
+  function panicStop() {
+    if (st.appState === "autopilot" || st.farmOn) {
+      st.farmOn = false; syncFarmUi(); applyAppState("recording");
+      toast("Экстренный стоп: авто-пилот и фарм остановлены", "err");
+    }
+  }
+
+  function bindEvents() {
+    $$("#pScreens button").forEach(b => b.addEventListener("click", () => setScreen(b.dataset.scr)));
+    $$("[data-st]").forEach(b => b.addEventListener("click", () => { setScreen("main"); applyAppState(b.dataset.st); }));
+
+    $$("[data-preset]").forEach(b => b.addEventListener("click", () => {
+      const p = PRESETS[b.dataset.preset]; if (!p) return;
+      st.theme.preset = b.dataset.preset; st.theme.hue = p.hue; st.theme.sat = p.sat; st.theme.bright = p.bright;
+      applyTheme();
+    }));
+
+    const bindSl = (id, k) => $(id).addEventListener("input", e => {
+      st.theme[k] = parseInt(e.target.value, 10);
+      if (k !== "font") st.theme.preset = "";
+      applyTheme();
+    });
+    bindSl("#pHue","hue"); bindSl("#pSat","sat"); bindSl("#pBright","bright"); bindSl("#pFont","font");
+    bindSl("#sHue","hue"); bindSl("#sSat","sat"); bindSl("#sBright","bright"); bindSl("#sFont","font");
+
+    $$("#pDensity button").forEach(b => b.addEventListener("click", () => { st.theme.density = b.dataset.dens; applyTheme(); }));
+    $("#sDensity").addEventListener("change", e => { st.theme.density = e.target.value; applyTheme(); });
+    $("#pPosterBtn").addEventListener("click", () => { st.theme.poster = !st.theme.poster; applyTheme(); });
+    $("#sPosterChk").addEventListener("change", e => { st.theme.poster = e.target.checked; applyTheme(); });
+    $("#sResetTheme").addEventListener("click", () => {
+      Object.assign(st.theme, { hue: 220, sat: 14, bright: 100, font: 100, density: "ultra", poster: false, preset: "obsidian" });
+      applyTheme(); toast("Возвращена тема «Обсидиан»");
+    });
+
+    $$("#pViewport button").forEach(b => b.addEventListener("click", () => {
+      const w = $("#appWindow"); w.classList.remove("vp-1000","vp-1280","vp-1440","vp-fluid"); w.classList.add(b.dataset.vp);
+      $$("#pViewport button").forEach(x => x.classList.toggle("active", x === b));
+    }));
+
+    // Popovers
+    const togglePop = (btnId, popId) => {
+      $(btnId).addEventListener("click", e => {
+        e.stopPropagation();
+        closeAllPopovers(popId);
+        const pop = $(`#${popId}`);
+        const op = !pop.classList.contains("open");
+        pop.classList.toggle("open", op);
+        $(btnId).setAttribute("aria-expanded", String(op));
+      });
+    };
+    togglePop("#pipeTrigger", "pipePopover");
+    togglePop("#farmPopBtn", "farmPopover");
+    togglePop("#toolsPopBtn", "toolsPopover");
+    document.addEventListener("click", e => { if (!e.target.closest(".pop-anchor")) closeAllPopovers(); });
+
+    // Top Strip & View Modes
+    $$("#viewModeSeg button").forEach(b => b.addEventListener("click", () => setViewMode(b.dataset.view)));
+    $("#btnTopMiniHud").addEventListener("click", () => setScreen("minihud"));
+    $("#btnTopSettings").addEventListener("click", () => setScreen("settings"));
+    $("#btnCloseInspector").addEventListener("click", () => setViewMode("focus"));
+    $("#aiMovePill").addEventListener("click", () => { setViewMode("inspector"); setInspTab("ai"); });
+    $("#zenExitBtn").addEventListener("click", () => setViewMode("focus"));
+    $("#zenPauseBtn").addEventListener("click", () => $("#btnPause").click());
+    $("#zenAutoBtn").addEventListener("click", () => applyAppState(st.appState === "autopilot" ? "recording" : "autopilot"));
+    $("#wMin").addEventListener("click", () => toast("Окно свёрнуто"));
+    $("#wMax").addEventListener("click", () => { const w = $("#appWindow"); const fl = w.classList.contains("vp-fluid"); w.classList.remove("vp-1000","vp-1280","vp-1440","vp-fluid"); w.classList.add(fl ? "vp-1280" : "vp-fluid"); });
+    $("#wClose").addEventListener("click", () => toast("Сохранение матча перед выходом…", "warn"));
+
+    // Session & Dock Automation
+    $("#btnStart").addEventListener("click", () => { applyAppState("recording"); toast("Сессия запущена", "ok"); });
+    $("#btnEmptyRun").addEventListener("click", () => { applyAppState("recording"); toast("Сессия запущена", "ok"); });
+    $("#btnPause").addEventListener("click", () => { const n = st.appState === "paused" ? "recording" : "paused"; applyAppState(n); toast(n === "paused" ? "Пауза" : "Возобновлено", "warn"); });
+    $("#btnStop").addEventListener("click", () => { applyAppState("idle"); toast("Сессия остановлена"); });
+    $("#btnAlertStop").addEventListener("click", panicStop);
+
+    $$("#mergeModeSeg button").forEach(b => b.addEventListener("click", () => {
+      st.mergeMode = b.dataset.mm;
+      if (st.mergeMode === "AUTO") { applyAppState("autopilot"); toast("Авто-пилот включён · F10 / Esc — стоп", "err"); }
+      else if (st.appState === "autopilot") { applyAppState("recording"); toast("Авто-пилот выключен", "warn"); }
+      else applyAppState(st.appState);
+    }));
+
+    $("#btnMergeNow").addEventListener("click", () => { st.feed.unshift({ time: "04:19", icon: "merge", text: "Слияние B2 → B3 (Культист Р4)" }); renderFeed(); toast("Выполнено слияние B2 → B3 [F8]", "ok"); });
+    $("#btnSummonNow").addEventListener("click", () => { st.feed.unshift({ time: "04:20", icon: "summon", text: "Призыв пешки (170 м → Меч)" }); renderFeed(); toast("Призвана пешка [F7]", "ok"); });
+
+    const bindPill = (id, key, label) => {
+      $(id).addEventListener("click", () => {
+        st[key] = !st[key];
+        $(id).classList.toggle("on", st[key]);
+        $(".dot", $(id)).className = st[key] ? "dot dot-ok" : "dot";
+        toast(`${label}: ${st[key] ? "включено" : "выключено"}`);
+      });
+    };
+    bindPill("#tglAutoSummon", "autoSummon", "Авто-призыв");
+    bindPill("#tglHero", "autoHero", "Авто-способность героя");
+    bindPill("#tglSpell", "autoSpell", "Авто-заклинание");
+
+    $("#tglFarm").addEventListener("click", () => { st.farmOn = !st.farmOn; syncFarmUi(); toast(st.farmOn ? "Авто-фарм запущен" : "Авто-фарм остановлен", st.farmOn ? "ok" : "warn"); });
+    $("#inpFarmLimit").addEventListener("input", e => { st.farmLimit = Math.max(0, parseInt(e.target.value, 10) || 0); syncFarmUi(); });
+    $("#selDeckDock").addEventListener("change", e => { $("#sEspDeck").value = e.target.value; toast(`Колода: ${e.target.options[e.target.selectedIndex].text}`); });
+    $("#sEspDeck").addEventListener("change", e => { $("#selDeckDock").value = e.target.value; });
+
+    // Tools popover actions
+    $("#actDataset").addEventListener("click", () => { closeAllPopovers(); toast("Снимок поля сохранён в датасет", "ok"); });
+    $("#actRawFrame").addEventListener("click", () => { closeAllPopovers(); toast("Сырой кадр сохранён"); });
+    $("#sToolSnap").addEventListener("click", () => toast("Снимок поля сохранён в датасет", "ok"));
+    $("#sToolRaw").addEventListener("click", () => toast("Сырой кадр сохранён"));
+    $$("#dbgGridSeg button").forEach(b => b.addEventListener("click", () => {
+      st.dbgLayer = b.dataset.dbg;
+      $$("#dbgGridSeg button").forEach(x => x.classList.toggle("active", x === b));
+      renderPreview();
+    }));
+
+    // Inspector tabs & train AI
+    $$(".itab-btn").forEach(b => b.addEventListener("click", () => setInspTab(b.dataset.itab)));
+    $("#btnTrainAi").addEventListener("click", () => {
+      const b = $("#btnTrainAi"); b.disabled = true; b.textContent = "Обучение…";
+      setTimeout(() => { b.disabled = false; b.textContent = "Обучить ИИ"; $("#trainStat").textContent = "Политика: обновлена · 15 матчей (+2.1%)"; toast("Обучение ИИ завершено", "ok"); }, 800);
+    });
+
+    // Dialog openers
+    $$("[data-open-dlg]").forEach(b => b.addEventListener("click", () => { closeAllPopovers(); openModal(b.dataset.openDlg); }));
+    $("#modalBg").addEventListener("click", e => { if (e.target === $("#modalBg")) closeModal(); });
+    $$("#dlgTabs button").forEach(b => b.addEventListener("click", () => {
+      st.activeDlg = b.dataset.dlg;
+      $$("#dlgTabs button").forEach(x => x.classList.toggle("active", x === b));
+      mountDlg($("#inlineDlgHost"), st.activeDlg, false);
+    }));
+
+    // Mini-HUD
+    $$("[data-mhd]").forEach(b => b.addEventListener("click", () => { st.miniHud.danger = parseInt(b.dataset.mhd, 10); renderMiniHud(); }));
+    $("#mhFarmBtn").addEventListener("click", () => { st.farmOn = !st.farmOn; syncFarmUi(); });
+    $("#mhToMain").addEventListener("click", () => setScreen("main"));
+    $("#mhClose").addEventListener("click", () => { $("#miniHudBar").style.display = "none"; $("#mhRestore").style.display = "inline-flex"; });
+    $("#mhRestore").addEventListener("click", () => { $("#miniHudBar").style.display = "inline-flex"; $("#mhRestore").style.display = "none"; });
+    $("#mhEndlessBtn").addEventListener("click", e => { st.miniHud.endless = !st.miniHud.endless; e.target.textContent = st.miniHud.endless ? "Режим: Таймер" : "Режим: Волна"; renderMiniHud(); });
+    $("#mhResetBtn").addEventListener("click", () => { const b = $("#miniHudBar"); b.style.left = "50%"; b.style.top = "40px"; b.style.transform = "translateX(-50%)"; });
+
+    // Settings
+    $$("#sNav button").forEach(b => b.addEventListener("click", () => {
+      st.settingsTab = b.dataset.stab;
+      $$("#sNav button").forEach(x => x.classList.toggle("active", x === b));
+      $$(".stab-pane").forEach(p => p.classList.toggle("active", p.id === `stab-${st.settingsTab}`));
+    }));
+    $("#sDoneBtn").addEventListener("click", () => { setScreen("main"); toast("Настройки сохранены", "ok"); });
+    $$("[data-vpre]").forEach(b => b.addEventListener("click", () => {
+      const p = b.dataset.vpre;
+      if (p === "min") st.hidden = new Set(VIS_ITEMS.map(x => x.key));
+      else if (p === "std") st.hidden = new Set(["frame", "replay", "scan"]);
+      else st.hidden = new Set();
+      renderVisToggles(); applyVisibility(); toast(`Пресет кнопок: ${b.textContent}`);
+    }));
+    $$(".hk-inp").forEach(i => i.addEventListener("click", () => { $$(".hk-inp").forEach(x => x.classList.remove("listening")); i.classList.add("listening"); i.value = "Нажмите…"; }));
+    $("#sResetHk").addEventListener("click", () => { $("#hkAuto").value="F9"; $("#hkMerge").value="F8"; $("#hkSummon").value="F7"; $("#hkPanic").value="F10"; toast("Клавиши сброшены"); });
+
+    // ESP synced controls
+    $("#sEspOn").addEventListener("change", e => { st.esp.on = e.target.checked; renderEsp(); });
+    const syncEsp = (a, b, k, la, lb, u) => [$(a), $(b)].forEach(el => el.addEventListener("input", e => {
+      const v = parseInt(e.target.value, 10); st.esp[k] = v; $(a).value = v; $(b).value = v; $(la).textContent = `${v}${u}`; $(lb).textContent = `${v}${u}`; renderEsp();
+    }));
+    syncEsp("#sEspW","#espSideW","width","#sEspWVal","#espSideWVal"," px");
+    syncEsp("#sEspOp","#espSideOp","opacity","#sEspOpVal","#espSideOpVal","%");
+    $$("#espModeSeg button").forEach(b => b.addEventListener("click", () => { st.esp.mode = b.dataset.em; $$("#espModeSeg button").forEach(x => x.classList.toggle("active", x === b)); renderEsp(); }));
+
+    // Source & Telegram
+    $("#sBoardSrc").addEventListener("change", e => {
+      const v = e.target.value;
+      $("#sMemStat").textContent = v === "CV" ? "Память: выключена (анализ кадра)" : "Память: подключена к WinRR.exe (20 Гц)";
+      $("#dbgSrc").textContent = v === "CV" ? "Анализ кадра" : "Память процесса";
+    });
+    $("#tgShowBtn").addEventListener("click", e => { const i = $("#tgToken"); const s = i.type === "password"; i.type = s ? "text" : "password"; e.target.textContent = s ? "Скрыть" : "Показать"; });
+    $("#tgApplyBtn").addEventListener("click", () => toast("Настройки бота применены", "ok"));
+    $("#tgTestBtn").addEventListener("click", () => {
+      const b = $("#tgTestBtn"); b.disabled = true; $("#tgMsg").textContent = "Проверка…";
+      setTimeout(() => {
+        b.disabled = false; const ok = $("#tgToken").value.trim().length > 8;
+        $("#tgBadge").textContent = ok ? "Подключён" : "Ошибка";
+        $("#tgBadge").className = ok ? "badge badge-ok" : "badge badge-err";
+        $("#tgMsg").textContent = ok ? "ОК · Чат 492817304" : "Пустой токен";
+        toast(ok ? "Телеграм-бот отвечает (108 мс)" : "Ошибка токена", ok ? "ok" : "err");
+      }, 550);
+    });
+    $$("[data-folder]").forEach(b => b.addEventListener("click", () => toast(`Открыта папка: ${b.dataset.folder}`)));
+    $("#sResetAll").addEventListener("click", () => {
+      Object.assign(st.theme, { hue: 220, sat: 14, bright: 100, font: 100, density: "ultra", poster: false, preset: "obsidian" });
+      st.hidden = new Set(["frame", "replay", "scan"]); applyTheme(); renderVisToggles(); applyVisibility(); toast("Интерфейс сброшен", "warn");
+    });
+
+    // Global Hotkeys
+    document.addEventListener("keydown", e => {
+      const l = $(".hk-inp.listening");
+      if (l) { e.preventDefault(); const k = e.key === " " ? "Пробел" : e.key.length === 1 ? e.key.toUpperCase() : e.key; l.value = k; l.classList.remove("listening"); toast(`Назначена клавиша: ${k}`, "ok"); return; }
+      if (e.ctrlKey && e.key === ",") { e.preventDefault(); setScreen("settings"); return; }
+      if (e.key === "Escape") {
+        if ($("#modalBg").classList.contains("open")) { closeModal(); return; }
+        closeAllPopovers(); panicStop(); return;
+      }
+      if (e.key === "F10") { e.preventDefault(); panicStop(); return; }
+      if (e.key === "F9")  { e.preventDefault(); applyAppState(st.appState === "autopilot" ? "recording" : "autopilot"); return; }
+      if (e.key === "F8")  { e.preventDefault(); $("#btnMergeNow").click(); return; }
+      if (e.key === "F7")  { e.preventDefault(); $("#btnSummonNow").click(); return; }
+      const mAl = $("#modalBg").classList.contains("open") && $("#modalHost").dataset.m === "autolabel";
+      const sAl = st.screen === "dialogs" && st.activeDlg === "autolabel";
+      if (mAl || sAl) {
+        const r = mAl ? $("#modalHost") : $("#inlineDlgHost");
+        if (e.key === "Enter") { e.preventDefault(); actAl("accepted", r, mAl); }
+        if (e.key === "Delete") { e.preventDefault(); actAl("rejected", r, mAl); }
+      }
+    });
+  }
+
+  // Boot
+  renderVisToggles();
+  renderEspToggles();
+  renderFeed();
+  renderCellsTable();
+  initMiniHudDrag();
+  bindEvents();
+  applyVisibility();
+  applyTheme();
+  setViewMode("focus");
+  applyAppState("recording");
+})();
+</script>
+</body>
+</html>

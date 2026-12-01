@@ -48,6 +48,9 @@ logger = logging.getLogger(__name__)
 # handled without touching code; these are the fallbacks for an older config.
 DEFAULTS: Dict[str, str] = {
     "screen_class": "GameScreen",
+    # Game-over banner view on GameScreen; an ACTIVE GameObject only in the
+    # last seconds of a match (rr_signals reads the same field).
+    "screen_game_over": "_gameOver",
     "screen_namespace": "Random.Game.View",
     "screen_players": "_playerViews",
     "screen_overlay": "_gameOverlayView",
@@ -181,6 +184,10 @@ class MatchSignals:
     opponent_hero_cooldown_sec: Optional[float] = None
     opponent_battle_spell_charge: Optional[float] = None
     opponent_battle_spell_ready: Optional[bool] = None
+    # True while the game's own game-over banner (GameScreen._gameOver) is an
+    # active GameObject — the only honest in-memory "match finished" marker.
+    # None means "not read" (older offsets, probe tools).
+    game_over: Optional[bool] = None
 
     def fresh(self, max_age: float = 1.5) -> bool:
         return (time.monotonic() - self.stamp) <= max_age
@@ -459,6 +466,16 @@ class SignalReader:
 
         return hero_charge, hero_ready, spell_charge, spell_ready
 
+    def _game_over_active(self, screen: int) -> bool:
+        """True while the game-over banner (GameScreen._gameOver) is active.
+
+        The banner object exists for the whole match but becomes an ACTIVE
+        GameObject only in the last seconds, which makes it the only honest
+        in-memory "match finished" marker (rr_signals reads the same field).
+        """
+        ptr = self._linked(screen, self.cfg.get("screen_game_over", "_gameOver"))
+        return bool(ptr) and is_live(self.ic, ptr)
+
     def read_screen(self, screen: int) -> Optional[MatchSignals]:
         """One snapshot, or None when this object is not a live match screen."""
         # The managed wrapper outlives its Unity object: a finished match leaves
@@ -536,6 +553,9 @@ class SignalReader:
             my_hero_cooldown_sec=my_cd_sec,
             opponent_mana=opp_mana,
             opponent_hero_charge=opp_hero_charge,
+            # The game's own game-over banner: an ACTIVE GameObject only in
+            # the last seconds of a match.
+            game_over=self._game_over_active(screen),
             opponent_hero_ready=opp_hero_ready,
             opponent_hero_cooldown_sec=opp_cd_sec,
             opponent_battle_spell_charge=opp_spell_charge,

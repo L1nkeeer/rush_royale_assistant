@@ -1,0 +1,9 @@
+{
+  "deck_key": "dryad_harlequin_mysticalsword_scrapper_summoner",
+  "matches_count": 2,
+  "samples_count": 1165,
+  "top1_acc": 0.876,
+  "top3_acc": 0.969,
+  "trained_at": "2026-11-30 02:06:13",
+  "backend": "torch_mlp"
+}

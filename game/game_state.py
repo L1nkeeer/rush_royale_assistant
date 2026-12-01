@@ -98,6 +98,12 @@ class GameState:
     # not read, never a guessed value.
     time_left: str = ""
 
+    # Latched "the game showed its game-over banner" (memory/signals.py reads
+    # GameScreen._gameOver).  The banner lives a few seconds; the latch keeps
+    # the fact until the recorder stops, so the training log stores a real
+    # result instead of UNKNOWN.  Reset when the next match's HUD is seen.
+    match_over: bool = False
+
     # Computed state metrics
     overall_confidence: float = 0.0
     unit_detections: List[Any] = field(default_factory=list)

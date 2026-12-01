@@ -440,3 +440,98 @@ def test_auto_farm_coop_no_maps_dialog_confirmation(mock_controller):
     assert farm._no_maps_confirmed is True
     last_call = mock_controller.execute_roi_click_async.call_args_list[-1]
     assert last_call[1].get("action_name") == "coop_confirm_dialog"
+
+
+def _make_lobby_test_frame(kind: str):
+    import numpy as np
+
+    frame = np.full((640, 360, 3), 150, dtype=np.uint8)
+    h, w = frame.shape[:2]
+
+    def paint_bgr(rx: float, ry: float, rw: float, rh: float, bgr: tuple[int, int, int]) -> None:
+        x1, y1 = int(rx * w), int(ry * h)
+        x2, y2 = int((rx + rw) * w), int((ry + rh) * h)
+        frame[y1:y2, x1:x2] = bgr
+
+    blue_bgr = (220, 120, 20)
+    yellow_bgr = (20, 200, 240)
+    red_bgr = (40, 40, 230)
+
+    if kind == "RESULTS_CONTINUE":
+        paint_bgr(0.35, 0.925, 0.25, 0.05, blue_bgr)
+    elif kind == "MODAL_AD_CONTINUE":
+        paint_bgr(0.0, 0.0, 1.0, 0.35, (25, 25, 25))
+        paint_bgr(0.51, 0.545, 0.30, 0.07, blue_bgr)
+    elif kind == "MODAL_GENERIC":
+        paint_bgr(0.0, 0.0, 1.0, 0.35, (30, 30, 30))
+        paint_bgr(0.86, 0.37, 0.05, 0.04, red_bgr)
+    elif kind == "LOBBY_MAIN":
+        paint_bgr(0.32, 0.76, 0.40, 0.09, yellow_bgr)
+        paint_bgr(0.75, 0.75, 0.20, 0.09, blue_bgr)
+    elif kind == "DUNGEON_SCREEN":
+        paint_bgr(0.36, 0.64, 0.28, 0.06, yellow_bgr)
+    elif kind == "PARTNER_SCREEN":
+        paint_bgr(0.52, 0.37, 0.34, 0.06, blue_bgr)
+        paint_bgr(0.89, 0.03, 0.06, 0.04, red_bgr)
+    return frame
+
+
+def test_auto_farm_visual_screen_classification_and_no_false_confirm(mock_controller):
+    from game.auto_farm import inspect_lobby_screen
+
+    for expected in (
+        "RESULTS_CONTINUE",
+        "MODAL_AD_CONTINUE",
+        "MODAL_GENERIC",
+        "LOBBY_MAIN",
+        "DUNGEON_SCREEN",
+        "PARTNER_SCREEN",
+    ):
+        frame = _make_lobby_test_frame(expected)
+        kind, _ = inspect_lobby_screen(frame)
+        assert kind == expected
+
+    # Ensure MATCHMAKING does NOT blindly click middle card when PARTNER_SCREEN (no modal) is visible
+    farm = AutoFarmController(mock_controller)
+    farm.set_mode(FarmMode.COOP_CHAPTER_6)
+    farm.start()
+    farm.state = FarmState.MATCHMAKING
+    farm._state_entered_time = time.monotonic() - 2.0
+    farm.tick(
+        GameState(mana=None, game_screen_state="UNKNOWN"),
+        target_hwnd=1234,
+        calib=BoardCalibration(),
+        frame=_make_lobby_test_frame("PARTNER_SCREEN"),
+    )
+    assert farm._no_maps_confirmed is False
+    assert mock_controller.execute_roi_click_async.call_count == 0
+
+
+def test_auto_farm_visual_dungeon_skips_dummy_chapter_click(mock_controller):
+    farm = AutoFarmController(mock_controller)
+    farm.set_mode(FarmMode.COOP_CHAPTER_6)
+    farm.lobby_delay_sec = 0.01
+    farm.step_delay_sec = 0.01
+    farm.start()
+    calib = BoardCalibration()
+    state = GameState(mana=None, game_screen_state="UNKNOWN")
+
+    # In LOBBY_MAIN -> clicks coop_tab
+    time.sleep(0.02)
+    farm.tick(state, target_hwnd=1234, calib=calib, frame=_make_lobby_test_frame("LOBBY_MAIN"))
+    assert farm.state == FarmState.NAVIGATING_COOP
+    assert mock_controller.execute_roi_click_async.call_args[1]["action_name"] == "coop_tab"
+
+    # Once DUNGEON_SCREEN ("Играть") is already visible -> clicks coop_battle directly
+    farm._action_in_flight = False
+    farm._state_entered_time = time.monotonic() - 1.0
+    farm.tick(state, target_hwnd=1234, calib=calib, frame=_make_lobby_test_frame("DUNGEON_SCREEN"))
+    assert farm.state == FarmState.CLICKING_BATTLE
+    assert mock_controller.execute_roi_click_async.call_args[1]["action_name"] == "coop_battle"
+
+    # Once PARTNER_SCREEN ("Случайный") is visible -> clicks coop_random_partner
+    farm._action_in_flight = False
+    farm._state_entered_time = time.monotonic() - 1.0
+    farm.tick(state, target_hwnd=1234, calib=calib, frame=_make_lobby_test_frame("PARTNER_SCREEN"))
+    assert farm.state == FarmState.CONFIRMING_PARTNER
+    assert mock_controller.execute_roi_click_async.call_args[1]["action_name"] == "coop_random_partner"

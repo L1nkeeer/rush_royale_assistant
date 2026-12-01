@@ -12,7 +12,7 @@ import colorsys
 import logging
 from pathlib import Path
 
-from PyQt6.QtCore import QTimer, Qt
+from PyQt6.QtCore import QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -101,6 +101,8 @@ def _hint(text: str) -> QLabel:
 class SettingsDialog(QDialog):
     """Non-modal settings window bound to the live AssistantConfig."""
 
+    _tg_test_done = pyqtSignal(bool, str)
+
     def __init__(self, main_window, parent: QWidget | None = None):
         super().__init__(parent or main_window)
         install_dark_titlebar(self)
@@ -120,6 +122,7 @@ class SettingsDialog(QDialog):
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(1000)
         self._status_timer.timeout.connect(self._refresh_live_status)
+        self._tg_test_done.connect(self._on_tg_test_finished)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 10, 10, 10)
@@ -778,27 +781,71 @@ class SettingsDialog(QDialog):
 
         card, box = _card(
             "TELEGRAM БОТ (УДАЛЁННЫЙ КОНТРОЛЬ)",
-            "Уведомления о победах, скриншоты матча и удалённая остановка/запуск фарма с телефона.",
+            "Уведомления о матчах, скриншоты и удалённое управление фармом с телефона. "
+            "Если Chat ID пустой, он привяжется автоматически при первом сообщении боту.",
         )
-        row_tok = QHBoxLayout()
-        row_tok.addWidget(QLabel("Bot Token:"))
+        grid_tg = QGridLayout()
+        grid_tg.setHorizontalSpacing(8)
+        grid_tg.setVerticalSpacing(6)
+        grid_tg.setColumnStretch(1, 1)
+
+        grid_tg.addWidget(QLabel("Bot Token:"), 0, 0)
+        tok_row = QHBoxLayout()
+        tok_row.setContentsMargins(0, 0, 0, 0)
         self.edit_tg_token = QLineEdit()
+        self.edit_tg_token.setEchoMode(QLineEdit.EchoMode.Password)
         self.edit_tg_token.setPlaceholderText("123456789:ABCdefGhIJKlmNoPQRstuVWXyz")
-        self.edit_tg_token.setText(getattr(self.config, "telegram_bot_token", ""))
         self.edit_tg_token.textChanged.connect(self._on_tg_token_changed)
-        row_tok.addWidget(self.edit_tg_token, 1)
-        box.addLayout(row_tok)
+        self.edit_tg_token.editingFinished.connect(self._apply_telegram_settings)
+        tok_row.addWidget(self.edit_tg_token, 1)
+        self.btn_tg_show_token = QPushButton("Показать")
+        self.btn_tg_show_token.setCheckable(True)
+        self.btn_tg_show_token.toggled.connect(self._on_tg_show_token_toggled)
+        tok_row.addWidget(self.btn_tg_show_token)
+        grid_tg.addLayout(tok_row, 0, 1)
 
-        row_chat = QHBoxLayout()
-        row_chat.addWidget(QLabel("Chat ID:"))
+        grid_tg.addWidget(QLabel("Chat ID:"), 1, 0)
         self.edit_tg_chat = QLineEdit()
-        self.edit_tg_chat.setPlaceholderText("987654321")
-        self.edit_tg_chat.setText(getattr(self.config, "telegram_chat_id", ""))
+        self.edit_tg_chat.setPlaceholderText("Пусто = авто-привязка при первом сообщении")
         self.edit_tg_chat.textChanged.connect(self._on_tg_chat_changed)
-        row_chat.addWidget(self.edit_tg_chat, 1)
-        box.addLayout(row_chat)
+        self.edit_tg_chat.editingFinished.connect(self._apply_telegram_settings)
+        grid_tg.addWidget(self.edit_tg_chat, 1, 1)
 
-        box.addWidget(_hint("Команды в Telegram: /status, /screen, /stop, /resume"))
+        grid_tg.addWidget(QLabel("Прокси:"), 2, 0)
+        self.edit_tg_proxy = QLineEdit()
+        self.edit_tg_proxy.setPlaceholderText("Пусто = прямое / системный прокси (напр. http://127.0.0.1:9697)")
+        self.edit_tg_proxy.textChanged.connect(self._on_tg_proxy_changed)
+        self.edit_tg_proxy.editingFinished.connect(self._apply_telegram_settings)
+        grid_tg.addWidget(self.edit_tg_proxy, 2, 1)
+
+        box.addLayout(grid_tg)
+
+        self.chk_tg_notify = QCheckBox("Уведомлять в Telegram о завершении каждого матча")
+        self.chk_tg_notify.toggled.connect(self._on_tg_notify_changed)
+        box.addWidget(self.chk_tg_notify)
+
+        self.chk_tg_alerts = QCheckBox("Умные алерты (зависание фарма, вылет игры, падение FPS)")
+        self.chk_tg_alerts.toggled.connect(self._on_tg_alerts_changed)
+        box.addWidget(self.chk_tg_alerts)
+
+        tg_actions = QHBoxLayout()
+        self.btn_tg_apply = QPushButton("Применить / Перезапустить")
+        self.btn_tg_apply.clicked.connect(lambda: self._apply_telegram_settings(force_restart=True))
+        tg_actions.addWidget(self.btn_tg_apply)
+        self.btn_tg_test = QPushButton("Проверить связь")
+        self.btn_tg_test.clicked.connect(self._test_telegram_connection)
+        tg_actions.addWidget(self.btn_tg_test)
+        tg_actions.addStretch()
+        box.addLayout(tg_actions)
+
+        self.lbl_tg_status = QLabel("Telegram: не настроен")
+        self.lbl_tg_status.setWordWrap(True)
+        self.lbl_tg_status.setStyleSheet("font-size: 10px; color: #9FD0E8;")
+        box.addWidget(self.lbl_tg_status)
+
+        box.addWidget(
+            _hint("Команды: /menu, /status, /screen, /report, /farm, /stop, /resume, /merge, /summon, /deck, /help")
+        )
         layout.addWidget(card)
 
         card, box = _card("РАСПОЗНАВАНИЕ ЮНИТОВ", "Модель классификатора клеток.")
@@ -841,21 +888,123 @@ class SettingsDialog(QDialog):
             self.config.classifier_model = str(value)
         self._persist()
 
+    def _on_tg_show_token_toggled(self, show: bool) -> None:
+        self.edit_tg_token.setEchoMode(
+            QLineEdit.EchoMode.Normal if show else QLineEdit.EchoMode.Password
+        )
+
     def _on_tg_token_changed(self, text: str) -> None:
         self.config.telegram_bot_token = text.strip()
-        self._persist()
-        if hasattr(self.main, "telegram_bot"):
-            self.main.telegram_bot.bot_token = text.strip()
-            if self.main.telegram_bot.is_configured and not self.main.telegram_bot._running:
-                self.main.telegram_bot.start()
 
     def _on_tg_chat_changed(self, text: str) -> None:
         self.config.telegram_chat_id = text.strip()
+
+    def _on_tg_proxy_changed(self, text: str) -> None:
+        self.config.telegram_proxy = text.strip()
+
+    def _on_tg_notify_changed(self, checked: bool) -> None:
+        self.config.telegram_notify_victories = bool(checked)
         self._persist()
-        if hasattr(self.main, "telegram_bot"):
-            self.main.telegram_bot.chat_id = text.strip()
-            if self.main.telegram_bot.is_configured and not self.main.telegram_bot._running:
-                self.main.telegram_bot.start()
+
+    def _on_tg_alerts_changed(self, checked: bool) -> None:
+        self.config.telegram_alerts_enabled = bool(checked)
+        self._persist()
+
+    def _apply_telegram_settings(self, force_restart: bool = False) -> None:
+        token = self.edit_tg_token.text().strip()
+        chat_id = self.edit_tg_chat.text().strip()
+        proxy = self.edit_tg_proxy.text().strip()
+        self.config.telegram_bot_token = token
+        self.config.telegram_chat_id = chat_id
+        self.config.telegram_proxy = proxy
+        self.config.telegram_notify_victories = bool(self.chk_tg_notify.isChecked())
+        if hasattr(self, "chk_tg_alerts"):
+            self.config.telegram_alerts_enabled = bool(self.chk_tg_alerts.isChecked())
+        self._persist()
+
+        bot = getattr(self.main, "telegram_bot", None)
+        if bot is not None:
+            norm_proxy = bot._normalize_proxy(proxy) if hasattr(bot, "_normalize_proxy") else proxy
+            transport_changed = (
+                token != getattr(bot, "bot_token", "")
+                or norm_proxy != getattr(bot, "proxy_url", "")
+            )
+            chat_changed = chat_id != getattr(bot, "chat_id", "")
+            needs_start = bool(token) and not getattr(bot, "is_running", getattr(bot, "_running", False))
+            if force_restart or transport_changed or needs_start:
+                if hasattr(bot, "reconfigure"):
+                    if force_restart and not transport_changed and getattr(bot, "is_running", False):
+                        bot.stop()
+                    bot.reconfigure(bot_token=token, chat_id=chat_id, proxy_url=proxy)
+                else:
+                    bot.bot_token = token
+                    bot.chat_id = chat_id
+                    bot.proxy_url = proxy
+                    if bot.is_configured and not bot._running:
+                        bot.start()
+            elif chat_changed:
+                if hasattr(bot, "reconfigure"):
+                    bot.reconfigure(bot_token=token, chat_id=chat_id, proxy_url=proxy)
+                else:
+                    bot.chat_id = chat_id
+        self._refresh_telegram_status()
+
+    def _test_telegram_connection(self) -> None:
+        self._apply_telegram_settings()
+        bot = getattr(self.main, "telegram_bot", None)
+        if bot is None or not getattr(bot, "is_configured", False):
+            self.lbl_tg_status.setText("Telegram: сначала введите Bot Token от @BotFather")
+            return
+        self.btn_tg_test.setEnabled(False)
+        self.lbl_tg_status.setText("Telegram: проверка подключения...")
+
+        import threading
+
+        def _worker() -> None:
+            ok, info = bot.test_connection()
+            self._tg_test_done.emit(ok, info)
+
+        threading.Thread(target=_worker, daemon=True, name="TelegramConnTest").start()
+
+    def _on_tg_test_finished(self, ok: bool, info: str) -> None:
+        self.btn_tg_test.setEnabled(True)
+        if ok:
+            cid = self.config.telegram_chat_id or "авто-привязка"
+            self.lbl_tg_status.setText(f"Telegram: подключение OK ({info}) · Chat ID: {cid}")
+        else:
+            self.lbl_tg_status.setText(f"Telegram: ошибка подключения ({info})")
+
+    def _refresh_telegram_status(self) -> None:
+        if not hasattr(self, "lbl_tg_status"):
+            return
+        cfg_chat = str(getattr(self.config, "telegram_chat_id", "") or "").strip()
+        if hasattr(self, "edit_tg_chat") and not self.edit_tg_chat.hasFocus():
+            if self.edit_tg_chat.text().strip() != cfg_chat:
+                self.edit_tg_chat.blockSignals(True)
+                self.edit_tg_chat.setText(cfg_chat)
+                self.edit_tg_chat.blockSignals(False)
+
+        bot = getattr(self.main, "telegram_bot", None)
+        if not getattr(self.config, "telegram_bot_token", "").strip():
+            self.lbl_tg_status.setText("Telegram: не настроен (укажите Bot Token)")
+            return
+        if bot is None:
+            self.lbl_tg_status.setText("Telegram: сервис не инициализирован")
+            return
+        running = bool(getattr(bot, "is_running", getattr(bot, "_running", False)))
+        err = getattr(bot, "last_error", "")
+        uname = getattr(bot, "bot_username", "")
+        name_part = f"@{uname} " if uname else ""
+        if err:
+            self.lbl_tg_status.setText(f"Telegram: {name_part}ошибка ({err})")
+        elif running and cfg_chat:
+            self.lbl_tg_status.setText(f"Telegram: активен {name_part}· Chat ID: {cfg_chat}")
+        elif running:
+            self.lbl_tg_status.setText(
+                f"Telegram: активен {name_part}· напишите боту /start для авто-привязки Chat ID"
+            )
+        else:
+            self.lbl_tg_status.setText("Telegram: остановлен")
 
     # --------------------------------------------------------------------- misc
     def _build_misc_tab(self) -> QWidget:
@@ -1079,6 +1228,31 @@ class SettingsDialog(QDialog):
             self.slider_overlay_opacity.blockSignals(False)
             self.lbl_overlay_opacity.setText(f"{o_val}%")
 
+        if hasattr(self, "edit_tg_token"):
+            self.edit_tg_token.blockSignals(True)
+            self.edit_tg_token.setText(str(getattr(cfg, "telegram_bot_token", "") or ""))
+            self.edit_tg_token.blockSignals(False)
+
+        if hasattr(self, "edit_tg_chat"):
+            self.edit_tg_chat.blockSignals(True)
+            self.edit_tg_chat.setText(str(getattr(cfg, "telegram_chat_id", "") or ""))
+            self.edit_tg_chat.blockSignals(False)
+
+        if hasattr(self, "edit_tg_proxy"):
+            self.edit_tg_proxy.blockSignals(True)
+            self.edit_tg_proxy.setText(str(getattr(cfg, "telegram_proxy", "") or ""))
+            self.edit_tg_proxy.blockSignals(False)
+
+        if hasattr(self, "chk_tg_notify"):
+            self.chk_tg_notify.blockSignals(True)
+            self.chk_tg_notify.setChecked(bool(getattr(cfg, "telegram_notify_victories", True)))
+            self.chk_tg_notify.blockSignals(False)
+
+        if hasattr(self, "chk_tg_alerts"):
+            self.chk_tg_alerts.blockSignals(True)
+            self.chk_tg_alerts.setChecked(bool(getattr(cfg, "telegram_alerts_enabled", True)))
+            self.chk_tg_alerts.blockSignals(False)
+
         self._sync_hotkeys_from_config()
 
         self.lbl_paths.setText(
@@ -1087,6 +1261,7 @@ class SettingsDialog(QDialog):
             f"Логи: {Path(cfg.base_dir) / 'debug'}"
         )
         self._refresh_live_status()
+        self._refresh_telegram_status()
 
     def _refresh_live_status(self) -> None:
         if not self.isVisible():
@@ -1102,12 +1277,14 @@ class SettingsDialog(QDialog):
         if self.combo_board.currentData() == "CV":
             text = "Память: выключена (источник CV)"
         self.lbl_live_status.setText(text)
+        self._refresh_telegram_status()
 
     # ------------------------------------------------------------------ events
     def _finish(self) -> None:
         if self._appearance_timer.isActive():
             self._appearance_timer.stop()
             self._apply_appearance()
+        self._apply_telegram_settings()
         self._persist()
         self.accept()
 
@@ -1129,5 +1306,6 @@ class SettingsDialog(QDialog):
             self._appearance_timer.stop()
             self._apply_appearance()
         self._status_timer.stop()
+        self._apply_telegram_settings()
         self._persist()
         super().closeEvent(event)

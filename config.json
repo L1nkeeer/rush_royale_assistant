@@ -7,19 +7,33 @@
   "auto_summon_enabled": true,
   "auto_hero_ability_enabled": true,
   "auto_battle_spell_enabled": true,
-  "auto_farm_enabled": false,
-  "auto_farm_mode": "COOP_CHAPTER_6",
+  "auto_upgrade_enabled": false,
+  "auto_upgrade_max_level": 5,
+  "upgrade_mana_reserve": 650,
+  "upgrade_priority": "dps_first",
+  "auto_modifier_enabled": true,
+  "event_barrel_enabled": true,
+  "event_barrel_cooldown_sec": 4.0,
+  "event_barrel_full_delay_sec": 1.5,
+  "hero_min_cooldown_sec": 15.0,
+  "hero_trigger_mode": "always",
+  "spell_threat_threshold_pct": 0,
+  "merge_delay_sec": 0.6,
+  "summon_cooldown_sec": 1.0,
+  "min_confidence_pct": 60,
+  "auto_farm_enabled": true,
+  "auto_farm_mode": "COOP_ENDLESS",
   "auto_farm_delay_sec": 4.0,
   "auto_farm_max_matches": 0,
   "merge_mode": "MANUAL",
-  "deck_archetype": "AUTO",
+  "deck_archetype": "GENERAL",
   "target_window_title": "Rush Royale",
   "target_process_names": [
     "winrr"
   ],
   "capture_backend": "AUTO",
   "board_source": "MEMORY",
-  "display_debug_overlay": false,
+  "display_debug_overlay": true,
   "save_rolling_buffer": false,
   "save_action_screenshots": true,
   "rolling_buffer_seconds": 5.0,
@@ -31,19 +45,20 @@
   "min_cell_contour_area": 400,
   "window_width": 1223,
   "window_height": 1028,
-  "window_x": 621,
-  "window_y": 9,
+  "window_x": 2,
+  "window_y": 12,
   "window_maximized": false,
   "ui_mode": "FULL_DASHBOARD",
   "background_video": false,
   "background_video_path": "C:/Users/bykir/Downloads/Cosmic_background_light_ribbons_\u2026_20261019002705.mp4",
   "background_video_dim": 0.55,
-  "ui_hue": 150,
-  "ui_saturation": 0.25,
-  "ui_brightness": 0.95,
+  "ui_hue": 225,
+  "ui_saturation": 1.0,
+  "ui_brightness": 1.0,
   "ui_font_scale": 0.93,
   "ui_density": "compact",
   "hidden_buttons": [
+    "merge_mode",
     "frame",
     "replay",
     "scan"
@@ -126,22 +141,22 @@
       0.242
     ],
     "battle_button_roi": [
-      0.32,
-      0.78,
-      0.4,
-      0.09
+      0.35,
+      0.77,
+      0.34,
+      0.07
     ],
     "results_continue_roi": [
-      0.3,
-      0.86,
-      0.4,
-      0.08
+      0.37,
+      0.932,
+      0.17,
+      0.036
     ],
     "coop_tab_roi": [
-      0.75,
-      0.75,
-      0.2,
-      0.11
+      0.76,
+      0.76,
+      0.18,
+      0.07
     ],
     "coop_chapter6_roi": [
       0.2,
@@ -156,26 +171,86 @@
       0.08
     ],
     "coop_battle_roi": [
-      0.36,
-      0.66,
-      0.3,
-      0.06
+      0.38,
+      0.648,
+      0.24,
+      0.042
     ],
     "coop_random_partner_roi": [
-      0.52,
-      0.37,
-      0.36,
-      0.06
+      0.55,
+      0.378,
+      0.28,
+      0.044
     ],
     "results_popup_continue_roi": [
       0.55,
-      0.54,
+      0.555,
       0.22,
-      0.07
+      0.055
+    ],
+    "event_barrel_roi": [
+      0.885,
+      0.675,
+      0.095,
+      0.068
     ]
   },
+  "calibration_profiles": {},
   "telegram_bot_token": "",
   "telegram_chat_id": "",
-  "telegram_proxy": "http://127.0.0.1:9697",
-  "telegram_notify_victories": true
+  "telegram_proxy": "",
+  "telegram_notify_victories": true,
+  "telegram_alerts_enabled": true,
+  "mini_hud_enabled": false,
+  "mini_hud_x": 575,
+  "mini_hud_y": 660,
+  "use_hybrid_ui": true,
+  "gui_settings": {
+    "activeThemeId": "unreachable",
+    "themeAccent": "#8FE8CC",
+    "themeSurface": "#050808",
+    "themeTint": 24,
+    "themeMode": "dark",
+    "liveBackground": true,
+    "noiseEnabled": true,
+    "noiseStrength": 42,
+    "scanlinesEnabled": true,
+    "cursorWakeEnabled": true,
+    "auroraSpeed": 1.4,
+    "glitchesEnabled": true,
+    "crtTearEnabled": false,
+    "decodeOnSwitchEnabled": true,
+    "ecgPulseEnabled": true,
+    "compileBarEnabled": true,
+    "reaperAnimEnabled": true,
+    "uiTransitionsEnabled": true,
+    "animSpeed": 1.25,
+    "footerHintsEnabled": true,
+    "menuQuality": "\u0412\u044b\u0441\u043e\u043a\u0438\u0439",
+    "menuStyleMode": "\u041e\u0431\u044b\u0447\u043d\u044b\u0439",
+    "fontScale": 100,
+    "density": "standard",
+    "backdropPoster": false,
+    "visibility": {
+      "telemetryStrip": true,
+      "threatBar": true,
+      "dpsSparkline": true,
+      "opponentPanel": true,
+      "aiReasons": true,
+      "aiAlternatives": true,
+      "lastMoveEval": true,
+      "automationPanel": true,
+      "quickActions": true,
+      "sessionControls": true,
+      "debugOverlayControl": true
+    },
+    "moduleBinds": {
+      "HotkeysMap": "F10",
+      "LiveArena": "F6",
+      "AiAdvisor": "F8",
+      "AutoMerge": "F9",
+      "AutoSummon": "F7"
+    },
+    "language": "ru"
+  }
 }

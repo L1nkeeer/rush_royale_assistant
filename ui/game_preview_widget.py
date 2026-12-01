@@ -324,6 +324,14 @@ class GamePreviewWidget(QWidget):
         self._has_frame = False
         self._frame_pending = False
         self._frame_seq += 1
+        self._current_state = None
+        self._active_recommendation = None
+        self._last_evaluated_state_hash = None
+        self._overlay_pixmap = None
+        self._overlay_key = None
+        self.screen_state_text = "IDLE"
+        self._state_version += 1
+        self._rec_version += 1
         self._update_opaque_flag()
         self.update()
 
@@ -587,10 +595,32 @@ class GamePreviewWidget(QWidget):
                     self._update_opaque_flag()
                 self._frame_pending = True
 
+        if fps is not None:
+            self._raw_fps = max(0.0, float(fps))
+            self.fps_text = f"{self._raw_fps:.1f} FPS"
+        if backend is not None:
+            self.backend_text = backend.split("-")[0]
+        if screen_state is not None:
+            self.screen_state_text = screen_state
+
         if state is not None:
             self._current_state = state
             self._state_needs_check = True
-            if not self._external_recommendation_source and self._tactical_overlay_enabled:
+            eff_screen = str(
+                screen_state or getattr(state, "game_screen_state", "") or self.screen_state_text or ""
+            ).upper()
+            board_obj = getattr(state, "board", None)
+            occupied = getattr(state, "occupied_cells_count", 0) or (
+                sum(1 for c in getattr(board_obj, "cells", []) if not getattr(c, "is_empty", True))
+                if board_obj is not None
+                else 0
+            )
+            if eff_screen != "IN_MATCH" or occupied <= 0:
+                if self._active_recommendation is not None:
+                    self._active_recommendation = None
+                    self._rec_version += 1
+                self._last_evaluated_state_hash = None
+            elif not self._external_recommendation_source and self._tactical_overlay_enabled:
                 try:
                     s_hash = getattr(state, "frame_id", None) or (
                         state.compute_state_hash() if hasattr(state, "compute_state_hash") else None
@@ -611,14 +641,6 @@ class GamePreviewWidget(QWidget):
                         self._rec_version += 1
                 except Exception as e:
                     logger.debug(f"Tactical preview recommendation update skipped: {e}")
-
-        if fps is not None:
-            self._raw_fps = max(0.0, float(fps))
-            self.fps_text = f"{self._raw_fps:.1f} FPS"
-        if backend is not None:
-            self.backend_text = backend.split("-")[0]
-        if screen_state is not None:
-            self.screen_state_text = screen_state
 
         self.update()
 
@@ -771,6 +793,7 @@ class GamePreviewWidget(QWidget):
         key = (
             draw_rect.x(), draw_rect.y(), draw_rect.width(), draw_rect.height(), dpr,
             self._debug_level, self._hovered_cell if want_debug else None, want_tactical,
+            self.screen_state_text,
             self._state_version, self._rec_version, self._calib_version, calib_key,
         )
         if self._overlay_pixmap is not None and self._overlay_key == key:
@@ -849,8 +872,20 @@ class GamePreviewWidget(QWidget):
 
             # HUD chip: FPS | Backend | State
             dps_text = ""
-            if self._current_state is not None and getattr(self._current_state, "damage_rate", None) is not None:
-                dr = _safe_float(self._current_state.damage_rate, 0.0)
+            state_obj = self._current_state
+            in_match_hud = (
+                state_obj is not None
+                and (
+                    str(self.screen_state_text or "").upper() == "IN_MATCH"
+                    or str(getattr(state_obj, "game_screen_state", "") or "").upper() == "IN_MATCH"
+                )
+                and (
+                    getattr(state_obj, "occupied_cells_count", 0) > 0
+                    or (getattr(state_obj, "board", None) is not None and getattr(state_obj.board, "occupied_count", 0) > 0)
+                )
+            )
+            if in_match_hud and getattr(state_obj, "damage_rate", None) is not None:
+                dr = _safe_float(state_obj.damage_rate, 0.0)
                 dr_str = f"{dr / 1_000_000:.1f}M" if dr >= 1_000_000 else (f"{dr / 1_000:.0f}K" if dr >= 1_000 else f"{dr:.0f}")
                 dps_text = f"   |   DPS {dr_str}/s"
             hud_text = f"{self.fps_text}   |   {self.backend_text}   |   {self.screen_state_text}{dps_text}"
@@ -1040,6 +1075,13 @@ class GamePreviewWidget(QWidget):
         """
         state = self._current_state
         if state is None or getattr(state, "board", None) is None:
+            return
+        occupied_count = getattr(state, "occupied_cells_count", 0) or sum(
+            1 for c in getattr(state.board, "cells", []) if not getattr(c, "is_empty", True)
+        )
+        eff_screen = str(self.screen_state_text or getattr(state, "game_screen_state", "") or "").upper()
+        state_screen = str(getattr(state, "game_screen_state", "") or "").upper()
+        if occupied_count <= 0 or (eff_screen != "IN_MATCH" and state_screen != "IN_MATCH"):
             return
 
         bx, by, bw, bh, rows, cols = self._board_geometry(draw_rect)

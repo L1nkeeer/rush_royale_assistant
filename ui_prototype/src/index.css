@@ -1,0 +1,348 @@
+@import "tailwindcss";
+
+/*
+  DeadCode v7.0.8 Exact Material & Atmospheric Token Architecture
+  - Base obsidian #050808 + luminous accent #8FE8CC + volumetric tint depth (0..55%)
+  - Zero backdrop-filter: blur(...) — pure CSS radial mist + SVG noise texture (PyQt6-compatible)
+  - Tailwind v4 compliant: base resets wrapped inside @layer base
+*/
+
+:root {
+  --dc-outer: #030505;
+  --dc-surface: #050808;
+  --dc-accent: #8fe8cc;
+  --dc-tint: 24;
+  --dc-noise-opacity: 0.045;
+
+  --dc-rail-bg: rgba(5, 8, 8, 0.72);
+  --dc-pane-bg: rgba(0, 0, 0, 0.20);
+  --dc-well: rgba(0, 0, 0, 0.28);
+  --dc-well-deep: rgba(0, 0, 0, 0.36);
+  --dc-card-bg: rgba(7, 11, 11, 0.72);
+  --dc-card-header: rgba(9, 14, 14, 0.84);
+  --dc-raised: rgba(255, 255, 255, 0.045);
+  --dc-hover: rgba(255, 255, 255, 0.032);
+  --dc-track: rgba(255, 255, 255, 0.07);
+  --dc-border: rgba(255, 255, 255, 0.065);
+  --dc-border-strong: rgba(255, 255, 255, 0.115);
+
+  --dc-ink-100: #e6f0ec;
+  --dc-ink-200: #b4c4bf;
+  --dc-ink-300: #7c918b;
+  --dc-comment: #4f6660;
+  --dc-gutter: #364944;
+
+  --dc-bool-false: #5a706b;
+  --dc-coral: #d9686a;
+
+  /* Dynamic accent tokens linked to --dc-accent */
+  --primary: var(--dc-accent);
+  --primary-foreground: #050808;
+  --accent-tint: color-mix(in srgb, var(--dc-accent) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--dc-accent) 36%, transparent);
+  --accent-glow: color-mix(in srgb, var(--dc-accent) 42%, transparent);
+
+  /* Compatibility tokens for 21st.dev & shared primitives */
+  --p-obsidian-950: #050808;
+  --p-obsidian-900: #080d0d;
+  --p-obsidian-850: #0c1312;
+  --p-obsidian-800: #111b19;
+  --p-obsidian-700: rgba(255, 255, 255, 0.08);
+  --p-obsidian-600: rgba(255, 255, 255, 0.14);
+
+  --p-ink-100: var(--dc-ink-100);
+  --p-ink-200: var(--dc-ink-200);
+  --p-ink-300: var(--dc-ink-300);
+  --p-ink-400: var(--dc-comment);
+  --p-ink-500: var(--dc-gutter);
+
+  --background: var(--dc-surface);
+  --foreground: var(--dc-ink-100);
+  --card: #080d0d;
+  --card-foreground: var(--dc-ink-100);
+  --popover: #0b1111;
+  --popover-foreground: var(--dc-ink-100);
+  --secondary: #0d1514;
+  --secondary-foreground: var(--dc-ink-100);
+  --muted: #0d1514;
+  --muted-foreground: var(--dc-ink-300);
+  --accent: #121c1a;
+  --accent-foreground: var(--dc-ink-100);
+  --destructive: #f05252;
+  --destructive-foreground: #ffffff;
+  --border: var(--dc-border);
+  --border-strong: var(--dc-border-strong);
+  --input: var(--dc-border);
+  --ring: var(--dc-accent);
+
+  /* Fixed Semantic Statuses (immune to theme shifts) */
+  --sem-start: #34d399;
+  --sem-start-bg: rgba(52, 211, 153, 0.13);
+  --sem-start-border: rgba(52, 211, 153, 0.42);
+  --sem-pause: #eab308;
+  --sem-pause-bg: rgba(234, 179, 8, 0.13);
+  --sem-pause-border: rgba(234, 179, 8, 0.42);
+  --sem-stop: #f05252;
+  --sem-stop-bg: rgba(240, 82, 82, 0.14);
+  --sem-stop-border: rgba(240, 82, 82, 0.48);
+  --sem-patina: #8fe8cc;
+  --sem-patina-bg: rgba(143, 232, 204, 0.13);
+
+  --font-scale: 1;
+  --dc-anim-speed: 1;
+  --density-pad: 12px;
+  --density-gap: 10px;
+  --radius-panel: 10px;
+  --radius-control: 7px;
+}
+
+/* Light theme mode (DeadCode "Paper") */
+html[data-theme-mode="light"] {
+  color-scheme: light;
+  --dc-outer: #d9e0de;
+  --dc-rail-bg: rgba(246, 248, 247, 0.85);
+  --dc-pane-bg: rgba(255, 255, 255, 0.45);
+  --dc-well: rgba(0, 0, 0, 0.045);
+  --dc-well-deep: rgba(255, 255, 255, 0.78);
+  --dc-card-bg: rgba(255, 255, 255, 0.88);
+  --dc-card-header: rgba(240, 244, 243, 0.92);
+  --dc-raised: rgba(0, 0, 0, 0.055);
+  --dc-hover: rgba(0, 0, 0, 0.035);
+  --dc-track: rgba(0, 0, 0, 0.09);
+  --dc-border: rgba(0, 0, 0, 0.085);
+  --dc-border-strong: rgba(0, 0, 0, 0.15);
+
+  --dc-ink-100: #111817;
+  --dc-ink-200: #293634;
+  --dc-ink-300: #4c5e5a;
+  --dc-comment: #677b76;
+  --dc-gutter: #839590;
+  --dc-bool-false: #798c87;
+  --dc-coral: #c94144;
+
+  --primary-foreground: #ffffff;
+  --p-obsidian-950: #e8eeec;
+  --p-obsidian-900: #ffffff;
+  --p-obsidian-850: #f2f6f5;
+  --p-obsidian-800: #e4ebe9;
+  --p-obsidian-700: rgba(0, 0, 0, 0.09);
+  --p-obsidian-600: rgba(0, 0, 0, 0.16);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --font-serif-dc: "Cormorant Garamond", Georgia, serif;
+  --font-display: "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    box-sizing: border-box;
+    border-color: var(--border);
+  }
+
+  button {
+    border-width: 0;
+    border-style: solid;
+  }
+
+  html {
+    font-size: calc(16px * var(--font-scale));
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--dc-outer);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow: hidden;
+  }
+}
+
+/* Signature DeadCode Atmospheric Volumetric Mist (Drifting Live Background) + Matte Film Grain */
+@keyframes mist-drift-a {
+  0%, 100% {
+    transform: translate3d(-4%, -3%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(5%, 4%, 0) scale(1.08);
+  }
+}
+
+@keyframes mist-drift-b {
+  0%, 100% {
+    transform: translate3d(4%, 3%, 0) scale(1.04);
+  }
+  50% {
+    transform: translate3d(-5%, -4%, 0) scale(0.96);
+  }
+}
+
+.dc-shell {
+  position: relative;
+  background-color: var(--dc-surface);
+}
+
+.dc-mist-a,
+.dc-mist-b {
+  position: absolute;
+  pointer-events: none;
+  z-index: 0;
+  border-radius: 9999px;
+}
+
+.dc-mist-a {
+  top: -18%;
+  left: 18%;
+  width: 68%;
+  height: 62%;
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--dc-accent) calc(var(--dc-tint) * 0.85%), transparent),
+    transparent 70%
+  );
+  animation: mist-drift-a 16s ease-in-out infinite;
+}
+
+.dc-mist-b {
+  bottom: -16%;
+  right: 10%;
+  width: 60%;
+  height: 58%;
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--dc-accent) calc(var(--dc-tint) * 0.55%), transparent),
+    transparent 72%
+  );
+  animation: mist-drift-b 22s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-mist-a,
+  .dc-mist-b {
+    animation: none;
+  }
+}
+
+.dc-shell::after {
+  display: none;
+}
+
+.dc-shell > :not(.dc-mist-a):not(.dc-mist-b):not([aria-hidden="true"]) {
+  position: relative;
+  z-index: 2;
+}
+
+@keyframes dc-micro-glitch {
+  0%, 92%, 100% {
+    transform: translate3d(0, 0, 0);
+    text-shadow: none;
+  }
+  93% {
+    transform: translate3d(-1px, 0, 0);
+    text-shadow: 1.5px 0 var(--dc-accent), -1.5px 0 var(--dc-coral);
+  }
+  94% {
+    transform: translate3d(1px, 0, 0);
+    text-shadow: -1px 0 var(--dc-accent);
+  }
+  95% {
+    transform: translate3d(0, 0, 0);
+    text-shadow: none;
+  }
+}
+
+.dc-glitch-active {
+  animation: dc-micro-glitch 7.5s steps(1, end) infinite;
+}
+
+.font-serif-dc {
+  font-family: var(--font-serif-dc);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+input[data-no-outline],
+input[data-no-outline]:focus,
+input[data-no-outline]:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Continuous Travelling ECG Pulse Animation (DeadCode strong luminous pulse) */
+@keyframes ecg-travel {
+  0% {
+    stroke-dashoffset: 96;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.dc-ecg-pulse {
+  stroke-dasharray: 28 68;
+  animation: ecg-travel calc(1.75s / var(--dc-anim-speed, 1)) linear infinite;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--dc-border-strong);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--dc-comment);
+}

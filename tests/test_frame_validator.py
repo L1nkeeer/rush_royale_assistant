@@ -84,3 +84,28 @@ def test_frame_validator_valid_game_content():
     assert res.is_valid is True
     assert res.status == "VALID"
     assert res.failure_reason is None
+
+
+def test_frame_validator_portrait_window_fast_striding():
+    """Portrait windows like 607x1047 must still use 8x striding instead of step=1."""
+    import time
+
+    validator = FrameValidator()
+    portrait = np.zeros((1047, 607, 3), dtype=np.uint8)
+    portrait[150:900, 60:550] = [60, 180, 75]
+    for y in range(150, 900, 60):
+        portrait[y : y + 3, 60:550] = [255, 255, 255]
+    for x in range(60, 550, 60):
+        portrait[150:900, x : x + 3] = [255, 255, 255]
+    portrait[350:450, 220:320] = [0, 220, 255]
+
+    # Warm once, then verify strided validate runs well under a few ms
+    first = validator.validate(portrait)
+    assert first.is_valid is True
+
+    t0 = time.perf_counter()
+    for _ in range(10):
+        res = validator.validate(portrait)
+        assert res.is_valid is True
+    avg_ms = (time.perf_counter() - t0) * 100.0
+    assert avg_ms < 10.0

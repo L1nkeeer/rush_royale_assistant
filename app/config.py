@@ -117,14 +117,15 @@ class BoardCalibration:
     battle_spell_roi: Tuple[float, float, float, float] = (0.712, 0.828, 0.13, 0.075)
     deck_cards_roi: Tuple[float, float, float, float] = (0.037, 0.897, 0.747, 0.095)
     enemy_track_roi: Tuple[float, float, float, float] = (0.005, 0.584, 0.166, 0.242)
-    battle_button_roi: Tuple[float, float, float, float] = (0.32, 0.78, 0.4, 0.09)
-    results_continue_roi: Tuple[float, float, float, float] = (0.3, 0.86, 0.4, 0.08)
-    coop_tab_roi: Tuple[float, float, float, float] = (0.75, 0.75, 0.2, 0.11)
+    battle_button_roi: Tuple[float, float, float, float] = (0.35, 0.77, 0.34, 0.07)
+    results_continue_roi: Tuple[float, float, float, float] = (0.37, 0.932, 0.17, 0.036)
+    coop_tab_roi: Tuple[float, float, float, float] = (0.76, 0.76, 0.18, 0.07)
     coop_chapter6_roi: Tuple[float, float, float, float] = (0.2, 0.39, 0.6, 0.08)
     coop_endless_roi: Tuple[float, float, float, float] = (0.2, 0.5, 0.6, 0.08)
-    coop_battle_roi: Tuple[float, float, float, float] = (0.36, 0.66, 0.3, 0.06)
-    coop_random_partner_roi: Tuple[float, float, float, float] = (0.52, 0.37, 0.36, 0.06)
-    results_popup_continue_roi: Tuple[float, float, float, float] = (0.55, 0.54, 0.22, 0.07)
+    coop_battle_roi: Tuple[float, float, float, float] = (0.38, 0.648, 0.24, 0.042)
+    coop_random_partner_roi: Tuple[float, float, float, float] = (0.55, 0.378, 0.28, 0.044)
+    results_popup_continue_roi: Tuple[float, float, float, float] = (0.55, 0.555, 0.22, 0.055)
+    event_barrel_roi: Tuple[float, float, float, float] = (0.885, 0.675, 0.095, 0.068)
 
     def __post_init__(self) -> None:
         try:
@@ -170,6 +171,75 @@ class BoardCalibration:
             else:
                 setattr(self, fname, def_tuple)
 
+    def to_dict(self) -> dict:
+        """Serializes calibration fields as plain JSON-safe lists/primitives."""
+        raw = asdict(self)
+        out = {}
+        for k, v in raw.items():
+            out[k] = list(v) if isinstance(v, tuple) else v
+        return out
+
+    @classmethod
+    def from_dict(cls, raw: Optional[dict]) -> BoardCalibration:
+        """Builds a clamped BoardCalibration from a serialized mapping."""
+        if not isinstance(raw, dict):
+            return cls()
+        valid = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in raw.items() if k in valid})
+
+
+def calibration_profile_key(width: int, height: int) -> str:
+    """Canonical WxH key for per-resolution calibration profiles."""
+    try:
+        w = int(width)
+        h = int(height)
+    except (TypeError, ValueError):
+        return ""
+    if w <= 0 or h <= 0:
+        return ""
+    return f"{w}x{h}"
+
+
+def find_matching_calibration_profile(
+    profiles: Optional[dict],
+    width: int,
+    height: int,
+    aspect_tol: float = 0.035,
+) -> Tuple[Optional[str], Optional[dict]]:
+    """Finds exact WxH profile first, or closest aspect-ratio match within tolerance."""
+    if not isinstance(profiles, dict) or not profiles:
+        return None, None
+    key = calibration_profile_key(width, height)
+    if not key:
+        return None, None
+    exact = profiles.get(key)
+    if isinstance(exact, dict):
+        return key, exact
+
+    target_aspect = float(width) / float(height)
+    best_key: Optional[str] = None
+    best_profile: Optional[dict] = None
+    best_diff = aspect_tol
+
+    for pkey, pdata in profiles.items():
+        if not isinstance(pkey, str) or not isinstance(pdata, dict) or "x" not in pkey:
+            continue
+        parts = pkey.lower().split("x", 1)
+        try:
+            pw = int(parts[0].strip())
+            ph = int(parts[1].strip())
+        except (TypeError, ValueError):
+            continue
+        if pw <= 0 or ph <= 0:
+            continue
+        diff = abs((float(pw) / float(ph)) - target_aspect)
+        if diff <= best_diff:
+            best_diff = diff
+            best_key = pkey
+            best_profile = pdata
+
+    return best_key, best_profile
+
 
 @dataclass
 class AssistantConfig:
@@ -181,6 +251,20 @@ class AssistantConfig:
     auto_summon_enabled: bool = True
     auto_hero_ability_enabled: bool = True
     auto_battle_spell_enabled: bool = True
+    auto_upgrade_enabled: bool = True
+    auto_upgrade_max_level: int = 5
+    upgrade_mana_reserve: int = 0
+    upgrade_priority: str = "dps_first"
+    auto_modifier_enabled: bool = True
+    event_barrel_enabled: bool = True
+    event_barrel_cooldown_sec: float = 4.0
+    event_barrel_full_delay_sec: float = 1.5
+    hero_min_cooldown_sec: float = 15.0
+    hero_trigger_mode: str = "always"
+    spell_threat_threshold_pct: int = 0
+    merge_delay_sec: float = 0.6
+    summon_cooldown_sec: float = 1.0
+    min_confidence_pct: int = 60
     auto_farm_enabled: bool = False
     auto_farm_mode: str = "COOP_CHAPTER_6"
     auto_farm_delay_sec: float = 4.0
@@ -248,11 +332,20 @@ class AssistantConfig:
     db_name: str = "assistant_history.sqlite3"
     screenshots_dirname: str = "screenshots"
     calibration: BoardCalibration = field(default_factory=BoardCalibration)
+    calibration_profiles: dict = field(default_factory=dict)
     # Telegram Bot integration fields
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
-    telegram_proxy: str = "http://127.0.0.1:9697"
+    telegram_proxy: str = ""
     telegram_notify_victories: bool = True
+    telegram_alerts_enabled: bool = True
+    # Mini HUD floating status bar
+    mini_hud_enabled: bool = False
+    mini_hud_x: int = -1
+    mini_hud_y: int = -1
+    # Hybrid WebEngine UI & DeadCode GUI customization settings
+    use_hybrid_ui: bool = True
+    gui_settings: dict = field(default_factory=dict)
 
     @property
     def is_mock(self) -> bool:
@@ -318,6 +411,26 @@ class AssistantConfig:
             data["dataset_dir"] = str(self.dataset_dir)
             data["review_samples_dir"] = str(self.review_samples_dir)
 
+        local_path = config_path.with_name("config.local.json")
+        telegram_keys = (
+            "telegram_bot_token",
+            "telegram_chat_id",
+            "telegram_proxy",
+            "telegram_notify_victories",
+            "telegram_alerts_enabled",
+        )
+        if local_path.is_file():
+            local_payload = {k: data.get(k) for k in telegram_keys if k in data}
+            for k in ("telegram_bot_token", "telegram_chat_id"):
+                data[k] = ""
+            try:
+                tmp_local = local_path.with_name(f"{local_path.name}.tmp")
+                with open(tmp_local, "w", encoding="utf-8") as lf:
+                    json.dump(local_payload, lf, indent=2, ensure_ascii=False)
+                tmp_local.replace(local_path)
+            except Exception as e:
+                logger.warning("Failed to save local telegram overrides to %s: %s", local_path, e)
+
         try:
             config_path.parent.mkdir(parents=True, exist_ok=True)
             if config_path.exists():
@@ -372,6 +485,18 @@ class AssistantConfig:
         if not isinstance(data, dict):
             logger.error("All config candidates unreadable for %s; returning default config", config_path)
             return cls()
+
+        local_path = config_path.with_name("config.local.json")
+        if local_path.is_file():
+            try:
+                with open(local_path, "r", encoding="utf-8") as lf:
+                    local_data = json.load(lf)
+                if isinstance(local_data, dict):
+                    for lk, lv in local_data.items():
+                        if lv is not None and (not isinstance(lv, str) or lv.strip() or not data.get(lk)):
+                            data[lk] = lv
+            except Exception as e:
+                logger.warning("Failed to read local overrides from %s: %s", local_path, e)
 
         calib_data = data.pop("calibration", None)
         if isinstance(calib_data, dict):
@@ -451,6 +576,11 @@ class AssistantConfig:
         data["confidence_threshold"] = _clamped_float("confidence_threshold", 0.7, 0.05, 0.99)
         data["rolling_buffer_seconds"] = _clamped_float("rolling_buffer_seconds", 5.0, 0.5, 60.0)
         data["auto_farm_delay_sec"] = _clamped_float("auto_farm_delay_sec", 4.0, 0.5, 120.0)
+        data["hero_min_cooldown_sec"] = _clamped_float("hero_min_cooldown_sec", 15.0, 3.0, 60.0)
+        data["event_barrel_cooldown_sec"] = _clamped_float("event_barrel_cooldown_sec", 4.0, 1.5, 15.0)
+        data["event_barrel_full_delay_sec"] = _clamped_float("event_barrel_full_delay_sec", 1.5, 0.5, 6.0)
+        data["merge_delay_sec"] = _clamped_float("merge_delay_sec", 0.6, 0.1, 2.0)
+        data["summon_cooldown_sec"] = _clamped_float("summon_cooldown_sec", 1.0, 0.3, 4.0)
         data["background_video_dim"] = _clamped_float("background_video_dim", 0.55, 0.0, 1.0)
         data["in_game_overlay_opacity"] = _clamped_float("in_game_overlay_opacity", 0.85, 0.1, 1.0)
 
@@ -462,6 +592,10 @@ class AssistantConfig:
         data["replay_save_stride"] = _clamped_int("replay_save_stride", 2, 1, 30)
         data["replay_jpeg_quality"] = _clamped_int("replay_jpeg_quality", 85, 10, 100)
         data["min_cell_contour_area"] = _clamped_int("min_cell_contour_area", 400, 10, 50000)
+        data["auto_upgrade_max_level"] = _clamped_int("auto_upgrade_max_level", 5, 1, 5)
+        data["upgrade_mana_reserve"] = _clamped_int("upgrade_mana_reserve", 0, 0, 2000)
+        data["spell_threat_threshold_pct"] = _clamped_int("spell_threat_threshold_pct", 0, 0, 95)
+        data["min_confidence_pct"] = _clamped_int("min_confidence_pct", 60, 35, 95)
         data["auto_farm_max_matches"] = _clamped_int("auto_farm_max_matches", 0, 0, 10000)
         data["in_game_overlay_line_width"] = _clamped_int("in_game_overlay_line_width", 3, 1, 12)
         data["window_width"] = _clamped_int("window_width", 1280, 400, 7680)
@@ -470,6 +604,21 @@ class AssistantConfig:
             data["window_x"] = _clamped_int("window_x", -1, -16000, 16000)
         if "window_y" in data:
             data["window_y"] = _clamped_int("window_y", -1, -16000, 16000)
+        if "mini_hud_x" in data:
+            data["mini_hud_x"] = _clamped_int("mini_hud_x", -1, -16000, 16000)
+        if "mini_hud_y" in data:
+            data["mini_hud_y"] = _clamped_int("mini_hud_y", -1, -16000, 16000)
+
+        profiles_raw = data.get("calibration_profiles")
+        clean_profiles: dict[str, dict] = {}
+        if isinstance(profiles_raw, dict):
+            for pkey, pval in profiles_raw.items():
+                if isinstance(pkey, str) and pkey.strip() and isinstance(pval, dict):
+                    clean_profiles[pkey.strip()] = BoardCalibration.from_dict(pval).to_dict()
+        data["calibration_profiles"] = clean_profiles
+
+        gui_raw = data.get("gui_settings")
+        data["gui_settings"] = dict(gui_raw) if isinstance(gui_raw, dict) else {}
 
         deck_raw = data.get("deck_units", [])
         if isinstance(deck_raw, (list, tuple)):
@@ -488,6 +637,8 @@ class AssistantConfig:
             ("classifier_model", "unitcnn"),
             ("auto_farm_mode", "COOP_CHAPTER_6"),
             ("deck_archetype", "AUTO"),
+            ("hero_trigger_mode", "always"),
+            ("upgrade_priority", "dps_first"),
             ("target_window_title", "Rush Royale"),
             ("background_video_path", "assets/video/background_loop.mp4"),
             ("hotkey_auto_merge", "F9"),
@@ -499,10 +650,12 @@ class AssistantConfig:
             ("screenshots_dirname", "screenshots"),
             ("telegram_bot_token", ""),
             ("telegram_chat_id", ""),
-            ("telegram_proxy", "http://127.0.0.1:9697"),
+            ("telegram_proxy", ""),
         ):
             if str_key in data and not isinstance(data[str_key], str):
                 data[str_key] = str(data[str_key]) if data[str_key] is not None else str_def
+            elif str_key in data and str_key.startswith("telegram_"):
+                data[str_key] = data[str_key].strip()
 
         hidden_raw = data.get("hidden_buttons", ["frame", "replay", "scan"])
         if isinstance(hidden_raw, str):

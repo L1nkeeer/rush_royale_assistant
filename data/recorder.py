@@ -459,8 +459,29 @@ class MatchRecorder:
                 return True
         return False
 
+    def detect_match_result(self) -> str:
+        """Best-effort outcome from the memory source's game-over latch.
+
+        UI STOP and window close cannot know the result; the memory reader
+        latches the game's own game-over banner, so a labeled MATCH_OVER
+        beats an UNKNOWN row in the training log.  No banner -> UNKNOWN.
+        """
+        getter = getattr(self.board_source, "status", None)
+        if getter is None:
+            return "UNKNOWN"
+        try:
+            status = getter() or {}
+        except Exception:
+            logger.debug("match result probe failed", exc_info=True)
+            return "UNKNOWN"
+        return "MATCH_OVER" if status.get("match_over") else "UNKNOWN"
+
     def stop_recording(self, result: str = "UNKNOWN") -> Dict[str, Any]:
         """Stop producers before finalizing, with bounded waits and explicit failures."""
+        if result in ("", "UNKNOWN"):
+            # Callers that cannot know the outcome (UI STOP, window close)
+            # probe the memory source instead of writing a silent UNKNOWN.
+            result = self.detect_match_result()
         if self.recording_state in (RecordingSessionState.NOT_RECORDING, RecordingSessionState.COMPLETED):
             return self.get_session_summary()
         with self._lock:
@@ -602,14 +623,14 @@ class MatchRecorder:
                 time.sleep(0.05)
                 continue
 
+            eff_interval = target_interval
             if self.is_video_capture_dormant():
                 if getattr(self.config, "video_capture_disabled", False):
                     time.sleep(0.05)
                     continue
-                # When dormant due to AUTO mode with Memory source, throttle capture to a lightweight
-                # preview cadence (~12 FPS) so the GUI live stream preview continues rendering smoothly
-                # while avoiding 60 FPS full GPU load.
-                time.sleep(0.08)
+                # When dormant due to AUTO mode with Memory source, pace preview to ~30 FPS
+                # smoothly without stalling 80ms ahead of every frame grab.
+                eff_interval = max(target_interval, 1.0 / 30.0)
 
             t_start = time.time()
             try:
@@ -627,7 +648,7 @@ class MatchRecorder:
                     fps_timer = now
 
                 elapsed = time.time() - t_start
-                sleep_time = target_interval - elapsed
+                sleep_time = eff_interval - elapsed
                 if sleep_time > 0:
                     time.sleep(sleep_time)
 
@@ -721,7 +742,12 @@ class MatchRecorder:
                 # Direct Memory is the sole source of truth for the board, units, ranks,
                 # mana, and HUD.  Heavy CV cell classification, pip detection, and OCR
                 # are completely disabled in the live capture loop to maximize FPS and CPU headroom.
-                use_memory = bool(self.board_source and self.board_source.is_active())
+                mem_active = bool(self.board_source and self.board_source.is_active())
+                mem_ready = bool(
+                    self.board_source
+                    and getattr(self.board_source, "is_memory_ready", lambda: False)()
+                )
+                use_memory = mem_active or mem_ready
                 try:
                     state, _ = self.detector.process_frame(
                         frame, frame_id=current_frame_id, skip_cells=use_memory
@@ -736,6 +762,10 @@ class MatchRecorder:
                 # A copy is handed over, so the reader thread can keep updating
                 # its own snapshot.
                 try:
+                    if hasattr(self.board_source, "set_match_hint"):
+                        self.board_source.set_match_hint(
+                            getattr(state, "game_screen_state", "") == "IN_MATCH"
+                        )
                     self.board_source.apply_to(state)
                 except Exception as exc:
                     logger.debug(f"Memory board source error: {exc}")
@@ -1047,12 +1077,13 @@ class MatchRecorder:
                 t_eval_start = time.time()
                 with self._state_lock:
                     state = self.diff_tracker.last_stable_state
-                    if state is None:
-                        stop_evt.wait(target_interval)
-                        continue
-                    recs = self.shadow_ai.update_state(state)
-                    explanation = self.shadow_ai.last_explanation
-                    shadow_status = self.shadow_ai.status
+                    if state is not None:
+                        recs = self.shadow_ai.update_state(state)
+                        explanation = self.shadow_ai.last_explanation
+                        shadow_status = self.shadow_ai.status
+                if state is None:
+                    stop_evt.wait(target_interval)
+                    continue
                 if stop_evt.is_set() or gen != self._ai_gen:
                     break
                 self._notify_shadow_state(explanation, shadow_status, recs)

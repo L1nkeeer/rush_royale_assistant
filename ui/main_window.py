@@ -68,6 +68,7 @@ from PyQt6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QSplitterHandle,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -77,7 +78,16 @@ from PyQt6.QtWidgets import (
 )
 
 from ai.shadow_ai import ShadowComparison, ShadowExplanation
-from app.config import AssistantConfig, AssistantMode, CaptureSource, MergeMode, UIMode
+from app.config import (
+    AssistantConfig,
+    AssistantMode,
+    BoardCalibration,
+    CaptureSource,
+    MergeMode,
+    UIMode,
+    find_matching_calibration_profile,
+    resource_root,
+)
 from data.database import Database
 from data.recorder import MatchRecorder
 from data.storage import ScreenshotStorage
@@ -93,6 +103,7 @@ from ui.calibration_dialog import CalibrationDialogManager
 from ui.game_preview_widget import DebugLevel, GamePreviewWidget
 from ui.in_game_overlay import InGameTacticalOverlay
 from ui.icons import apply_icon
+from ui.mini_hud_widget import MiniHudWidget
 from ui.replay_view import ReplayWindowManager
 from ui.settings_dialog import TAB_APPEARANCE, TAB_SOURCE, SettingsDialog
 from ui.theme import (
@@ -290,7 +301,10 @@ class MainWindow(QMainWindow):
         self.size_grip = QSizeGrip(self)
         self.size_grip.setFixedSize(14, 14)
         self.size_grip.setStyleSheet("background: transparent;")
-        self.size_grip.raise_()
+        if getattr(self, "hybrid_shell", None) is not None:
+            self.size_grip.hide()
+        else:
+            self.size_grip.raise_()
         self._apply_mode(self.config.current_mode)
         self._apply_ui_mode(self.config.ui_mode)
         self._update_real_game_pipeline_state()
@@ -301,9 +315,23 @@ class MainWindow(QMainWindow):
         # recommendation is re-validated against the live board, so the long
         # pause only made each merge feel sluggish.
         self.auto_controller = AutoMergeController(
-            cooldown_seconds=0.6,
-            min_confidence_pct=60,
+            cooldown_seconds=float(getattr(self.config, "merge_delay_sec", 0.6) or 0.6),
+            min_confidence_pct=int(getattr(self.config, "min_confidence_pct", 60) or 60),
         )
+        self.auto_controller.hero_ability_cooldown_seconds = float(
+            getattr(self.config, "hero_min_cooldown_sec", 15.0) or 15.0
+        )
+        self.auto_controller.summon_cooldown_seconds = float(
+            getattr(self.config, "summon_cooldown_sec", 1.0) or 1.0
+        )
+        try:
+            from game.combat_helpers import DeckUpgradeTracker, HeroCooldownTracker
+
+            self._upgrade_tracker = DeckUpgradeTracker()
+            self._hero_tracker = HeroCooldownTracker()
+        except Exception:
+            self._upgrade_tracker = None
+            self._hero_tracker = None
 
         # Transparent In-Game Tactical Overlay directly over WinRR.exe
         self.in_game_overlay = InGameTacticalOverlay(config=self.config)
@@ -311,6 +339,38 @@ class MainWindow(QMainWindow):
             thwnd = getattr(self.recorder.capture, "target_hwnd", 0)
             if thwnd:
                 self.in_game_overlay.set_target_hwnd(thwnd)
+
+        # Smart Telegram alert & Calibration auto-switch state
+        self._tg_alert_last_sent: Dict[str, float] = {}
+        self._tg_unbound_since: float = 0.0
+        self._tg_was_bound: bool = False
+        self._tg_low_fps_since: float = 0.0
+        self._last_calib_frame_dims: Tuple[int, int] = (0, 0)
+        self._active_calib_profile_key: str = ""
+
+        # Compact Always-On-Top Floating Mini HUD Bar
+        self.mini_hud = MiniHudWidget()
+        gui_accent = str((getattr(self.config, "gui_settings", {}) or {}).get("themeAccent") or "#8FE8CC")
+        self.mini_hud.set_accent_color(gui_accent)
+        self.mini_hud.toggle_farm_requested.connect(self._on_mini_hud_toggle_farm)
+        self.mini_hud.show_main_requested.connect(self._on_mini_hud_show_main)
+        self.mini_hud.closed_by_user.connect(self._on_mini_hud_closed)
+        self.mini_hud.position_changed.connect(self._on_mini_hud_moved)
+        mx = int(getattr(self.config, "mini_hud_x", -1))
+        my = int(getattr(self.config, "mini_hud_y", -1))
+        if mx >= 0 and my >= 0:
+            visible_pos = any(
+                scr.availableGeometry().adjusted(-80, -40, 80, 40).contains(mx, my)
+                for scr in QGuiApplication.screens()
+            )
+            if visible_pos:
+                self.mini_hud.move(mx, my)
+        if bool(getattr(self.config, "mini_hud_enabled", False)):
+            if hasattr(self, "btn_mini_hud"):
+                self.btn_mini_hud.blockSignals(True)
+                self.btn_mini_hud.setChecked(True)
+                self.btn_mini_hud.blockSignals(False)
+            self.mini_hud.show()
         # The checkbox persisted this flag in config but the controller kept its
         # own default, so unchecking "Авто-призыв" never stopped a summon.
         self.auto_controller.auto_summon_enabled = bool(
@@ -450,61 +510,243 @@ class MainWindow(QMainWindow):
         chat_id = getattr(self.config, "telegram_chat_id", "")
         from app.telegram_bot import TelegramBotService
 
-        def _get_status_str() -> str:
-            st = self.latest_game_state
-            if not st:
-                return "Матч не начат или ожидание игры."
-            wave = f"Волна: {st.wave}/{st.wave_total or '?'}" if st.wave else "Вне боя"
-            mana = f"Мана: {st.mana}" if st.mana is not None else "Мана: —"
-            mode = "АВТО" if getattr(self.config, "merge_mode", None) == MergeMode.AUTO else "РУЧНОЙ"
-            cap_cells = getattr(getattr(st, "board", None), "total_cells", 15) or 15
-            return f"Режим: {mode}\n{wave}\n{mana}\nПешек: {st.occupied_cells_count}/{cap_cells}"
-
-        def _get_screenshot_bytes() -> Optional[bytes]:
-            rec = getattr(self, "recorder", None)
-            if rec and hasattr(rec, "capture") and rec.capture and rec.capture.last_frame is not None:
-                import cv2
-                ok, buf = cv2.imencode(".jpg", rec.capture.last_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                if ok:
-                    return buf.tobytes()
-            return None
+        def _dispatch_sync(cmd: str, arg: object = None, timeout: float = 10.0):
+            if getattr(self, "_closing", False):
+                return None
+            if threading.current_thread() is threading.main_thread():
+                return self._execute_telegram_sync(cmd, arg)
+            ev = threading.Event()
+            box = {"event": ev, "arg": arg, "result": None, "error": None}
+            self.telegram_action_requested.emit(cmd, box)
+            if not ev.wait(timeout=timeout):
+                raise TimeoutError("Таймаут ожидания ответа от главного окна")
+            if box["error"] is not None:
+                raise box["error"]
+            return box["result"]
 
         self.telegram_bot = TelegramBotService(
             bot_token=token,
             chat_id=chat_id,
-            get_status_callback=_get_status_str,
-            get_screenshot_callback=_get_screenshot_bytes,
-            stop_farm_callback=lambda: self.telegram_action_requested.emit("stop_farm", None),
-            start_farm_callback=lambda: self.telegram_action_requested.emit("start_farm", None),
-            single_merge_callback=lambda: self.telegram_action_requested.emit("single_merge", None),
-            single_summon_callback=lambda: self.telegram_action_requested.emit("single_summon", None),
-            set_deck_archetype_callback=lambda arch: self.telegram_action_requested.emit("set_deck", arch),
-            proxy_url=getattr(self.config, "telegram_proxy", "http://127.0.0.1:9697"),
+            get_status_callback=lambda: _dispatch_sync("get_status", timeout=8.0),
+            get_screenshot_callback=lambda: _dispatch_sync("get_screenshot", timeout=12.0),
+            stop_farm_callback=lambda: _dispatch_sync("stop_farm", timeout=12.0),
+            start_farm_callback=lambda: _dispatch_sync("start_farm", timeout=12.0),
+            single_merge_callback=lambda: _dispatch_sync("single_merge", timeout=10.0),
+            single_summon_callback=lambda: _dispatch_sync("single_summon", timeout=10.0),
+            set_deck_archetype_callback=lambda arch: _dispatch_sync("set_deck", arch, timeout=8.0),
+            get_report_callback=lambda: _dispatch_sync("get_report", timeout=8.0),
+            set_farm_mode_callback=lambda mode: _dispatch_sync("set_farm_mode", mode, timeout=8.0),
+            on_chat_id_bound=lambda cid: self.telegram_action_requested.emit("bind_chat_id", cid),
+            proxy_url=getattr(self.config, "telegram_proxy", ""),
         )
         if self.telegram_bot.is_configured:
             self.telegram_bot.start()
 
-    @pyqtSlot(str, object)
-    def _handle_telegram_action(self, cmd: str, arg: object) -> None:
-        """Executes Telegram remote commands safely on the Qt GUI thread."""
+    def _execute_telegram_sync(self, cmd: str, arg: object = None) -> object:
+        """Executes a Telegram bot command on the Qt GUI thread and returns its result."""
         if getattr(self, "_closing", False):
-            return
+            return None
+
+        if cmd == "bind_chat_id":
+            cid = str(arg or "").strip()
+            if cid:
+                self.config.telegram_chat_id = cid
+                self.persist_settings()
+                dlg = getattr(self, "_settings_dialog", None)
+                if dlg is not None and hasattr(dlg, "_refresh_telegram_status"):
+                    dlg._refresh_telegram_status()
+            return cid
+
+        if cmd == "get_status":
+            st = self.latest_game_state
+            merge_mode = getattr(self.config, "merge_mode", MergeMode.MANUAL)
+            mode_names = {
+                MergeMode.AUTO: "АВТО",
+                MergeMode.SEMI_AUTO: "ПОЛУ-АВТО (F8)",
+                MergeMode.MANUAL: "РУЧНОЙ",
+            }
+            mode_str = mode_names.get(merge_mode, str(getattr(merge_mode, "value", merge_mode)))
+            rec_on = bool(getattr(getattr(self, "recorder", None), "is_running", False))
+            farm = getattr(self, "auto_farm", None)
+            if farm and getattr(farm, "enabled", False):
+                f_state = getattr(getattr(farm, "state", None), "value", "ACTIVE")
+                f_done = int(getattr(farm, "matches_completed", 0))
+                farm_str = f"ВКЛ ({f_state}, матчей: {f_done})"
+            else:
+                farm_str = "ВЫКЛ"
+            arch = getattr(self.config, "deck_archetype", "AUTO") or "AUTO"
+            lines = [
+                f"Режим слияния: {mode_str}",
+                f"Авто-фарм: {farm_str}",
+                f"Запись: {'АКТИВНА' if rec_on else 'ОСТАНОВЛЕНА'}",
+                f"Колода: {arch}",
+            ]
+            if not st:
+                lines.append("Матч: ожидание игры.")
+            else:
+                wave = f"Волна: {st.wave}/{st.wave_total or '?'}" if st.wave else "Вне боя"
+                mana = f"Мана: {st.mana}" if st.mana is not None else "Мана: —"
+                cap_cells = getattr(getattr(st, "board", None), "total_cells", 15) or 15
+                lines.extend([wave, mana, f"Пешек: {st.occupied_cells_count}/{cap_cells}"])
+            return "\n".join(lines)
+
+        if cmd == "get_screenshot":
+            rec = getattr(self, "recorder", None)
+            frame = getattr(self, "latest_raw_frame", None)
+            if frame is None and rec is not None:
+                frame = getattr(rec, "last_frame", None)
+            if (
+                frame is None
+                and rec is not None
+                and getattr(rec, "capture", None) is not None
+                and not getattr(self.config, "video_capture_disabled", False)
+            ):
+                try:
+                    if hasattr(rec.capture, "auto_bind_game_window") and not getattr(rec.capture, "target_hwnd", 0):
+                        rec.capture.auto_bind_game_window()
+                    cap_frame, _ = rec.capture.capture_frame()
+                    frame = cap_frame
+                except Exception:
+                    frame = None
+            if frame is not None:
+                import cv2
+
+                ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                if ok:
+                    return buf.tobytes()
+            return None
+
         if cmd == "stop_farm":
             if hasattr(self, "auto_farm") and self.auto_farm.enabled:
                 self._on_auto_farm_toggled(False)
-            if hasattr(self, "btn_auto_merge") and self.btn_auto_merge.isChecked():
+            if hasattr(self, "chk_auto_farm") and self.chk_auto_farm.isChecked():
+                self.chk_auto_farm.blockSignals(True)
+                self.chk_auto_farm.setChecked(False)
+                self.chk_auto_farm.blockSignals(False)
+            if getattr(self.config, "merge_mode", MergeMode.MANUAL) != MergeMode.MANUAL:
                 self._apply_merge_mode(MergeMode.MANUAL)
-        elif cmd == "start_farm":
-            if hasattr(self, "auto_farm") and not self.auto_farm.enabled:
-                self._on_auto_farm_toggled(True)
-            if hasattr(self, "btn_auto_merge") and not self.btn_auto_merge.isChecked():
-                self._apply_merge_mode(MergeMode.AUTO)
-        elif cmd == "single_merge":
+            return "[ОСТАНОВКА] Авто-фарм и авто-слияния остановлены."
+
+        if cmd == "start_farm":
+            self._suppress_recording_dialogs = True
+            try:
+                if hasattr(self, "chk_auto_farm") and not self.chk_auto_farm.isChecked():
+                    self.chk_auto_farm.blockSignals(True)
+                    self.chk_auto_farm.setChecked(True)
+                    self.chk_auto_farm.blockSignals(False)
+                if hasattr(self, "auto_farm") and not self.auto_farm.enabled:
+                    self._on_auto_farm_toggled(True)
+                if getattr(self.config, "merge_mode", MergeMode.MANUAL) != MergeMode.AUTO:
+                    self._apply_merge_mode(MergeMode.AUTO)
+            finally:
+                self._suppress_recording_dialogs = False
+            rec_running = bool(getattr(getattr(self, "recorder", None), "is_running", False))
+            if not rec_running and getattr(self.config, "capture_source", CaptureSource.REAL_GAME) == CaptureSource.REAL_GAME:
+                return "[СТАРТ] Авто-фарм и авто-слияния включены (ожидание окна игры WinRR.exe)."
+            return "[СТАРТ] Авто-фарм и авто-слияния запущены."
+
+        if cmd == "single_merge":
+            prev_event = getattr(self, "last_event_text", "")
+            self.last_event_text = ""
             self._execute_single_merge_now()
-        elif cmd == "single_summon":
+            msg = getattr(self, "last_event_text", "")
+            if msg:
+                return f"[ИНФО] {msg}"
+            self.last_event_text = prev_event
+            return "[ДЕЙСТВИЕ] Выполнено одиночное слияние."
+
+        if cmd == "single_summon":
+            prev_event = getattr(self, "last_event_text", "")
+            self.last_event_text = ""
             self._execute_single_summon_now()
-        elif cmd == "set_deck" and arg is not None:
+            msg = getattr(self, "last_event_text", "")
+            if msg:
+                return f"[ИНФО] {msg}"
+            self.last_event_text = prev_event
+            return "[ДЕЙСТВИЕ] Выполнен одиночный призыв."
+
+        if cmd == "set_deck" and arg is not None:
             self.update_deck_archetype(str(arg))
+            self.persist_settings()
+            return f"[КОЛОДА] Установлен архетип: {arg}"
+
+        if cmd == "set_farm_mode" and arg is not None:
+            mode_val = str(arg).strip().upper()
+            if hasattr(self, "auto_farm"):
+                self.auto_farm.set_mode(mode_val)
+            if hasattr(self, "config"):
+                self.config.auto_farm_mode = mode_val
+            if hasattr(self, "combo_farm_mode"):
+                idx = self.combo_farm_mode.findData(mode_val)
+                if idx >= 0:
+                    self.combo_farm_mode.blockSignals(True)
+                    self.combo_farm_mode.setCurrentIndex(idx)
+                    self.combo_farm_mode.blockSignals(False)
+            self.persist_settings()
+            labels = {
+                "COOP_CHAPTER_6": "Кооп: Глава 6",
+                "COOP_ENDLESS": "Кооп: Бесконечный",
+                "PVP": "PvP: Обычный бой",
+            }
+            return f"[ФАРМ] Режим установлен: {labels.get(mode_val, mode_val)}"
+
+        if cmd == "get_report":
+            farm = getattr(self, "auto_farm", None)
+            started = int(getattr(farm, "matches_started", 0)) if farm else 0
+            completed = int(getattr(farm, "matches_completed", 0)) if farm else 0
+            elapsed = float(getattr(farm, "elapsed_farm_time_sec", 0.0)) if farm else 0.0
+            mode_obj = getattr(farm, "farm_mode", None)
+            mode_name = getattr(mode_obj, "value", getattr(self.config, "auto_farm_mode", "COOP_CHAPTER_6"))
+            eh = int(elapsed // 3600)
+            em = int((elapsed % 3600) // 60)
+            es = int(elapsed % 60)
+            elapsed_str = f"{eh}ч {em:02d}м" if eh else f"{em}м {es:02d}с"
+
+            st = getattr(self, "latest_game_state", None)
+            cur_dps = float(getattr(st, "damage_rate", 0.0) or 0.0) if st else 0.0
+
+            db_stats = {}
+            if hasattr(self, "db") and hasattr(self.db, "get_observation_statistics"):
+                try:
+                    db_stats = self.db.get_observation_statistics() or {}
+                except Exception:
+                    db_stats = {}
+
+            total_matches = int(db_stats.get("matches_recorded", 0) or 0)
+            total_merges = int(db_stats.get("merges", 0) or 0)
+            total_summons = int(db_stats.get("summons", 0) or 0)
+            avg_dps = float(db_stats.get("avg_damage_rate", 0.0) or 0.0)
+
+            def _fmt_dps(v: float) -> str:
+                if v >= 1_000_000:
+                    return f"{v / 1_000_000:.1f}M/s"
+                if v >= 1_000:
+                    return f"{v / 1_000:.1f}K/s"
+                return f"{int(v)}/s"
+
+            return (
+                "[ОТЧЁТ ФАРМА]\n"
+                f"Режим фарма: {mode_name}\n"
+                f"Сессия: начато {started}, завершено {completed} ({elapsed_str})\n"
+                f"Текущий DPS: {_fmt_dps(cur_dps)}\n"
+                f"Всего в базе: матчей {total_matches}, слияний {total_merges}, призывов {total_summons}\n"
+                f"Средний DPS (база): {_fmt_dps(avg_dps)}"
+            )
+
+        return None
+
+    @pyqtSlot(str, object)
+    def _handle_telegram_action(self, cmd: str, arg: object) -> None:
+        """Executes Telegram remote commands safely on the Qt GUI thread."""
+        if isinstance(arg, dict) and "event" in arg:
+            try:
+                arg["result"] = self._execute_telegram_sync(cmd, arg.get("arg"))
+            except Exception as exc:
+                arg["error"] = exc
+            finally:
+                arg["event"].set()
+            return
+        self._execute_telegram_sync(cmd, arg)
 
     def _shadow_evaluators(self) -> List[Any]:
         """Returns unique active MoveEvaluator instances owned by ShadowAI."""
@@ -565,6 +807,8 @@ class MainWindow(QMainWindow):
             self.btn_select_window.setText("SELECT")
             self.btn_ui_dashboard.setText("DASH")
             self.btn_ui_gameview.setText("GAME")
+            if hasattr(self, "btn_mini_hud"):
+                self.btn_mini_hud.setText("HUD")
         else:
             self.pill_connected.setText("CONNECTED")
             self.pill_capture.setText("CAPTURING")
@@ -575,6 +819,8 @@ class MainWindow(QMainWindow):
             self.btn_select_window.setText("SELECT WINDOW")
             self.btn_ui_dashboard.setText("DASHBOARD")
             self.btn_ui_gameview.setText("GAME VIEW")
+            if hasattr(self, "btn_mini_hud"):
+                self.btn_mini_hud.setText("MINI HUD")
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -769,6 +1015,11 @@ class MainWindow(QMainWindow):
                 self.in_game_overlay.close()
             except Exception:
                 pass
+        if hasattr(self, "mini_hud"):
+            try:
+                self.mini_hud.close()
+            except Exception:
+                pass
 
         # 1. Stop auto-farm and auto-controller
         self._on_panic_stop_farm()
@@ -779,6 +1030,13 @@ class MainWindow(QMainWindow):
                     self.auto_controller.shutdown()
         except Exception as e:
             logger.exception(f"Error stopping auto_controller on close: {e}")
+
+        shell = getattr(self, "hybrid_shell", None)
+        if shell is not None:
+            try:
+                shell.shutdown()
+            except Exception:
+                pass
 
         if self.video_bg is not None:
             try:
@@ -848,7 +1106,10 @@ class MainWindow(QMainWindow):
             self.recorder.shutdown_board_source()
         except Exception as e:
             logger.exception(f"Error stopping memory board source on close: {e}")
-        self.shutdown_finished.emit()
+        try:
+            self.shutdown_finished.emit()
+        except RuntimeError:
+            pass
 
     @pyqtSlot()
     def _on_shutdown_finished(self) -> None:
@@ -1046,14 +1307,56 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------
     # UI CONSTRUCTION
     # ----------------------------------------------------
+    def _should_use_hybrid_ui(self) -> bool:
+        """Returns True when the PyQt6 WebEngine hybrid DeadCode UI should load."""
+        if not bool(getattr(self.config, "use_hybrid_ui", True)):
+            return False
+        force_hybrid = os.environ.get("RR_FORCE_HYBRID_UI", "").strip() == "1"
+        if not force_hybrid and (
+            os.environ.get("PYTEST_CURRENT_TEST")
+            or os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen"
+        ):
+            return False
+        dist_index = resource_root() / "ui" / "web_dist" / "index.html"
+        if not dist_index.is_file():
+            return False
+        try:
+            import PyQt6.QtWebEngineWidgets  # noqa: F401
+        except Exception as exc:
+            logger.warning("PyQt6-WebEngine unavailable; falling back to legacy UI: %s", exc)
+            return False
+        return True
+
+    def _sync_hybrid_outer_margins(self) -> None:
+        container = getattr(self, "_hybrid_container_layout", None)
+        if container is None:
+            return
+        if self.isMaximized():
+            container.setContentsMargins(0, 0, 0, 0)
+        else:
+            container.setContentsMargins(3, 3, 3, 3)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._sync_hybrid_outer_margins()
+            shell = getattr(self, "hybrid_shell", None)
+            if shell is not None and hasattr(shell, "bridge"):
+                shell.bridge.notify_window_state()
+
     def _init_ui(self) -> None:
         self.setStyleSheet(DARK_STYLESHEET)
+        self.hybrid_shell = None
+        self._hybrid_container_layout = None
+        self._ui_stack = QStackedWidget()
+        self._ui_stack.setStyleSheet("background-color: #050808;")
         main_widget = QWidget()
         main_widget.setObjectName("central_widget")
         self.root_layout = QVBoxLayout(main_widget)
         self.root_layout.setContentsMargins(6, 6, 6, 6)
         self.root_layout.setSpacing(6)
-        self.setCentralWidget(main_widget)
+        self._ui_stack.addWidget(main_widget)
+        self.setCentralWidget(self._ui_stack)
 
         # Static artwork behind every panel (see ui/backdrop.py): the animated
         # background is clipped to the preview, so the rest of the window must
@@ -1096,6 +1399,31 @@ class MainWindow(QMainWindow):
             # "waiting for game" hint).
             self.preview_widget.set_external_background(True)
         self._apply_ui_icons()
+
+        if self._should_use_hybrid_ui():
+            try:
+                from ui.hybrid_shell import HybridWebShell, register_hybrid_scheme
+
+                register_hybrid_scheme()
+                dist_dir = resource_root() / "ui" / "web_dist"
+                container = QWidget()
+                container.setStyleSheet("background-color: #050808;")
+                container_layout = QVBoxLayout(container)
+                container_layout.setSpacing(0)
+                self._hybrid_container_layout = container_layout
+                self._sync_hybrid_outer_margins()
+
+                self.hybrid_shell = HybridWebShell(self, dist_root=dist_dir)
+                container_layout.addWidget(self.hybrid_shell)
+                self._ui_stack.addWidget(container)
+                self._ui_stack.setCurrentWidget(container)
+                if self.video_bg is not None:
+                    self.video_bg.stop()
+                logger.info("Hybrid DeadCode WebEngine UI activated.")
+            except Exception as exc:
+                logger.exception("Failed to initialize Hybrid WebEngine UI, keeping legacy UI: %s", exc)
+                self.hybrid_shell = None
+                self._ui_stack.setCurrentWidget(main_widget)
 
     def _apply_ui_icons(self) -> None:
         """Adds the generated line icons to the dashboard buttons.
@@ -1188,7 +1516,7 @@ class MainWindow(QMainWindow):
             "btn_open_replay_ctrl", "btn_scan_assets",
             "btn_single_merge", "btn_single_summon", "btn_auto_merge",
             "btn_select_window", "btn_gv_pause", "btn_gv_stop",
-            "btn_ui_dashboard", "btn_ui_compact", "btn_ui_gameview",
+            "btn_ui_dashboard", "btn_ui_compact", "btn_ui_gameview", "btn_mini_hud",
             "btn_dbg_off", "btn_dbg_compact", "btn_dbg_full",
             "btn_settings", "btn_debug_settings",
         ]
@@ -1504,6 +1832,12 @@ class MainWindow(QMainWindow):
         self.btn_ui_gameview.setCheckable(True)
         self.btn_ui_gameview.clicked.connect(lambda: self._apply_ui_mode(UIMode.GAME_VIEW))
         top_layout.addWidget(self.btn_ui_gameview)
+
+        self.btn_mini_hud = QPushButton("MINI HUD")
+        self.btn_mini_hud.setToolTip("Компактная плавающая HUD-панель поверх экрана")
+        self.btn_mini_hud.setCheckable(True)
+        self.btn_mini_hud.toggled.connect(self._toggle_mini_hud)
+        top_layout.addWidget(self.btn_mini_hud)
 
         # Custom window controls (the native title bar is disabled).
         top_layout.addSpacing(6)
@@ -2365,12 +2699,18 @@ class MainWindow(QMainWindow):
             # Pre-flight check 1: Verify target WinRR binding
             diag = self.recorder.capture.get_diagnostics()
             if self.config.capture_source == CaptureSource.REAL_GAME and diag.get("target_process") == "None":
-                QMessageBox.warning(
-                    self,
-                    "RECORDING START FAILED",
-                    "No game window is bound. Select the game window first "
-                    f"(accepted processes: {', '.join(getattr(self.config, 'target_process_names', ['winrr']))}).",
-                )
+                if getattr(self, "_suppress_recording_dialogs", False):
+                    logger.warning("Remote start requested while game window is unbound; staying in lobby wait.")
+                    self.last_event_text = "Ожидание окна игры WinRR.exe"
+                    if hasattr(self, "lbl_obs_last_event"):
+                        self.lbl_obs_last_event.setText("Ждёт: окно WinRR.exe")
+                else:
+                    QMessageBox.warning(
+                        self,
+                        "RECORDING START FAILED",
+                        "No game window is bound. Select the game window first "
+                        f"(accepted processes: {', '.join(getattr(self.config, 'target_process_names', ['winrr']))}).",
+                    )
                 return
 
             # Pre-flight check 2: Verify valid frame from buffer or live engine.
@@ -2422,14 +2762,20 @@ class MainWindow(QMainWindow):
         ):
             return
         if frame is None or getattr(frame, "size", 0) == 0:
-            detail = f"\n\nBackend error:\n{error}" if error else ""
-            QMessageBox.warning(
-                self,
-                "RECORDING START FAILED",
-                "RECORDING START FAILED\n\nReason:\n"
-                "No valid game frame captured from the game window.\n"
-                "Please ensure Rush Royale is running and not minimized." + detail,
-            )
+            if getattr(self, "_suppress_recording_dialogs", False) or (
+                hasattr(self, "auto_farm") and getattr(self.auto_farm, "enabled", False)
+            ):
+                logger.warning("Preflight capture failed (%s); skipping blocking popup while auto-farm/remote active.", error)
+                self.last_event_text = "Ожидание кадра игры"
+            else:
+                detail = f"\n\nBackend error:\n{error}" if error else ""
+                QMessageBox.warning(
+                    self,
+                    "RECORDING START FAILED",
+                    "RECORDING START FAILED\n\nReason:\n"
+                    "No valid game frame captured from the game window.\n"
+                    "Please ensure Rush Royale is running and not minimized." + detail,
+                )
             return
         self._begin_recording()
 
@@ -3013,6 +3359,190 @@ class MainWindow(QMainWindow):
         if self.lbl_obs_area._row_widget.isVisible():
             self.lbl_obs_area.setText(cs.get("frame_dimensions", "1920x1080"))
 
+        target_bound = cs.get("target_hwnd", 0) not in (0, "0", None) and cs.get("target_process", "None") != "None"
+        self._check_telegram_alerts(perf, target_bound)
+        self._update_mini_hud()
+        self._maybe_autoswitch_calibration_profile()
+
+    def _toggle_mini_hud(self, checked: bool) -> None:
+        self.config.mini_hud_enabled = bool(checked)
+        if hasattr(self, "mini_hud"):
+            if checked:
+                self._update_mini_hud()
+                self.mini_hud.show()
+                self.mini_hud.raise_()
+            else:
+                self.mini_hud.hide()
+        if getattr(self.config, "save_on_close", True):
+            try:
+                self.config.save()
+            except Exception:
+                pass
+
+    def _on_mini_hud_toggle_farm(self) -> None:
+        if hasattr(self, "chk_auto_farm"):
+            self.chk_auto_farm.setChecked(not self.chk_auto_farm.isChecked())
+        elif hasattr(self, "auto_farm"):
+            self._on_auto_farm_toggled(not self.auto_farm.enabled)
+        self._update_mini_hud()
+
+    def _on_mini_hud_show_main(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _on_mini_hud_closed(self) -> None:
+        self.config.mini_hud_enabled = False
+        if hasattr(self, "btn_mini_hud"):
+            self.btn_mini_hud.blockSignals(True)
+            self.btn_mini_hud.setChecked(False)
+            self.btn_mini_hud.blockSignals(False)
+        if getattr(self.config, "save_on_close", True):
+            try:
+                self.config.save()
+            except Exception:
+                pass
+
+    def _on_mini_hud_moved(self, x: int, y: int) -> None:
+        self.config.mini_hud_x = int(x)
+        self.config.mini_hud_y = int(y)
+        if getattr(self.config, "save_on_close", True):
+            try:
+                self.config.save()
+            except Exception:
+                pass
+
+    def _update_mini_hud(self) -> None:
+        hud = getattr(self, "mini_hud", None)
+        if hud is None or not (hud.isVisible() or getattr(self.config, "mini_hud_enabled", False)):
+            return
+        st = getattr(self, "latest_game_state", None)
+        if st is not None:
+            wave_txt = f"{st.wave}/{st.wave_total or '?'}" if getattr(st, "wave", None) else "—"
+            danger_pct = float(getattr(st, "danger_level", 0.0) or 0.0) * 100.0
+            dps_val = float(getattr(st, "damage_rate", 0.0) or 0.0)
+            if dps_val >= 1_000_000:
+                dps_txt = f"{dps_val / 1_000_000:.1f}M/s"
+            elif dps_val >= 1_000:
+                dps_txt = f"{dps_val / 1_000:.1f}K/s"
+            elif dps_val > 0:
+                dps_txt = f"{int(dps_val)}/s"
+            else:
+                dps_txt = "—"
+        else:
+            wave_txt = "—"
+            danger_pct = 0.0
+            dps_txt = "—"
+
+        recs = getattr(self, "_last_recommendations", None) or []
+        rec_txt = "—"
+        if recs:
+            top = recs[0]
+            rec_txt = str(getattr(top, "action_label", None) or getattr(top, "summary", None) or str(top))
+        farm = getattr(self, "auto_farm", None)
+        farm_active = bool(getattr(farm, "enabled", False)) if farm else False
+        mode_map = {"COOP_CHAPTER_6": "Гл.6", "COOP_ENDLESS": "Беск", "PVP": "PvP"}
+        mode_val = getattr(getattr(farm, "farm_mode", None), "value", "") if farm else ""
+        hud.update_hud(wave_txt, danger_pct, dps_txt, rec_txt, farm_active, mode_map.get(mode_val, ""))
+
+    def _send_tg_alert(self, key: str, message: str, cooldown_sec: float = 300.0) -> None:
+        now = time.monotonic()
+        last = float(self._tg_alert_last_sent.get(key, 0.0))
+        if last > 0.0 and (now - last) < cooldown_sec:
+            return
+        bot = getattr(self, "telegram_bot", None)
+        if bot is None or not getattr(bot, "is_configured", False) or not getattr(bot, "chat_id", ""):
+            return
+        self._tg_alert_last_sent[key] = now
+        bot.send_message_async(message)
+
+    def _check_telegram_alerts(self, perf: dict, target_bound: bool) -> None:
+        if not bool(getattr(self.config, "telegram_alerts_enabled", True)):
+            return
+        bot = getattr(self, "telegram_bot", None)
+        if bot is None or not getattr(bot, "is_configured", False) or not getattr(bot, "chat_id", ""):
+            return
+
+        now = time.monotonic()
+        farm = getattr(self, "auto_farm", None)
+        farm_enabled = bool(getattr(farm, "enabled", False)) if farm else False
+
+        # 1. Farm stuck outside active match >= 120s
+        if farm is not None and farm_enabled:
+            st = getattr(farm, "state", None)
+            if st not in (FarmState.STOPPED, FarmState.IDLE, FarmState.IN_MATCH):
+                entered = float(getattr(farm, "_state_entered_time", now))
+                if (now - entered) >= 120.0:
+                    st_val = getattr(st, "value", str(st))
+                    self._send_tg_alert(
+                        "farm_stuck",
+                        f"[АЛЕРТ] Авто-фарм застрял на этапе '{st_val}' более 2 минут.",
+                    )
+
+        # 2. Target game window disappeared >= 15s while farm/recording active
+        if target_bound:
+            self._tg_was_bound = True
+            self._tg_unbound_since = 0.0
+        else:
+            active_run = farm_enabled or getattr(self.recorder, "is_running", False)
+            if (
+                self.config.capture_source == CaptureSource.REAL_GAME
+                and active_run
+                and self._tg_was_bound
+            ):
+                if self._tg_unbound_since <= 0.0:
+                    self._tg_unbound_since = now
+                elif (now - self._tg_unbound_since) >= 15.0:
+                    self._send_tg_alert(
+                        "game_lost",
+                        "[АЛЕРТ] Окно игры Rush Royale (WinRR.exe) потеряно или закрылось.",
+                    )
+            else:
+                self._tg_unbound_since = 0.0
+
+        # 3. Capture FPS dropped below 2.0 for >= 20s while active
+        cap_fps = float(perf.get("capture_fps", 0.0) or 0.0)
+        if (
+            getattr(self.recorder, "is_running", False)
+            and not getattr(self.recorder, "is_paused", False)
+            and not bool(getattr(self.config, "video_capture_disabled", False))
+            and target_bound
+            and cap_fps < 2.0
+        ):
+            if self._tg_low_fps_since <= 0.0:
+                self._tg_low_fps_since = now
+            elif (now - self._tg_low_fps_since) >= 20.0:
+                self._send_tg_alert(
+                    "low_fps",
+                    f"[АЛЕРТ] Захват видео просел ({cap_fps:.1f} FPS).",
+                )
+        else:
+            self._tg_low_fps_since = 0.0
+
+    def _maybe_autoswitch_calibration_profile(self) -> None:
+        frame = getattr(self, "latest_raw_frame", None)
+        if frame is None or getattr(frame, "size", 0) == 0:
+            return
+        fh, fw = frame.shape[:2]
+        prev_w, prev_h = self._last_calib_frame_dims
+        if abs(fw - prev_w) <= 8 and abs(fh - prev_h) <= 8:
+            return
+        self._last_calib_frame_dims = (fw, fh)
+        profiles = getattr(self.config, "calibration_profiles", None)
+        matched_key, prof_data = find_matching_calibration_profile(profiles, fw, fh)
+        if not matched_key or not isinstance(prof_data, dict):
+            return
+        if matched_key == self._active_calib_profile_key:
+            return
+        self._active_calib_profile_key = matched_key
+        new_calib = BoardCalibration.from_dict(prof_data)
+        self.config.calibration = new_calib
+        if hasattr(self.recorder, "detector") and hasattr(self.recorder.detector, "update_calibration"):
+            self.recorder.detector.update_calibration(new_calib)
+        if hasattr(self, "preview_widget"):
+            self.preview_widget.set_calibration(new_calib)
+        logger.info("Auto-switched calibration profile to %s for frame %dx%d", matched_key, fw, fh)
+
     def _update_real_game_pipeline_state(self) -> None:
         """Refresh the pipeline pills and recording panel defensively."""
         try:
@@ -3209,6 +3739,19 @@ class MainWindow(QMainWindow):
 
     def _handle_frame_impl(self, state: GameState, frame: np.ndarray, fps: float) -> None:
         self.latest_game_state = state
+
+        # Observe hero cooldown & deck upgrade progression before HUD/AI consumption
+        try:
+            hero_cd_min = float(getattr(self.config, "hero_min_cooldown_sec", 15.0) or 15.0)
+            if getattr(self, "_hero_tracker", None) is not None:
+                self._hero_tracker.observe(state, min_cooldown_sec=hero_cd_min)
+            if getattr(self, "_upgrade_tracker", None) is not None:
+                det = getattr(getattr(self, "recorder", None), "detector", None)
+                calib = getattr(det, "calib", None) or getattr(self.config, "calibration", None)
+                vp = getattr(det, "last_viewport", None)
+                self._upgrade_tracker.observe(state, frame=frame, viewport_offset=vp, calib=calib)
+        except Exception:
+            logger.debug("Combat tracker observe failed", exc_info=True)
 
         # STRICT ZERO FALSE DATA RULE
         wave_is_clock = isinstance(state.wave, str) and ":" in state.wave
@@ -3437,6 +3980,10 @@ class MainWindow(QMainWindow):
         self.last_event_text = item_text
         self.lbl_obs_last_event.setText(item_text[:24])
         self._refresh_observation_statistics()
+        shell = getattr(self, "hybrid_shell", None)
+        if shell is not None and hasattr(shell, "bridge"):
+            ev_kind = "summon" if "summon" in action.action.value.lower() else "merge"
+            shell.bridge.push_feed_event(item_text, "", ev_kind, "Игрок")
 
     @pyqtSlot(object)
     def _handle_shadow(self, comp: ShadowComparison) -> None:
@@ -3554,6 +4101,33 @@ class MainWindow(QMainWindow):
             recommendations = recs
 
             action_executed = False
+            live_frame = getattr(self, "latest_raw_frame", None)
+            now_mono_pre = time.monotonic()
+
+            # Priority -1: Match Modifier Selection ('Выберите модификатор:')
+            if (
+                getattr(self.config, "auto_modifier_enabled", True)
+                and live_frame is not None
+                and (now_mono_pre - float(getattr(self, "_last_modifier_pick_time", 0.0) or 0.0)) >= 2.0
+            ):
+                try:
+                    from ai.modifier_advisor import choose_best_modifier
+
+                    mod_res = choose_best_modifier(live_frame, viewport_offset=viewport_offset)
+                    if mod_res.detected:
+                        picked = self.auto_controller.execute_roi_click_async(
+                            mod_res.roi,
+                            target_hwnd,
+                            action_name=f"pick_modifier_{mod_res.best_side}",
+                            viewport_offset=viewport_offset,
+                        )
+                        if picked:
+                            self._last_modifier_pick_time = now_mono_pre
+                            self.last_event_text = f"Баф ({mod_res.best_side})..."
+                            self.lbl_obs_last_event.setText("Баф...")
+                            return
+                except Exception:
+                    logger.debug("Modifier advisor failed", exc_info=True)
 
             # Priority 0: abilities.  They are independent of merging, so a
             # ready hero/spell fires even while the board is being merged.  One
@@ -3572,14 +4146,31 @@ class MainWindow(QMainWindow):
                 auto_hero_checked
                 and getattr(self.latest_game_state, "hero_ability_ready", None) is True
             ):
-                ok, _why = self.auto_controller.can_press_hero_ability(
-                    self.latest_game_state, target_hwnd
+                hero_cd_min = float(getattr(self.config, "hero_min_cooldown_sec", 15.0) or 15.0)
+                hero_mode = str(getattr(self.config, "hero_trigger_mode", "always") or "always")
+                self.auto_controller.hero_ability_cooldown_seconds = hero_cd_min
+                tracker_ok = True
+                if getattr(self, "_hero_tracker", None) is not None:
+                    tracker_ok, _ = self._hero_tracker.can_trigger(
+                        self.latest_game_state,
+                        trigger_mode=hero_mode,
+                        now=now_mono_pre,
+                        min_cooldown_sec=hero_cd_min,
+                    )
+                ok, _why = (
+                    self.auto_controller.can_press_hero_ability(
+                        self.latest_game_state, target_hwnd
+                    )
+                    if tracker_ok
+                    else (False, "tracker guard")
                 )
                 if ok and self.auto_controller.execute_hero_ability_async(
                     target_hwnd=target_hwnd,
                     calib=calib,
                     viewport_offset=viewport_offset,
                 ):
+                    if getattr(self, "_hero_tracker", None) is not None:
+                        self._hero_tracker.record_press(now=now_mono_pre, min_cooldown_sec=hero_cd_min)
                     self.last_event_text = "Способность героя..."
                     self.lbl_obs_last_event.setText("Герой...")
                     return
@@ -3587,8 +4178,22 @@ class MainWindow(QMainWindow):
                 auto_spell_checked
                 and getattr(self.latest_game_state, "battle_spell_ready", None) is True
             ):
-                ok, _why = self.auto_controller.can_press_battle_spell(
-                    self.latest_game_state, target_hwnd
+                spell_thresh = int(getattr(self.config, "spell_threat_threshold_pct", 0) or 0)
+                danger_known = bool(getattr(self.latest_game_state, "danger_known", False))
+                danger_pct_val = float(getattr(self.latest_game_state, "danger_level", 0.0) or 0.0) * 100.0
+                boss_sec = getattr(self.latest_game_state, "boss_timer_sec", None)
+                spell_allowed = (
+                    spell_thresh <= 0
+                    or not danger_known
+                    or danger_pct_val >= float(spell_thresh)
+                    or (boss_sec is not None and float(boss_sec) <= 5.0)
+                )
+                ok, _why = (
+                    self.auto_controller.can_press_battle_spell(
+                        self.latest_game_state, target_hwnd
+                    )
+                    if spell_allowed
+                    else (False, "threat below threshold")
                 )
                 if ok and self.auto_controller.execute_battle_spell_async(
                     target_hwnd=target_hwnd,
@@ -3927,7 +4532,126 @@ class MainWindow(QMainWindow):
                         elif why:
                             self._log_merge_rejection(why)
 
-            # Priority 4: Late summon when board >= 11 pawns and no merge was executed.
+            # Priority 3.6: Event Barrel sacrifice when board is 15/15 full & barrel visible
+            barrel_delay = float(getattr(self.config, "event_barrel_full_delay_sec", 1.5) or 1.5)
+            barrel_cd = float(getattr(self.config, "event_barrel_cooldown_sec", 4.0) or 4.0)
+            if (
+                not action_executed
+                and getattr(self.config, "event_barrel_enabled", True)
+                and is_full_board
+                and self._board_full_since is not None
+                and (now_mono - self._board_full_since) >= barrel_delay
+                and (now_mono - float(getattr(self, "_last_barrel_feed_time", 0.0) or 0.0)) >= barrel_cd
+            ):
+                try:
+                    from game.combat_helpers import is_event_barrel_visible, select_barrel_sacrifice_cell
+
+                    barrel_roi = (0.885, 0.675, 0.095, 0.068)
+                    if calib is not None:
+                        b_prof = getattr(getattr(calib, "profile", None), "event_barrel", None) or getattr(calib, "event_barrel_roi", None)
+                        if b_prof is not None and all(hasattr(b_prof, a) for a in ("x", "y", "w", "h")):
+                            barrel_roi = (float(b_prof.x), float(b_prof.y), float(b_prof.w), float(b_prof.h))
+                        elif isinstance(b_prof, (list, tuple)) and len(b_prof) >= 4:
+                            barrel_roi = (float(b_prof[0]), float(b_prof[1]), float(b_prof[2]), float(b_prof[3]))
+
+                    if live_frame is None or is_event_barrel_visible(live_frame, barrel_roi=barrel_roi, viewport_offset=viewport_offset):
+                        barrel_recent = getattr(self, "_barrel_cell_cooldowns", None)
+                        if not isinstance(barrel_recent, dict):
+                            barrel_recent = {}
+                            self._barrel_cell_cooldowns = barrel_recent
+                        sac = select_barrel_sacrifice_cell(
+                            self.latest_game_state,
+                            config=self.config,
+                            recent_cells=barrel_recent,
+                            now=now_mono,
+                        )
+                        if sac:
+                            sac_cell, sac_reason = sac
+                            fed = self.auto_controller.execute_cell_to_roi_drag_async(
+                                source_cell=sac_cell,
+                                target_roi=barrel_roi,
+                                target_hwnd=target_hwnd,
+                                calib=calib,
+                                action_name="event_barrel_feed",
+                                viewport_offset=viewport_offset,
+                            )
+                            if fed:
+                                barrel_recent[sac_cell] = now_mono
+                                self._last_barrel_feed_time = now_mono
+                                self.last_event_text = f"Бочка ивента: {sac_cell}..."
+                                self.lbl_obs_last_event.setText(f"Бочка {sac_cell}...")
+                                logger.info("Auto-controller feeding Event Barrel: %s (%s)", sac_cell, sac_reason)
+                                action_executed = True
+                except Exception:
+                    logger.debug("Event barrel feed failed", exc_info=True)
+
+            # Priority 4A: Auto-Upgrade deck unit cards (L1..L5) with surplus mana
+            if not action_executed and getattr(self.config, "auto_upgrade_enabled", True):
+                try:
+                    from game.combat_helpers import choose_deck_upgrade_slot
+
+                    tracker = getattr(self, "_upgrade_tracker", None)
+                    if tracker is not None:
+                        tracker.observe(
+                            self.latest_game_state,
+                            frame=live_frame,
+                            viewport_offset=viewport_offset,
+                            calib=calib,
+                            now=now_mono,
+                        )
+                        upg_cds = tracker.slot_cooldowns
+                        known_lvls = tracker.slot_levels
+                        locked_map = tracker.locked_until
+                    else:
+                        upg_cds = getattr(self, "_upgrade_slot_cooldowns", None)
+                        if not isinstance(upg_cds, dict):
+                            upg_cds = {}
+                            self._upgrade_slot_cooldowns = upg_cds
+                        known_lvls = None
+                        locked_map = None
+
+                    upg_pick = choose_deck_upgrade_slot(
+                        self.latest_game_state,
+                        fallback_deck_units=getattr(self.config, "deck_units", None),
+                        frame=live_frame,
+                        viewport_offset=viewport_offset,
+                        calib=calib,
+                        slot_cooldowns=upg_cds,
+                        now=now_mono,
+                        known_levels=known_lvls,
+                        locked_until=locked_map,
+                        max_level=int(getattr(self.config, "auto_upgrade_max_level", 5) or 5),
+                        mana_reserve=int(getattr(self.config, "upgrade_mana_reserve", 0) or 0),
+                        priority=str(getattr(self.config, "upgrade_priority", "dps_first") or "dps_first"),
+                    )
+                    if upg_pick is not None:
+                        slot_idx, slot_slug, slot_cost = upg_pick
+                        cur_mana = int(getattr(self.latest_game_state, "mana", 0) or 0)
+                        cur_scost = int(getattr(self.latest_game_state, "summon_cost", None) or 100)
+                        reserve_m = int(getattr(self.config, "upgrade_mana_reserve", 0) or 0)
+                        # Upgrade before late summon when board is well-populated or mana covers both
+                        if free_cells <= 0 or occupied_count >= 11 or cur_mana >= (slot_cost + cur_scost + reserve_m):
+                            upgraded = self.auto_controller.execute_deck_upgrade_async(
+                                slot_index=slot_idx,
+                                target_hwnd=target_hwnd,
+                                calib=calib,
+                                viewport_offset=viewport_offset,
+                            )
+                            if upgraded:
+                                if tracker is not None:
+                                    tracker.record_click(slot_idx, cur_mana, slot_cost, now=now_mono)
+                                else:
+                                    upg_cds[slot_idx] = now_mono
+                                if hasattr(self, "recorder"):
+                                    self.recorder.match_upgrades_count = int(getattr(self.recorder, "match_upgrades_count", 0) or 0) + 1
+                                self.last_event_text = f"Прокачка {slot_slug} ({slot_cost})..."
+                                self.lbl_obs_last_event.setText(f"Ап {slot_idx + 1}...")
+                                logger.info("Auto-controller upgrading slot #%d (%s, cost=%d)", slot_idx + 1, slot_slug, slot_cost)
+                                action_executed = True
+                except Exception:
+                    logger.debug("Auto-upgrade check failed", exc_info=True)
+
+            # Priority 4B: Late summon when board >= 11 pawns and no merge was executed.
             # Allowed only when there is free space (free_cells > 0).
             if not action_executed and auto_summon_checked and free_cells > 0:
                 can_s, s_reason = self.auto_controller.can_summon(
@@ -4390,7 +5114,7 @@ class MainWindow(QMainWindow):
         logger.info(f"AutoFarm match #{match_num} completed in {mins}m {secs}s")
         if hasattr(self, "telegram_bot") and getattr(self.telegram_bot, "is_configured", False):
             if bool(getattr(self.config, "telegram_notify_victories", True)):
-                self.telegram_bot.send_message(
+                self.telegram_bot.send_message_async(
                     f"<b>Матч #{match_num} завершён!</b>\n"
                     f"Длительность: {mins}м {secs}с\n"
                     f"Режим: {getattr(self.config, 'auto_farm_mode', 'DUNGEON')}"
@@ -4428,7 +5152,20 @@ class MainWindow(QMainWindow):
                 and getattr(self, "_stop_thread", None) is None
             ) else None
             board_source = getattr(self.recorder, "board_source", None) if hasattr(self, "recorder") else None
-            self.auto_farm.tick(state, target_hwnd, calib, viewport_offset, board_source=board_source)
+            frame = getattr(self, "latest_raw_frame", None)
+            if frame is None and hasattr(self, "recorder") and hasattr(self.recorder, "frame_buffer"):
+                try:
+                    frame, _, _ = self.recorder.frame_buffer.get_latest_preview_frame()
+                except Exception:
+                    frame = None
+            self.auto_farm.tick(
+                state,
+                target_hwnd,
+                calib,
+                viewport_offset,
+                board_source=board_source,
+                frame=frame,
+            )
         except Exception:
             logger.debug("auto_farm tick failed", exc_info=True)
 
@@ -4850,6 +5587,9 @@ class MainWindow(QMainWindow):
                 m = self.auto_controller.total_merges_executed
                 s = self.auto_controller.total_summons_executed
                 self.lbl_obs_merges.setText(f"{m} (П:{s})" if s > 0 else str(m))
+            shell = getattr(self, "hybrid_shell", None)
+            if shell is not None and hasattr(shell, "bridge"):
+                shell.bridge.push_feed_event(text, "", "merge", "ИИ-пилот")
         except Exception as e:
             logger.debug(f"Error handling auto-merge event: {e}")
 
