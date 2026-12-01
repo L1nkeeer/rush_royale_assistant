@@ -25,6 +25,7 @@
     "screen_namespace": "Random.Game.View",
     "screen_players": "_playerViews",
     "screen_overlay": "_gameOverlayView",
+    "screen_game_over": "_gameOver",
     "player_nickname": "_nicknameText",
     "player_mana": "_mpText",
     "overlay_wave_view": "_waveView",
