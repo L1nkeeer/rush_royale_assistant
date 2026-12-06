@@ -249,9 +249,89 @@ export function ModuleInspector({ store }: { store: AssistantStore }) {
             </DcCodeCard>
           </div>
         ) : mod.file === "AutoFarm.py" ? (
-          <div className="min-h-0 flex-1">
-            <FarmRoom store={store} />
-          </div>
+          mod.id === "FarmStats" ? (
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+              <DcCodeCard title="СТАТИСТИКА ФАРМ-СЕССИИ" count="6" icon={<Activity />}>
+                <div className="grid grid-cols-2 gap-2.5 py-1 font-mono-num text-[12px]">
+                  <div className="rounded-[7px] border border-[var(--dc-border)] bg-[var(--dc-well)] px-3 py-2">
+                    <div className="text-[10px] text-[var(--dc-comment)]">Сыграно боёв</div>
+                    <div className="mt-0.5 text-[18px] font-semibold text-[var(--dc-ink-100)]">
+                      {store.farmStats.battles}
+                      <span className="ml-1 text-[11px] text-[var(--dc-comment)]">
+                        / {store.farmBattleLimit === 0 ? "∞" : store.farmBattleLimit}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="rounded-[7px] border border-[var(--dc-border)] bg-[var(--dc-well)] px-3 py-2">
+                    <div className="text-[10px] text-[var(--dc-comment)]">Победы</div>
+                    <div className="mt-0.5 text-[18px] font-semibold text-[var(--dc-accent)]">
+                      {store.farmStats.wins}{" "}
+                      <span className="text-[11px] font-normal text-[var(--dc-ink-300)]">
+                        (
+                        {store.farmStats.battles > 0
+                          ? Math.round((store.farmStats.wins / store.farmStats.battles) * 100)
+                          : 0}
+                        %)
+                      </span>
+                    </div>
+                  </div>
+                  <div className="rounded-[7px] border border-[var(--dc-border)] bg-[var(--dc-well)] px-3 py-2">
+                    <div className="text-[10px] text-[var(--dc-comment)]">Пройдено волн</div>
+                    <div className="mt-0.5 text-[18px] font-semibold text-[var(--dc-ink-100)]">
+                      {store.farmStats.wavesCleared ?? 0}
+                    </div>
+                  </div>
+                  <div className="rounded-[7px] border border-[var(--dc-border)] bg-[var(--dc-well)] px-3 py-2">
+                    <div className="text-[10px] text-[var(--dc-comment)]">Средняя волна</div>
+                    <div className="mt-0.5 text-[18px] font-semibold text-[var(--dc-ink-100)]">
+                      {store.farmStats.avgWave.toFixed(1)}
+                    </div>
+                  </div>
+                  <div className="rounded-[7px] border border-[var(--dc-border)] bg-[var(--dc-well)] px-3 py-2">
+                    <div className="text-[10px] text-[var(--dc-comment)]">В бесконечном</div>
+                    <div className="mt-0.5 text-[18px] font-semibold text-[var(--dc-accent)]">
+                      {(store.farmStats.endlessMin ?? 0).toFixed(1)} мин
+                    </div>
+                  </div>
+                  <div className="rounded-[7px] border border-[var(--dc-border)] bg-[var(--dc-well)] px-3 py-2">
+                    <div className="text-[10px] text-[var(--dc-comment)]">Общее время</div>
+                    <div className="mt-0.5 text-[18px] font-semibold text-[var(--dc-ink-100)]">
+                      {store.farmStats.elapsedMin} мин
+                    </div>
+                  </div>
+                </div>
+              </DcCodeCard>
+
+              <DcCodeCard title="КОНТРОЛЬ СЕРИИ И ВИНРЕЙТА" count="3" icon={<Shield />}>
+                <DcSliderRow
+                  line={10}
+                  label="Лимит матчей (0 = ∞)"
+                  value={store.farmBattleLimit}
+                  min={0}
+                  max={50}
+                  step={1}
+                  unit=""
+                  onChange={store.setFarmBattleLimit}
+                />
+                <DcBoolRow
+                  line={11}
+                  label="Автоподтверждение наград"
+                  checked={store.farmAutoAccept}
+                  onChange={store.setFarmAutoAccept}
+                />
+                <DcBoolRow
+                  line={12}
+                  label="Стоп при 3 поражениях подряд"
+                  checked={store.farmStopLowRate}
+                  onChange={store.setFarmStopLowRate}
+                />
+              </DcCodeCard>
+            </div>
+          ) : (
+            <div className="min-h-0 flex-1">
+              <FarmRoom store={store} />
+            </div>
+          )
         ) : mod.file === "Analytics.py" ? (
           <div className="min-h-0 flex-1">
             <AnalyticsRoom store={store} />
@@ -261,382 +341,590 @@ export function ModuleInspector({ store }: { store: AssistantStore }) {
             <ToolsRoom store={store} />
           </div>
         ) : mod.file === "Combat.py" ? (
-          <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
-            <DcCodeCard title="ВЫБОР ЦЕЛЕЙ И КОЛОДА" count="4" icon={<Swords />}>
-              <DcChipGroupRow
-                line={10}
-                label="Приоритетные классы"
-                items={TARGET_CLASSES}
-                selected={store.selectedTargetClasses}
-                onToggle={store.toggleTargetClass}
-              />
-              <DcSelectRow
-                line={11}
-                label="Архетип колоды"
-                value={store.deckArchetype}
-                options={[
-                  "Авто",
-                  "Культист",
-                  "Танцовщица",
-                  "Инквизитор",
-                  "Монах",
-                  "ДХ",
-                  "Универсал",
-                ].map((a) => ({ value: a, label: a }))}
-                onChange={(v) => store.setDeckArchetype(v as DeckArchetype)}
-              />
+          mod.id === "AiAdvisor" ? (
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+              <DcCodeCard title="СОВЕТЧИК SHADOWAI" count="5" icon={<Zap />}>
+                <DcSliderRow
+                  line={10}
+                  label={store.language === "en" ? "Min AI move confidence" : "Мин. уверенность ИИ"}
+                  value={store.minConfidencePct}
+                  min={35}
+                  max={95}
+                  step={5}
+                  unit="%"
+                  onChange={store.setMinConfidencePct}
+                />
+                <DcBoolRow
+                  line={11}
+                  label="Показывать причины ИИ"
+                  checked={store.visibility.aiReasons}
+                  onChange={() => store.toggleVisibility("aiReasons")}
+                />
+                <DcBoolRow
+                  line={12}
+                  label="Альтернативные ходы"
+                  checked={store.visibility.aiAlternatives}
+                  onChange={() => store.toggleVisibility("aiAlternatives")}
+                />
+                <DcBoolRow
+                  line={13}
+                  label="Оценка прошлого хода"
+                  checked={store.visibility.lastMoveEval}
+                  onChange={() => store.toggleVisibility("lastMoveEval")}
+                />
+                <DcKeybindRow
+                  line={14}
+                  label={store.language === "en" ? "Execute best move" : "Выполнить лучший ход"}
+                  hotkey="F8 / Пробел"
+                  onAction={store.executeBestMove}
+                />
+              </DcCodeCard>
+
+              <DcCodeCard title="АРХЕТИП И ПРИОРИТЕТЫ" count="3" icon={<Swords />}>
+                <DcSelectRow
+                  line={15}
+                  label="Архетип колоды"
+                  value={store.deckArchetype}
+                  options={[
+                    "Авто",
+                    "Культист",
+                    "Танцовщица",
+                    "Инквизитор",
+                    "Монах",
+                    "ДХ",
+                    "Универсал",
+                  ].map((a) => ({ value: a, label: a }))}
+                  onChange={(v) => store.setDeckArchetype(v as DeckArchetype)}
+                />
+                <DcChipGroupRow
+                  line={16}
+                  label="Приоритетные классы"
+                  items={TARGET_CLASSES}
+                  selected={store.selectedTargetClasses}
+                  onToggle={store.toggleTargetClass}
+                />
+                <DcBoolRow
+                  line={17}
+                  label="Защита ДПС ранга Р3+"
+                  checked={store.rankGuardEnabled}
+                  onChange={store.setRankGuardEnabled}
+                />
+              </DcCodeCard>
+            </div>
+          ) : mod.id === "AutoMerge" ? (
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+              <DcCodeCard title="РЕЖИМ И СКОРОСТЬ СЛИЯНИЙ" count="5" icon={<Zap />}>
+                <DcSelectRow
+                  line={10}
+                  label="Режим слияния"
+                  value={store.mergeMode}
+                  options={[
+                    { value: "manual", label: "Ручной" },
+                    { value: "hotkey", label: "По кнопке F8" },
+                    { value: "autopilot", label: "Авто-пилот F9" },
+                  ]}
+                  onChange={(v) => store.setMergeMode(v as typeof store.mergeMode)}
+                />
+                <DcSliderRow
+                  line={11}
+                  label="Пауза перед кликом"
+                  value={store.mergeDelaySec}
+                  min={0.1}
+                  max={1.5}
+                  step={0.02}
+                  unit="s"
+                  onChange={store.setMergeDelaySec}
+                />
+                <DcSliderRow
+                  line={12}
+                  label="Мин. уверенность ИИ"
+                  value={store.minConfidencePct}
+                  min={35}
+                  max={95}
+                  step={5}
+                  unit="%"
+                  onChange={store.setMinConfidencePct}
+                />
+                <DcKeybindRow
+                  line={13}
+                  label="Выполнить лучший ход"
+                  hotkey="F8 / Пробел"
+                  onAction={store.executeBestMove}
+                />
+                <DcKeybindRow
+                  line={14}
+                  label="АВАРИЙНЫЙ СТОП"
+                  hotkey="F10 / Esc"
+                  onAction={store.emergencyStop}
+                />
+              </DcCodeCard>
+
+              <DcCodeCard title="БОЧКА ИВЕНТА И КОЛОДА" count="4" icon={<Flame />}>
+                <DcBoolRow
+                  line={15}
+                  label={store.language === "en" ? "Event barrel on full board" : "Бочка ивента при 15/15"}
+                  checked={store.eventBarrel}
+                  onChange={store.setEventBarrel}
+                />
+                <DcSliderRow
+                  line={16}
+                  label="КД корма ивент-бочки"
+                  value={store.eventBarrelCooldownSec}
+                  min={1.5}
+                  max={12}
+                  step={0.5}
+                  unit="s"
+                  onChange={store.setEventBarrelCooldownSec}
+                />
+                <DcSliderRow
+                  line={17}
+                  label="Пауза при 15/15 поле"
+                  value={store.eventBarrelFullDelaySec}
+                  min={0.5}
+                  max={5}
+                  step={0.5}
+                  unit="s"
+                  onChange={store.setEventBarrelFullDelaySec}
+                />
+                <DcSelectRow
+                  line={18}
+                  label="Архетип колоды"
+                  value={store.deckArchetype}
+                  options={[
+                    "Авто",
+                    "Культист",
+                    "Танцовщица",
+                    "Инквизитор",
+                    "Монах",
+                    "ДХ",
+                    "Универсал",
+                  ].map((a) => ({ value: a, label: a }))}
+                  onChange={(v) => store.setDeckArchetype(v as DeckArchetype)}
+                />
+              </DcCodeCard>
+            </div>
+          ) : mod.id === "AutoSummon" ? (
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+              <DcCodeCard title="ПРИЗЫВ И МОДИФИКАТОРЫ" count="4" icon={<Sparkles />}>
+                <DcBoolRow
+                  line={10}
+                  label="Авто-призыв пешек"
+                  checked={store.autoSummon}
+                  onChange={store.setAutoSummon}
+                />
+                <DcSliderRow
+                  line={11}
+                  label="Пауза между призывами"
+                  value={store.summonCooldownSec}
+                  min={0.4}
+                  max={3.5}
+                  step={0.1}
+                  unit="s"
+                  onChange={store.setSummonCooldownSec}
+                />
+                <DcBoolRow
+                  line={12}
+                  label="Авто-выбор лучшего бафа"
+                  checked={store.autoModifier}
+                  onChange={store.setAutoModifier}
+                />
+                <DcKeybindRow
+                  line={13}
+                  label="Призвать пешку за ману"
+                  hotkey="F7"
+                  onAction={store.summonPawn}
+                />
+              </DcCodeCard>
+
+              <DcCodeCard title="УМНАЯ ПРОКАЧКА МАНОЙ (L1–L5)" count="5" icon={<Flame />}>
+                <DcBoolRow
+                  line={14}
+                  label="Авто-прокачка маной (L1–L5)"
+                  checked={store.autoUpgrade}
+                  onChange={store.setAutoUpgrade}
+                />
+                <DcSelectRow
+                  line={15}
+                  label="Логика авто-прокачки"
+                  value={store.upgradePriority}
+                  options={[
+                    { value: "dps_only", label: "Только основной ДПС" },
+                    { value: "selected_slots", label: "Выбранные слоты 1–5" },
+                    { value: "dps_first", label: "ДПС приоритет" },
+                    { value: "cheapest", label: "Дешёвые первые" },
+                    { value: "even", label: "Равномерно" },
+                  ]}
+                  onChange={(v) => store.setUpgradePriority(v as typeof store.upgradePriority)}
+                />
+                <div className="flex items-center justify-between gap-2 py-1.5 text-[12px]">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-5 text-right font-mono-num text-[11px] text-[var(--dc-gutter)]">
+                      16
+                    </span>
+                    <span className="text-[var(--dc-ink-200)]">
+                      Слоты колоды (пусто = авто ДПС)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {[0, 1, 2, 3, 4].map((slotIdx) => {
+                      const active = store.upgradeSlots.includes(slotIdx);
+                      return (
+                        <button
+                          key={slotIdx}
+                          type="button"
+                          onClick={() => store.toggleUpgradeSlot(slotIdx)}
+                          className={cn(
+                            "h-6 min-w-7 cursor-pointer rounded border px-1.5 font-mono-num text-[11px] font-semibold transition-colors",
+                            active
+                              ? "border-[var(--accent-border)] bg-[var(--accent-tint)] text-[var(--dc-accent)]"
+                              : "border-[var(--dc-border)] bg-[var(--dc-well)] text-[var(--dc-ink-300)] hover:text-[var(--dc-ink-100)]",
+                          )}
+                        >
+                          #{slotIdx + 1}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <DcSliderRow
+                  line={17}
+                  label="Макс. уровень прокачки"
+                  value={store.autoUpgradeMaxLevel}
+                  min={1}
+                  max={5}
+                  step={1}
+                  unit=" Lvl"
+                  onChange={store.setAutoUpgradeMaxLevel}
+                />
+                <DcSliderRow
+                  line={18}
+                  label="Резерв маны на призыв"
+                  value={store.upgradeManaReserve}
+                  min={0}
+                  max={800}
+                  step={50}
+                  unit=""
+                  onChange={store.setUpgradeManaReserve}
+                />
+              </DcCodeCard>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+              <DcCodeCard title="АВТО-ЗАКЛИНАНИЕ БОЯ" count="2" icon={<Flame />}>
+                <DcBoolRow
+                  line={10}
+                  label="Авто-заклинание"
+                  checked={store.autoSpell}
+                  onChange={store.setAutoSpell}
+                />
+                <DcSliderRow
+                  line={11}
+                  label="Порог угрозы заклинания"
+                  value={store.spellThreatThreshold}
+                  min={0}
+                  max={95}
+                  step={5}
+                  unit="%"
+                  onChange={store.setSpellThreatThreshold}
+                />
+              </DcCodeCard>
+
+              <DcCodeCard title="ГЕРОЙ И ЗАЩИТА" count="4" icon={<Shield />}>
+                <DcBoolRow
+                  line={12}
+                  label="Авто-способность героя"
+                  checked={store.autoHero}
+                  onChange={store.setAutoHero}
+                />
+                <DcSelectRow
+                  line={13}
+                  label="Логика способности героя"
+                  value={store.heroTriggerMode}
+                  options={[
+                    { value: "always", label: "По КД" },
+                    { value: "danger_55", label: "Угроза ≥ 55%" },
+                    { value: "boss_crit", label: "Босс / крит ≥ 75%" },
+                  ]}
+                  onChange={(v) => store.setHeroTriggerMode(v as typeof store.heroTriggerMode)}
+                />
+                <DcSliderRow
+                  line={14}
+                  label="Мин. КД между нажатиями"
+                  value={store.heroMinCooldownSec}
+                  min={4}
+                  max={45}
+                  step={1}
+                  unit="s"
+                  onChange={store.setHeroMinCooldownSec}
+                />
+                <DcKeybindRow
+                  line={15}
+                  label="АВАРИЙНЫЙ СТОП"
+                  hotkey="F10 / Esc"
+                  onAction={store.emergencyStop}
+                />
+              </DcCodeCard>
+            </div>
+          )
+        ) : mod.file === "Overlay.py" ? (
+          mod.id === "EspMaster" ? (
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+              <DcCodeCard title="ГЛАВНЫЙ ОВЕРЛЕЙ ESP" count="4" icon={<Layers />}>
+                <DcBoolRow
+                  line={10}
+                  label="Включить ESP-оверлей"
+                  checked={store.espEnabled}
+                  onChange={store.setEspEnabled}
+                />
+                <DcSliderRow
+                  line={11}
+                  label="Прозрачность оверлея"
+                  value={store.espOpacity}
+                  min={30}
+                  max={100}
+                  unit="%"
+                  onChange={store.setEspOpacity}
+                />
+                <DcSliderRow
+                  line={12}
+                  label="Толщина стрелок и рамок"
+                  value={store.espLineWidth}
+                  min={1}
+                  max={5}
+                  step={0.2}
+                  unit="px"
+                  onChange={store.setEspLineWidth}
+                />
+                <DcSelectRow
+                  line={13}
+                  label="Отладка распознавания"
+                  value={store.previewDebug}
+                  options={[
+                    { value: "off", label: "Выключено" },
+                    { value: "brief", label: "Рамки пешек" },
+                    { value: "detailed", label: "Точность (%)" },
+                  ]}
+                  onChange={(v) => store.setPreviewDebug(v as typeof store.previewDebug)}
+                />
+              </DcCodeCard>
+            </div>
+          ) : mod.id === "MergeArrows" ? (
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+              <DcCodeCard title="ВЕКТОРНЫЕ СТРЕЛКИ СЛИЯНИЙ" count="3" icon={<Zap />}>
+                <DcBoolRow
+                  line={10}
+                  label="Стрелки слияний (5 классов)"
+                  checked={store.espLayers.mergeArrows}
+                  onChange={() => store.toggleEspLayer("mergeArrows")}
+                />
+                <DcBoolRow
+                  line={11}
+                  label="Золотая защита рангов Р3+"
+                  checked={store.espLayers.goldProtection}
+                  onChange={() => store.toggleEspLayer("goldProtection")}
+                />
+                <DcSliderRow
+                  line={12}
+                  label="Толщина векторных стрелок"
+                  value={store.espLineWidth}
+                  min={1}
+                  max={5}
+                  step={0.2}
+                  unit="px"
+                  onChange={store.setEspLineWidth}
+                />
+              </DcCodeCard>
+            </div>
+          ) : mod.id === "MiniHud" ? (
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+              <DcCodeCard title="ПЛАВАЮЩИЙ МИНИ-HUD" count="2" icon={<Activity />}>
+                <DcBoolRow
+                  line={10}
+                  label="Показать плавающий Мини-HUD"
+                  checked={store.miniHudVisible}
+                  onChange={store.setMiniHudVisible}
+                />
+                <DcBoolRow
+                  line={11}
+                  label="Прозрачный оверлей поверх игры"
+                  checked={store.espEnabled}
+                  onChange={store.setEspEnabled}
+                />
+              </DcCodeCard>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+              <DcCodeCard title="МЕТКИ И СТАТУСЫ В БОЮ" count="6" icon={<Layers />}>
+                <DcBoolRow
+                  line={10}
+                  label="Следующий ранг (Р2→Р7)"
+                  checked={store.espLayers.nextRank}
+                  onChange={() => store.toggleEspLayer("nextRank")}
+                />
+                <DcBoolRow
+                  line={11}
+                  label="DPS в каждой клетке"
+                  checked={store.espLayers.cellDps}
+                  onChange={() => store.toggleEspLayer("cellDps")}
+                />
+                <DcBoolRow
+                  line={12}
+                  label="Счётчик призывов (+N)"
+                  checked={store.espLayers.summonCounter}
+                  onChange={() => store.toggleEspLayer("summonCounter")}
+                />
+                <DcBoolRow
+                  line={13}
+                  label="Стеки Мечей и Утильщика"
+                  checked={store.espLayers.stacks}
+                  onChange={() => store.toggleEspLayer("stacks")}
+                />
+                <DcBoolRow
+                  line={14}
+                  label="Помощник уклонения УДАР"
+                  checked={store.espLayers.dodgeHelper}
+                  onChange={() => store.toggleEspLayer("dodgeHelper")}
+                />
+                <DcBoolRow
+                  line={15}
+                  label="Срез брони на линии врагов"
+                  checked={store.espLayers.armorShred}
+                  onChange={() => store.toggleEspLayer("armorShred")}
+                />
+              </DcCodeCard>
+              <DcCodeCard title="ТАКТИЧЕСКИЕ СЛОИ HUD" count="7" icon={<Zap />}>
+                <DcBoolRow
+                  line={16}
+                  label="Таймер босса и угроза волны"
+                  checked={store.espLayers.bossThreat}
+                  onChange={() => store.toggleEspLayer("bossThreat")}
+                />
+                <DcBoolRow
+                  line={17}
+                  label="Кольца КД героя и заклинания"
+                  checked={store.espLayers.abilityRings}
+                  onChange={() => store.toggleEspLayer("abilityRings")}
+                />
+                <DcBoolRow
+                  line={18}
+                  label="MVP-керри и живой DPS"
+                  checked={store.espLayers.dpsMvp}
+                  onChange={() => store.toggleEspLayer("dpsMvp")}
+                />
+                <DcBoolRow
+                  line={19}
+                  label="Шкала маны до призыва"
+                  checked={store.espLayers.manaProgress}
+                  onChange={() => store.toggleEspLayer("manaProgress")}
+                />
+                <DcBoolRow
+                  line={20}
+                  label="Рамка переполнения (14–15/15)"
+                  checked={store.espLayers.boardPressure}
+                  onChange={() => store.toggleEspLayer("boardPressure")}
+                />
+                <DcBoolRow
+                  line={21}
+                  label="Мини-разведка соперника"
+                  checked={store.espLayers.opponentHud}
+                  onChange={() => store.toggleEspLayer("opponentHud")}
+                />
+                <DcBoolRow
+                  line={22}
+                  label="Линии синергии архетипа"
+                  checked={store.espLayers.synergyLinks}
+                  onChange={() => store.toggleEspLayer("synergyLinks")}
+                />
+              </DcCodeCard>
+            </div>
+          )
+        ) : mod.file === "Decks.py" ? (
+          <div className="space-y-3.5">
+            <DcCodeCard
+              title="ЖИВАЯ КОЛОДА ИЗ ПАМЯТИ"
+              count={store.detectedDeck.length}
+              icon={<Layers />}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 text-[12px]">
+                <span className="text-[var(--dc-ink-300)]">
+                  Определено:{" "}
+                  <strong className="font-medium text-[var(--dc-accent)]">
+                    {store.detectedArchetype || "Ожидание памяти WinRR.exe"}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={store.autoDetectDeck}
+                  className="h-7 cursor-pointer rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-tint)] px-2.5 text-[11px] font-medium text-[var(--dc-accent)] transition-opacity hover:opacity-90"
+                >
+                  Включить авто-определение
+                </button>
+              </div>
+              {store.detectedDeck.length > 0 ? (
+                <div className="grid grid-cols-5 gap-2">
+                  {store.detectedDeck.map((card, i) => (
+                    <div
+                      key={`${card.slug}-${i}`}
+                      className="flex flex-col items-center gap-1 rounded-[7px] border border-[var(--dc-border)] bg-[var(--dc-well)] px-1.5 py-2 text-center"
+                    >
+                      <img
+                        src={`./unit_icons/${card.slug}.png`}
+                        alt={card.name}
+                        draggable={false}
+                        className="size-8 select-none object-contain"
+                      />
+                      <span className="w-full truncate text-[11px] text-[var(--dc-ink-100)]">
+                        {card.name}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="py-2 font-mono-num text-[11px] text-[var(--dc-comment)]">
+                  // Начните матч с активным чтением памяти, чтобы увидеть 5 карт руки
+                </p>
+              )}
+            </DcCodeCard>
+
+            <DcCodeCard title="АРХЕТИПЫ И ЛОГИКА СОВЕТА" count="7" icon={<Sparkles />}>
+              <div className="flex flex-wrap gap-2 pb-2">
+                {(
+                  [
+                    "Авто",
+                    "Культист",
+                    "Танцовщица",
+                    "Инквизитор",
+                    "Монах",
+                    "ДХ",
+                    "Универсал",
+                  ] as DeckArchetype[]
+                ).map((arch) => (
+                  <button
+                    key={arch}
+                    type="button"
+                    onClick={() => {
+                      store.setDeckArchetype(arch);
+                      store.showToast(`Выбран архетип колоды: ${arch}`);
+                    }}
+                    className={cn(
+                      "h-8 cursor-pointer rounded-[6px] border px-3 text-[12px] font-medium transition-colors",
+                      store.deckArchetype === arch
+                        ? "border-[var(--accent-border)] bg-[var(--accent-tint)] text-[var(--dc-accent)]"
+                        : "border-[var(--dc-border)] bg-black/25 text-[var(--dc-ink-300)] hover:text-[var(--dc-ink-100)]",
+                    )}
+                  >
+                    {arch}
+                  </button>
+                ))}
+              </div>
               <DcBoolRow
                 line={12}
-                label="Защита ДПС ранга Р3+"
+                label="Защита центрального креста"
                 checked={store.rankGuardEnabled}
                 onChange={store.setRankGuardEnabled}
               />
-              <DcBoolRow
-                line={13}
-                label="Показывать причины ИИ"
-                checked={store.visibility.aiReasons}
-                onChange={() => store.toggleVisibility("aiReasons")}
-              />
-            </DcCodeCard>
-
-            <DcCodeCard title="АВТОМАТИКА И ТАЙМИНГИ" count="8" icon={<Zap />}>
-              <DcSelectRow
-                line={14}
-                label="Режим слияния"
-                value={store.mergeMode}
-                options={[
-                  { value: "manual", label: "Ручной" },
-                  { value: "hotkey", label: "По кнопке F8" },
-                  { value: "autopilot", label: "Авто-пилот F9" },
-                ]}
-                onChange={(v) => store.setMergeMode(v as typeof store.mergeMode)}
-              />
-              <DcSliderRow
-                line={15}
-                label="Пауза перед кликом"
-                value={store.mergeDelaySec}
-                min={0.1}
-                max={1.5}
-                step={0.02}
-                unit="s"
-                onChange={store.setMergeDelaySec}
-              />
-              <DcBoolRow
-                line={16}
-                label="Авто-призыв пешек"
-                checked={store.autoSummon}
-                onChange={store.setAutoSummon}
-              />
-              <DcBoolRow
-                line={17}
-                label="Авто-способность героя"
-                checked={store.autoHero}
-                onChange={store.setAutoHero}
-              />
-              <DcBoolRow
-                line={18}
-                label="Авто-заклинание"
-                checked={store.autoSpell}
-                onChange={store.setAutoSpell}
-              />
-              <DcBoolRow
-                line={19}
-                label={store.language === "en" ? "Auto mana power-up (L1-L5)" : "Авто-прокачка маной (L1–L5)"}
-                checked={store.autoUpgrade}
-                onChange={store.setAutoUpgrade}
-              />
-              <DcBoolRow
-                line={20}
-                label={store.language === "en" ? "Auto-pick best modifier" : "Авто-выбор лучшего бафа"}
-                checked={store.autoModifier}
-                onChange={store.setAutoModifier}
-              />
-              <DcBoolRow
-                line={21}
-                label={store.language === "en" ? "Event barrel on full board" : "Бочка ивента при полной 15/15"}
-                checked={store.eventBarrel}
-                onChange={store.setEventBarrel}
-              />
-            </DcCodeCard>
-
-            <DcCodeCard
-              title={store.language === "en" ? "UPGRADES & EVENT BARREL" : "ПРОКАЧКА И ИВЕНТ-БОЧКА"}
-              count="5"
-              icon={<Flame />}
-            >
-              <DcSelectRow
-                line={22}
-                label={store.language === "en" ? "Power-up priority" : "Приоритет мана-апа"}
-                value={store.upgradePriority}
-                options={[
-                  {
-                    value: "dps_first",
-                    label: store.language === "en" ? "Carry DPS first" : "ДПС приоритет",
-                  },
-                  {
-                    value: "cheapest",
-                    label: store.language === "en" ? "Cheapest cost" : "Дешёвые первые",
-                  },
-                  {
-                    value: "even",
-                    label: store.language === "en" ? "Level evenly" : "Все равномерно",
-                  },
-                ]}
-                onChange={(v) => store.setUpgradePriority(v as typeof store.upgradePriority)}
-              />
-              <DcSliderRow
-                line={23}
-                label={store.language === "en" ? "Max upgrade level" : "Макс. уровень прокачки"}
-                value={store.autoUpgradeMaxLevel}
-                min={1}
-                max={5}
-                step={1}
-                unit=" Lvl"
-                onChange={store.setAutoUpgradeMaxLevel}
-              />
-              <DcSliderRow
-                line={24}
-                label={store.language === "en" ? "Mana reserve for summon" : "Резерв маны на призыв"}
-                value={store.upgradeManaReserve}
-                min={0}
-                max={800}
-                step={50}
-                unit=""
-                onChange={store.setUpgradeManaReserve}
-              />
-              <DcSliderRow
-                line={25}
-                label={store.language === "en" ? "Barrel feed cooldown" : "КД корма ивент-бочки"}
-                value={store.eventBarrelCooldownSec}
-                min={1.5}
-                max={12}
-                step={0.5}
-                unit="s"
-                onChange={store.setEventBarrelCooldownSec}
-              />
-              <DcSliderRow
-                line={26}
-                label={store.language === "en" ? "Full board wait (15/15)" : "Пауза при 15/15 поле"}
-                value={store.eventBarrelFullDelaySec}
-                min={0.5}
-                max={5}
-                step={0.5}
-                unit="s"
-                onChange={store.setEventBarrelFullDelaySec}
-              />
-            </DcCodeCard>
-
-            <DcCodeCard
-              title={store.language === "en" ? "HERO, SPELL & SAFETY" : "ГЕРОЙ, ЗАКЛИНАНИЕ И ИИ"}
-              count="8"
-              icon={<Shield />}
-            >
-              <DcSelectRow
-                line={27}
-                label={store.language === "en" ? "Hero trigger mode" : "Логика способности героя"}
-                value={store.heroTriggerMode}
-                options={[
-                  {
-                    value: "always",
-                    label: store.language === "en" ? "On cooldown" : "По КД",
-                  },
-                  {
-                    value: "danger_55",
-                    label: store.language === "en" ? "Threat >= 55%" : "Угроза ≥ 55%",
-                  },
-                  {
-                    value: "boss_crit",
-                    label: store.language === "en" ? "Boss / Threat >= 75%" : "Босс / крит ≥ 75%",
-                  },
-                ]}
-                onChange={(v) => store.setHeroTriggerMode(v as typeof store.heroTriggerMode)}
-              />
-              <DcSliderRow
-                line={28}
-                label={store.language === "en" ? "Min hero cooldown guard" : "Мин. КД между нажатиями"}
-                value={store.heroMinCooldownSec}
-                min={4}
-                max={45}
-                step={1}
-                unit="s"
-                onChange={store.setHeroMinCooldownSec}
-              />
-              <DcSliderRow
-                line={29}
-                label={store.language === "en" ? "Spell threat threshold" : "Порог угрозы заклинания"}
-                value={store.spellThreatThreshold}
-                min={0}
-                max={95}
-                step={5}
-                unit="%"
-                onChange={store.setSpellThreatThreshold}
-              />
-              <DcSliderRow
-                line={30}
-                label={store.language === "en" ? "Summon repeat delay" : "Пауза между призывами"}
-                value={store.summonCooldownSec}
-                min={0.4}
-                max={3.5}
-                step={0.1}
-                unit="s"
-                onChange={store.setSummonCooldownSec}
-              />
-              <DcSliderRow
-                line={31}
-                label={store.language === "en" ? "Min AI move confidence" : "Мин. уверенность ИИ"}
-                value={store.minConfidencePct}
-                min={35}
-                max={95}
-                step={5}
-                unit="%"
-                onChange={store.setMinConfidencePct}
-              />
-              <DcKeybindRow
-                line={32}
-                label={store.language === "en" ? "Execute best move" : "Выполнить лучший ход"}
-                hotkey="F8 / Пробел"
-                onAction={store.executeBestMove}
-              />
-              <DcKeybindRow
-                line={33}
-                label={store.language === "en" ? "Summon pawn with mana" : "Призвать пешку за ману"}
-                hotkey="F7"
-                onAction={store.summonPawn}
-              />
-              <DcKeybindRow
-                line={34}
-                label={store.language === "en" ? "EMERGENCY STOP" : "АВАРИЙНЫЙ СТОП"}
-                hotkey="F10 / Esc"
-                onAction={store.emergencyStop}
-              />
             </DcCodeCard>
           </div>
-        ) : mod.file === "Overlay.py" ? (
-          <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
-            <DcCodeCard title="СЛОИ ВЕКТОРНОГО ESP" count="5" icon={<Layers />}>
-              <DcBoolRow
-                line={10}
-                label="Включить ESP-оверлей"
-                checked={store.espEnabled}
-                onChange={store.setEspEnabled}
-              />
-              <DcBoolRow
-                line={11}
-                label="Стрелки слияний (5 классов)"
-                checked={store.espLayers.mergeArrows}
-                onChange={() => store.toggleEspLayer("mergeArrows")}
-              />
-              <DcBoolRow
-                line={12}
-                label="Золотая защита рангов Р3+"
-                checked={store.espLayers.goldProtection}
-                onChange={() => store.toggleEspLayer("goldProtection")}
-              />
-              <DcBoolRow
-                line={13}
-                label="Помощник уклонения УДАР"
-                checked={store.espLayers.dodgeHelper}
-                onChange={() => store.toggleEspLayer("dodgeHelper")}
-              />
-              <DcBoolRow
-                line={14}
-                label="Срез брони на линии врагов"
-                checked={store.espLayers.armorShred}
-                onChange={() => store.toggleEspLayer("armorShred")}
-              />
-            </DcCodeCard>
-
-            <DcCodeCard title="МЕТКИ И ПЛАВАЮЩИЙ HUD" count="7">
-              <DcBoolRow
-                line={15}
-                label="Плавающий Мини-HUD"
-                checked={store.miniHudVisible}
-                onChange={store.setMiniHudVisible}
-              />
-              <DcBoolRow
-                line={16}
-                label="Следующий ранг (Р2→Р7)"
-                checked={store.espLayers.nextRank}
-                onChange={() => store.toggleEspLayer("nextRank")}
-              />
-              <DcBoolRow
-                line={17}
-                label="DPS в каждой клетке"
-                checked={store.espLayers.cellDps}
-                onChange={() => store.toggleEspLayer("cellDps")}
-              />
-              <DcBoolRow
-                line={18}
-                label="Счётчик призывов (+N)"
-                checked={store.espLayers.summonCounter}
-                onChange={() => store.toggleEspLayer("summonCounter")}
-              />
-              <DcBoolRow
-                line={19}
-                label="Стеки Мечей и Утильщика"
-                checked={store.espLayers.stacks}
-                onChange={() => store.toggleEspLayer("stacks")}
-              />
-              <DcSliderRow
-                line={20}
-                label="Прозрачность оверлея"
-                value={store.espOpacity}
-                min={30}
-                max={100}
-                unit="%"
-                onChange={store.setEspOpacity}
-              />
-              <DcSliderRow
-                line={21}
-                label="Толщина стрелок"
-                value={store.espLineWidth}
-                min={1}
-                max={5}
-                step={0.2}
-                unit="px"
-                onChange={store.setEspLineWidth}
-              />
-            </DcCodeCard>
-          </div>
-        ) : mod.file === "Decks.py" ? (
-          <DcCodeCard title="АРХЕТИПЫ И ЛОГИКА СОВЕТА" count="7" icon={<Sparkles />}>
-            <div className="flex flex-wrap gap-2 pb-2">
-              {(
-                [
-                  "Авто",
-                  "Культист",
-                  "Танцовщица",
-                  "Инквизитор",
-                  "Монах",
-                  "ДХ",
-                  "Универсал",
-                ] as DeckArchetype[]
-              ).map((arch) => (
-                <button
-                  key={arch}
-                  type="button"
-                  onClick={() => {
-                    store.setDeckArchetype(arch);
-                    store.showToast(`Выбран архетип колоды: ${arch}`);
-                  }}
-                  className={cn(
-                    "h-8 cursor-pointer rounded-[6px] border px-3 text-[12px] font-medium transition-colors",
-                    store.deckArchetype === arch
-                      ? "border-[var(--accent-border)] bg-[var(--accent-tint)] text-[var(--dc-accent)]"
-                      : "border-[var(--dc-border)] bg-black/25 text-[var(--dc-ink-300)] hover:text-[var(--dc-ink-100)]",
-                  )}
-                >
-                  {arch}
-                </button>
-              ))}
-            </div>
-            <DcBoolRow
-              line={12}
-              label="Защита центрального креста"
-              checked={store.rankGuardEnabled}
-              onChange={store.setRankGuardEnabled}
-            />
-          </DcCodeCard>
         ) : mod.file === "Hotkeys.py" ? (
           <DcCodeCard title="КАРТА ГОРЯЧИХ КЛАВИШ" count={HOTKEYS_TABLE.length} icon={<Keyboard />}>
             <div className="divide-y divide-[var(--dc-border)] font-mono-num text-[12px]">
@@ -870,7 +1158,7 @@ export function ModuleInspector({ store }: { store: AssistantStore }) {
                 />
               </DcCodeCard>
 
-              <DcCodeCard title={t.cardAnimations} count="6">
+              <DcCodeCard title={t.cardAnimations} count="8">
                 <DcBoolRow
                   line={13}
                   label={t.rowTextGlitches}
@@ -906,6 +1194,18 @@ export function ModuleInspector({ store }: { store: AssistantStore }) {
                   label={t.rowReaperAnim}
                   checked={store.reaperAnimEnabled}
                   onChange={store.setReaperAnimEnabled}
+                />
+                <DcBoolRow
+                  line={19}
+                  label={t.rowStartupIntro}
+                  checked={store.startupIntroEnabled}
+                  onChange={store.setStartupIntroEnabled}
+                />
+                <DcKeybindRow
+                  line={20}
+                  label={t.rowReplayIntro}
+                  hotkey={t.runLabel}
+                  onAction={store.replayIntro}
                 />
               </DcCodeCard>
 

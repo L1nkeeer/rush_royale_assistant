@@ -21,6 +21,7 @@ import { ExplorerRail } from "@/components/deadcode/ExplorerRail";
 import { ModuleInspector } from "@/components/deadcode/ModuleInspector";
 import { ModuleListPane } from "@/components/deadcode/ModuleListPane";
 import { OnboardingTour } from "@/components/deadcode/OnboardingTour";
+import { StartupIntroOverlay } from "@/components/deadcode/StartupIntroOverlay";
 import { StatusFooter } from "@/components/deadcode/StatusFooter";
 import { MiniHud } from "@/components/overlays/MiniHud";
 import { SettingsModal } from "@/components/settings/SettingsModal";
@@ -139,6 +140,14 @@ export function App() {
         icon: <Sparkles />,
         keywords: ["обучение", "гид", "тур"],
       },
+      {
+        id: "replay-intro",
+        label: "Повторить 3D ASCII-заставку RUSHCODE",
+        description: "Запустить стартовую 3D-анимацию звезды заново",
+        group: "Клиент",
+        icon: <Sparkles />,
+        keywords: ["заставка", "интро", "intro", "звезда"],
+      },
     ],
     [store],
   );
@@ -188,12 +197,15 @@ export function App() {
       case "open-tutorial":
         store.startTutorial();
         break;
+      case "replay-intro":
+        store.replayIntro();
+        break;
     }
   };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (store.bindingModuleId) return;
+      if (store.bindingModuleId || store.introVisible) return;
       const target = e.target as HTMLElement | null;
       const inInput =
         target?.tagName === "INPUT" ||
@@ -339,6 +351,12 @@ export function App() {
       {!store.isDesktop ? <MiniHud store={store} /> : null}
       <SettingsModal store={store} />
       <OnboardingTour store={store} />
+      <StartupIntroOverlay
+        key={store.introRunId}
+        visible={store.introVisible}
+        isDesktop={store.isDesktop}
+        onComplete={store.dismissIntro}
+      />
 
       {store.toast ? (
         <div

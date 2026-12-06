@@ -136,6 +136,10 @@ export function useAssistantState() {
   );
   const [remoteTotalDps, setRemoteTotalDps] = useState<number | null>(null);
   const applyingRemoteRef = useRef<boolean>(false);
+  const localMergeLockUntilRef = useRef<number>(0);
+  const localFarmLockUntilRef = useRef<number>(0);
+  const localSessionLockUntilRef = useRef<number>(0);
+  const localEspLockUntilRef = useRef<number>(0);
   const desktopHydratedRef = useRef<boolean>(false);
   const [boundHwnd, setBoundHwnd] = useState<number>(0);
   const [boundWindowTitle, setBoundWindowTitle] = useState<string>("");
@@ -199,6 +203,9 @@ export function useAssistantState() {
   const [ecgPulseEnabled, setEcgPulseEnabled] = useState<boolean>(true);
   const [compileBarEnabled, setCompileBarEnabled] = useState<boolean>(true);
   const [reaperAnimEnabled, setReaperAnimEnabled] = useState<boolean>(true);
+  const [startupIntroEnabled, setStartupIntroEnabled] = useState<boolean>(true);
+  const [introVisible, setIntroVisible] = useState<boolean>(true);
+  const [introRunId, setIntroRunId] = useState<number>(1);
   const [uiTransitionsEnabled, setUiTransitionsEnabled] = useState<boolean>(true);
   const [animSpeed, setAnimSpeed] = useState<number>(1.0);
   const [footerHintsEnabled, setFooterHintsEnabled] = useState<boolean>(true);
@@ -225,7 +232,10 @@ export function useAssistantState() {
   const [spellThreatThreshold, setSpellThreatThreshold] = useState(0);
   const [autoUpgradeMaxLevel, setAutoUpgradeMaxLevel] = useState(5);
   const [upgradeManaReserve, setUpgradeManaReserve] = useState(0);
-  const [upgradePriority, setUpgradePriority] = useState<"dps_first" | "cheapest" | "even">("dps_first");
+  const [upgradePriority, setUpgradePriority] = useState<
+    "dps_only" | "selected_slots" | "dps_first" | "cheapest" | "even"
+  >("dps_only");
+  const [upgradeSlots, setUpgradeSlots] = useState<number[]>([]);
   const [heroMinCooldownSec, setHeroMinCooldownSec] = useState(15);
   const [heroTriggerMode, setHeroTriggerMode] = useState<"always" | "danger_55" | "boss_crit">("always");
   const [eventBarrelCooldownSec, setEventBarrelCooldownSec] = useState(4.0);
@@ -259,6 +269,7 @@ export function useAssistantState() {
   // Live telemetry
   const [wave, setWave] = useState(() => (isDesktopHost() ? 0 : 7));
   const [waveTimerSec, setWaveTimerSec] = useState(() => (isDesktopHost() ? 0 : 28));
+  const [upcomingBoss, setUpcomingBoss] = useState(() => (isDesktopHost() ? "" : "WARLOCK"));
   const [mana, setMana] = useState(() => (isDesktopHost() ? 0 : 640));
   const [summonCost, setSummonCost] = useState(() => (isDesktopHost() ? 10 : 190));
   const [threatPct, setThreatPct] = useState(() => (isDesktopHost() ? 0 : 32));
@@ -322,9 +333,33 @@ export function useAssistantState() {
     dodgeHelper: true,
     stacks: true,
     armorShred: true,
+    bossThreat: true,
+    abilityRings: true,
+    dpsMvp: true,
+    manaProgress: true,
+    boardPressure: true,
+    opponentHud: true,
+    synergyLinks: true,
   });
   const [espLineWidth, setEspLineWidth] = useState(2.2);
   const [espOpacity, setEspOpacity] = useState(88);
+  const [detectedDeck, setDetectedDeck] = useState<{ slug: string; name: string }[]>(() =>
+    isDesktopHost()
+      ? []
+      : [
+          { slug: "cultist", name: "Культист" },
+          { slug: "dryad", name: "Дриада" },
+          { slug: "harlequin", name: "Арлекин" },
+          { slug: "scrapper", name: "Утильщик" },
+          { slug: "sword", name: "Мечник" },
+        ],
+  );
+  const [detectedArchetype, setDetectedArchetype] = useState<string>(() =>
+    isDesktopHost() ? "" : "Культист",
+  );
+  const [bossArmorShred, setBossArmorShred] = useState<number>(() =>
+    isDesktopHost() ? 0 : 38,
+  );
 
   const [previewDebug, setPreviewDebug] = useState<DebugOverlayMode>("off");
   const [selectedCoord, setSelectedCoord] = useState<string>("A3");
@@ -336,13 +371,27 @@ export function useAssistantState() {
   const [farmStage, setFarmStage] = useState(2);
   const [farmAutoAccept, setFarmAutoAccept] = useState(true);
   const [farmStopLowRate, setFarmStopLowRate] = useState(true);
-  const [farmStats, setFarmStats] = useState({
-    battles: 14,
-    wins: 13,
-    gold: 28450,
-    avgWave: 24.6,
-    elapsedMin: 112,
-  });
+  const [farmStats, setFarmStats] = useState(() =>
+    isDesktopHost()
+      ? {
+          battles: 0,
+          wins: 0,
+          gold: 0,
+          avgWave: 0,
+          wavesCleared: 0,
+          endlessMin: 0,
+          elapsedMin: 0,
+        }
+      : {
+          battles: 14,
+          wins: 13,
+          gold: 28450,
+          avgWave: 24.6,
+          wavesCleared: 344,
+          endlessMin: 48,
+          elapsedMin: 112,
+        },
+  );
 
   // Analytics & Training
   const [feed, setFeed] = useState<ActionFeedEntry[]>(() =>
@@ -541,7 +590,17 @@ export function useAssistantState() {
         case "DodgeHelper":
           return espLayers.dodgeHelper;
         case "CombatBadges":
-          return espLayers.cellDps || espLayers.nextRank;
+          return (
+            espLayers.cellDps ||
+            espLayers.nextRank ||
+            espLayers.bossThreat ||
+            espLayers.abilityRings ||
+            espLayers.dpsMvp ||
+            espLayers.manaProgress ||
+            espLayers.boardPressure ||
+            espLayers.opponentHud ||
+            espLayers.synergyLinks
+          );
         case "MatchRecorder":
           return sessionState === "running";
         case "ReplayViewer":
@@ -567,10 +626,17 @@ export function useAssistantState() {
       autoSpell,
       autoSummon,
       espEnabled,
+      espLayers.abilityRings,
+      espLayers.boardPressure,
+      espLayers.bossThreat,
       espLayers.cellDps,
       espLayers.dodgeHelper,
+      espLayers.dpsMvp,
+      espLayers.manaProgress,
       espLayers.mergeArrows,
       espLayers.nextRank,
+      espLayers.opponentHud,
+      espLayers.synergyLinks,
       farmLobbyAuto,
       farmRunning,
       farmStopLowRate,
@@ -590,6 +656,7 @@ export function useAssistantState() {
     (moduleId: string, next: boolean) => {
       switch (moduleId) {
         case "LiveArena":
+          localSessionLockUntilRef.current = performance.now() + 700;
           setSessionState(next ? "running" : "paused");
           if (next && scenario === "idle") setScenario("recording");
           if (isDesktop && !applyingRemoteRef.current) {
@@ -600,6 +667,7 @@ export function useAssistantState() {
           if (next && scenario === "idle") setScenario("recording");
           break;
         case "AutoMerge":
+          localMergeLockUntilRef.current = performance.now() + 450;
           setMergeMode(next ? "autopilot" : "manual");
           if (isDesktop && !applyingRemoteRef.current) {
             dispatchDesktopCommand("set_merge_mode", { mergeMode: next ? "autopilot" : "manual" });
@@ -627,6 +695,7 @@ export function useAssistantState() {
           setRankGuardEnabled(next);
           break;
         case "FarmCycle":
+          localFarmLockUntilRef.current = performance.now() + 700;
           setFarmRunning(next);
           if (isDesktop && !applyingRemoteRef.current) {
             dispatchDesktopCommand("set_farm_running", { running: next });
@@ -639,6 +708,7 @@ export function useAssistantState() {
           setFarmStopLowRate(next);
           break;
         case "EspMaster":
+          localEspLockUntilRef.current = performance.now() + 450;
           setEspEnabled(next);
           if (isDesktop && !applyingRemoteRef.current) {
             dispatchDesktopCommand("set_esp_enabled", { enabled: next });
@@ -677,6 +747,13 @@ export function useAssistantState() {
               summonCounter: next,
               stacks: next,
               armorShred: next,
+              bossThreat: next,
+              abilityRings: next,
+              dpsMvp: next,
+              manaProgress: next,
+              boardPressure: next,
+              opponentHud: next,
+              synergyLinks: next,
             };
             if (isDesktop && !applyingRemoteRef.current) {
               dispatchDesktopCommand("set_esp_layers", { layers: updated });
@@ -685,6 +762,7 @@ export function useAssistantState() {
           });
           break;
         case "MatchRecorder":
+          localSessionLockUntilRef.current = performance.now() + 700;
           setSessionState(next ? "running" : "paused");
           if (isDesktop && !applyingRemoteRef.current) {
             dispatchDesktopCommand("set_session_state", { sessionState: next ? "running" : "paused" });
@@ -1155,6 +1233,7 @@ export function useAssistantState() {
         setEcgPulseEnabled(false);
         setCompileBarEnabled(false);
         setReaperAnimEnabled(false);
+        setStartupIntroEnabled(false);
         setUiTransitionsEnabled(false);
         setMenuQuality("Низкий");
         showToast("Пресет GUI: Тихий режим (0 анимаций)");
@@ -1169,6 +1248,7 @@ export function useAssistantState() {
       setEcgPulseEnabled(true);
       setCompileBarEnabled(true);
       setReaperAnimEnabled(true);
+      setStartupIntroEnabled(true);
       setUiTransitionsEnabled(true);
       setMenuQuality("Высокий");
       if (preset === "max") {
@@ -1209,6 +1289,7 @@ export function useAssistantState() {
     setEcgPulseEnabled(true);
     setCompileBarEnabled(true);
     setReaperAnimEnabled(true);
+    setStartupIntroEnabled(true);
     setUiTransitionsEnabled(true);
     setAnimSpeed(1.0);
     setFooterHintsEnabled(true);
@@ -1242,10 +1323,17 @@ export function useAssistantState() {
       if (Array.isArray(snap.savedConfigs)) setSavedConfigs(snap.savedConfigs);
       if (snap.activeConfigId !== undefined) setActiveConfigId(snap.activeConfigId);
       if (snap.modelVersion !== undefined) setModelVersion(snap.modelVersion);
-      if (snap.sessionState !== undefined) setSessionState(snap.sessionState);
+      if (snap.sessionState !== undefined && performance.now() >= localSessionLockUntilRef.current) {
+        setSessionState(snap.sessionState);
+      }
       if (snap.scenario !== undefined) setScenario(snap.scenario);
-      if (snap.mergeMode !== undefined) setMergeMode(snap.mergeMode);
+      if (snap.mergeMode !== undefined && performance.now() >= localMergeLockUntilRef.current) {
+        setMergeMode(snap.mergeMode);
+      }
       if (snap.deckArchetype !== undefined) setDeckArchetype(snap.deckArchetype);
+      if (Array.isArray(snap.detectedDeck)) setDetectedDeck(snap.detectedDeck);
+      if (snap.detectedArchetype !== undefined) setDetectedArchetype(snap.detectedArchetype);
+      if (typeof snap.bossArmorShred === "number") setBossArmorShred(snap.bossArmorShred);
       if (typeof snap.autoSummon === "boolean") setAutoSummon(snap.autoSummon);
       if (typeof snap.autoHero === "boolean") setAutoHero(snap.autoHero);
       if (typeof snap.autoSpell === "boolean") setAutoSpell(snap.autoSpell);
@@ -1255,6 +1343,11 @@ export function useAssistantState() {
       if (typeof snap.autoUpgradeMaxLevel === "number") setAutoUpgradeMaxLevel(snap.autoUpgradeMaxLevel);
       if (typeof snap.upgradeManaReserve === "number") setUpgradeManaReserve(snap.upgradeManaReserve);
       if (snap.upgradePriority) setUpgradePriority(snap.upgradePriority);
+      if (Array.isArray(snap.upgradeSlots)) {
+        setUpgradeSlots(
+          snap.upgradeSlots.filter((s): s is number => typeof s === "number" && s >= 0 && s < 5),
+        );
+      }
       if (typeof snap.heroMinCooldownSec === "number") setHeroMinCooldownSec(snap.heroMinCooldownSec);
       if (snap.heroTriggerMode) setHeroTriggerMode(snap.heroTriggerMode);
       if (typeof snap.spellThreatThreshold === "number") setSpellThreatThreshold(snap.spellThreatThreshold);
@@ -1262,17 +1355,28 @@ export function useAssistantState() {
       if (typeof snap.eventBarrelFullDelaySec === "number") setEventBarrelFullDelaySec(snap.eventBarrelFullDelaySec);
       if (typeof snap.summonCooldownSec === "number") setSummonCooldownSec(snap.summonCooldownSec);
       if (typeof snap.minConfidencePct === "number") setMinConfidencePct(snap.minConfidencePct);
-      if (typeof snap.espEnabled === "boolean") setEspEnabled(snap.espEnabled);
+      if (typeof snap.espEnabled === "boolean" && performance.now() >= localEspLockUntilRef.current) {
+        setEspEnabled(snap.espEnabled);
+      }
       if (snap.espLayers) {
         setEspLayers((prev) => ({ ...prev, ...snap.espLayers }));
       }
       if (typeof snap.espLineWidth === "number") setEspLineWidth(snap.espLineWidth);
       if (typeof snap.espOpacity === "number") setEspOpacity(snap.espOpacity);
       if (typeof snap.miniHudVisible === "boolean") setMiniHudVisible(snap.miniHudVisible);
-      if (typeof snap.farmRunning === "boolean") setFarmRunning(snap.farmRunning);
+      if (typeof snap.farmRunning === "boolean" && performance.now() >= localFarmLockUntilRef.current) {
+        setFarmRunning(snap.farmRunning);
+      }
       if (snap.farmMode !== undefined) setFarmMode(snap.farmMode);
       if (typeof snap.farmBattleLimit === "number") setFarmBattleLimit(snap.farmBattleLimit);
-      if (snap.farmStats) setFarmStats(snap.farmStats);
+      if (snap.farmStats) {
+        setFarmStats((prev) => ({
+          ...prev,
+          ...snap.farmStats,
+          wavesCleared: snap.farmStats?.wavesCleared ?? prev.wavesCleared,
+          endlessMin: snap.farmStats?.endlessMin ?? prev.endlessMin,
+        }));
+      }
       if (snap.captureSource !== undefined) setCaptureSource(snap.captureSource);
       if (typeof snap.disableDxgi === "boolean") setDisableDxgi(snap.disableDxgi);
       if (snap.tgToken !== undefined) setTgToken(snap.tgToken);
@@ -1282,6 +1386,7 @@ export function useAssistantState() {
       if (typeof snap.tgSmartAlerts === "boolean") setTgSmartAlerts(snap.tgSmartAlerts);
       if (typeof snap.wave === "number") setWave(snap.wave);
       if (typeof snap.waveTimerSec === "number") setWaveTimerSec(snap.waveTimerSec);
+      if (snap.upcomingBoss !== undefined) setUpcomingBoss(snap.upcomingBoss);
       if (typeof snap.mana === "number") setMana(snap.mana);
       if (typeof snap.summonCost === "number") setSummonCost(snap.summonCost);
       if (typeof snap.threatPct === "number") setThreatPct(snap.threatPct);
@@ -1322,6 +1427,12 @@ export function useAssistantState() {
         if (typeof gs.ecgPulseEnabled === "boolean") setEcgPulseEnabled(gs.ecgPulseEnabled);
         if (typeof gs.compileBarEnabled === "boolean") setCompileBarEnabled(gs.compileBarEnabled);
         if (typeof gs.reaperAnimEnabled === "boolean") setReaperAnimEnabled(gs.reaperAnimEnabled);
+        if (typeof gs.startupIntroEnabled === "boolean") {
+          setStartupIntroEnabled(gs.startupIntroEnabled);
+          if (!desktopHydratedRef.current && !gs.startupIntroEnabled) {
+            setIntroVisible(false);
+          }
+        }
         if (typeof gs.uiTransitionsEnabled === "boolean") {
           setUiTransitionsEnabled(gs.uiTransitionsEnabled);
         }
@@ -1378,6 +1489,7 @@ export function useAssistantState() {
         ecgPulseEnabled,
         compileBarEnabled,
         reaperAnimEnabled,
+        startupIntroEnabled,
         uiTransitionsEnabled,
         animSpeed,
         footerHintsEnabled,
@@ -1411,6 +1523,7 @@ export function useAssistantState() {
     ecgPulseEnabled,
     compileBarEnabled,
     reaperAnimEnabled,
+    startupIntroEnabled,
     uiTransitionsEnabled,
     animSpeed,
     footerHintsEnabled,
@@ -1423,8 +1536,18 @@ export function useAssistantState() {
     moduleBinds,
   ]);
 
+  const dismissIntro = useCallback(() => {
+    setIntroVisible(false);
+  }, []);
+
+  const replayIntro = useCallback(() => {
+    setIntroRunId((n) => n + 1);
+    setIntroVisible(true);
+  }, []);
+
   const setSessionStateSynced = useCallback(
     (next: SessionState) => {
+      localSessionLockUntilRef.current = performance.now() + 700;
       setSessionState(next);
       if (isDesktop && !applyingRemoteRef.current) {
         dispatchDesktopCommand("set_session_state", { sessionState: next });
@@ -1458,6 +1581,7 @@ export function useAssistantState() {
 
   const setMergeModeSynced = useCallback(
     (next: MergeMode) => {
+      localMergeLockUntilRef.current = performance.now() + 450;
       setMergeMode(next);
       if (isDesktop && !applyingRemoteRef.current) {
         dispatchDesktopCommand("set_merge_mode", { mergeMode: next });
@@ -1536,8 +1660,18 @@ export function useAssistantState() {
     [isDesktop],
   );
 
+  const autoDetectDeckSynced = useCallback(() => {
+    setDeckArchetype("Авто");
+    if (isDesktop && !applyingRemoteRef.current) {
+      dispatchDesktopCommand("auto_detect_deck");
+    } else {
+      showToast("Авто-определение колоды активировано");
+    }
+  }, [isDesktop, showToast]);
+
   const setEspEnabledSynced = useCallback(
     (next: boolean) => {
+      localEspLockUntilRef.current = performance.now() + 450;
       setEspEnabled(next);
       if (isDesktop && !applyingRemoteRef.current) {
         dispatchDesktopCommand("set_esp_enabled", { enabled: next });
@@ -1591,6 +1725,7 @@ export function useAssistantState() {
 
   const setFarmRunningSynced = useCallback(
     (next: boolean) => {
+      localFarmLockUntilRef.current = performance.now() + 700;
       setFarmRunning(next);
       if (isDesktop && !applyingRemoteRef.current) {
         dispatchDesktopCommand("set_farm_running", { running: next });
@@ -1771,9 +1906,22 @@ export function useAssistantState() {
   );
 
   const setUpgradePrioritySynced = useCallback(
-    (next: "dps_first" | "cheapest" | "even") => {
+    (next: "dps_only" | "selected_slots" | "dps_first" | "cheapest" | "even") => {
       setUpgradePriority(next);
       sendCombatTuning({ upgradePriority: next });
+    },
+    [sendCombatTuning],
+  );
+
+  const toggleUpgradeSlotSynced = useCallback(
+    (slotIdx: number) => {
+      setUpgradeSlots((prev) => {
+        const next = prev.includes(slotIdx)
+          ? prev.filter((s) => s !== slotIdx)
+          : [...prev, slotIdx].sort((a, b) => a - b);
+        sendCombatTuning({ upgradeSlots: next });
+        return next;
+      });
     },
     [sendCombatTuning],
   );
@@ -1945,6 +2093,12 @@ export function useAssistantState() {
     setCompileBarEnabled,
     reaperAnimEnabled,
     setReaperAnimEnabled,
+    startupIntroEnabled,
+    setStartupIntroEnabled,
+    introVisible,
+    introRunId,
+    dismissIntro,
+    replayIntro,
     uiTransitionsEnabled,
     setUiTransitionsEnabled,
     animSpeed,
@@ -2001,6 +2155,8 @@ export function useAssistantState() {
     setSummonCooldownSec: setSummonCooldownSecSynced,
     minConfidencePct,
     setMinConfidencePct: setMinConfidencePctSynced,
+    upgradeSlots,
+    toggleUpgradeSlot: toggleUpgradeSlotSynced,
     selectedTargetClasses,
     toggleTargetClass,
     rankGuardEnabled,
@@ -2019,8 +2175,13 @@ export function useAssistantState() {
     setMergeMode: setMergeModeSynced,
     deckArchetype,
     setDeckArchetype: setDeckArchetypeSynced,
+    autoDetectDeck: autoDetectDeckSynced,
+    detectedDeck,
+    detectedArchetype,
+    bossArmorShred,
     wave,
     waveTimerSec,
+    upcomingBoss,
     mana,
     summonCost,
     threatPct,

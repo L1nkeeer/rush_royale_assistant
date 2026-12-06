@@ -56,6 +56,7 @@ export interface GuiSettingsPayload {
   ecgPulseEnabled?: boolean;
   compileBarEnabled?: boolean;
   reaperAnimEnabled?: boolean;
+  startupIntroEnabled?: boolean;
   uiTransitionsEnabled?: boolean;
   animSpeed?: number;
   footerHintsEnabled?: boolean;
@@ -87,6 +88,9 @@ export interface DesktopSnapshot {
   scenario?: ScenarioId;
   mergeMode?: MergeMode;
   deckArchetype?: DeckArchetype;
+  detectedDeck?: { slug: string; name: string }[];
+  detectedArchetype?: string;
+  bossArmorShred?: number;
   autoSummon?: boolean;
   autoHero?: boolean;
   autoSpell?: boolean;
@@ -95,7 +99,8 @@ export interface DesktopSnapshot {
   eventBarrel?: boolean;
   autoUpgradeMaxLevel?: number;
   upgradeManaReserve?: number;
-  upgradePriority?: "dps_first" | "cheapest" | "even";
+  upgradePriority?: "dps_only" | "selected_slots" | "dps_first" | "cheapest" | "even";
+  upgradeSlots?: number[];
   heroMinCooldownSec?: number;
   heroTriggerMode?: "always" | "danger_55" | "boss_crit";
   spellThreatThreshold?: number;
@@ -116,6 +121,8 @@ export interface DesktopSnapshot {
     wins: number;
     gold: number;
     avgWave: number;
+    wavesCleared?: number;
+    endlessMin?: number;
     elapsedMin: number;
   };
   captureSource?: "memory" | "cv" | "hybrid";
@@ -127,6 +134,7 @@ export interface DesktopSnapshot {
   tgSmartAlerts?: boolean;
   wave?: number;
   waveTimerSec?: number;
+  upcomingBoss?: string;
   mana?: number;
   summonCost?: number;
   threatPct?: number;

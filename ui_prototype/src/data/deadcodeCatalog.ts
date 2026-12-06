@@ -182,9 +182,9 @@ export const DEADCODE_MODULES: DeadCodeModuleDef[] = [
     id: "CombatBadges",
     file: "Overlay.py",
     name: "CombatBadges",
-    tag: "5 слоёв",
-    comment: "Ранги, DPS, +N призывов, броня",
-    doc: "Дополнительные информационные слои ESP поверх арены и полосы крипов.",
+    tag: "13 слоёв",
+    comment: "Ранги, DPS MVP, КД, угроза, синергия",
+    doc: "Полный набор тактических HUD-слоёв ESP: бейджи клеток, таймер босса, кольца КД, шкала маны, разведка и линии синергии.",
   },
 
   // Analytics.py

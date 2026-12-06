@@ -121,7 +121,9 @@ export function ExplorerRail({ store }: { store: AssistantStore }) {
             </span>
             <div className="min-w-0 leading-tight">
               <div className="truncate text-[12px] font-medium text-[var(--dc-ink-100)]">
-                {store.deckArchetype}
+                {store.deckArchetype === "Авто" && store.detectedArchetype
+                  ? `Авто · ${store.detectedArchetype}`
+                  : store.deckArchetype}
               </div>
               <div className="truncate font-mono-num text-[10px] text-[var(--dc-comment)]">
                 {store.mergeMode === "autopilot" ? t.modeAutopilot : t.operator}

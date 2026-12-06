@@ -114,6 +114,8 @@ export const UI_STRINGS = {
     rowEcgPulse: "Анимация ЭКГ-пульса",
     rowCompileBar: "Полоса компиляции",
     rowReaperAnim: "Анимация Жнеца",
+    rowStartupIntro: "3D ASCII-заставка при запуске",
+    rowReplayIntro: "Повторить 3D-заставку()",
 
     rowUiTransitions: "Плавные переходы UI",
     rowAnimSpeed: "Скорость анимаций",
@@ -241,6 +243,8 @@ export const UI_STRINGS = {
     rowEcgPulse: "ECG pulse anim",
     rowCompileBar: "Compile bar",
     rowReaperAnim: "Reaper anim",
+    rowStartupIntro: "3D ASCII startup intro",
+    rowReplayIntro: "Replay 3D intro()",
 
     rowUiTransitions: "Smooth UI motion",
     rowAnimSpeed: "Animation speed",

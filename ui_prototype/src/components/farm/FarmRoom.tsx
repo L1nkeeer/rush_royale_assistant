@@ -201,7 +201,11 @@ export function FarmRoom({ store }: { store: AssistantStore }) {
               <div className="mt-1 font-mono-num text-2xl font-semibold text-[var(--sem-start)]">
                 {store.farmStats.wins}
                 <span className="ml-1.5 text-xs font-normal text-[var(--p-ink-300)]">
-                  ({Math.round((store.farmStats.wins / store.farmStats.battles) * 100)}%)
+                  (
+                  {store.farmStats.battles > 0
+                    ? Math.round((store.farmStats.wins / store.farmStats.battles) * 100)
+                    : 0}
+                  %)
                 </span>
               </div>
             </div>
@@ -209,22 +213,25 @@ export function FarmRoom({ store }: { store: AssistantStore }) {
             <div className="p-3.5">
               <div className="flex items-center gap-1.5 text-xs text-[var(--p-ink-400)]">
                 <Coins className="size-3.5 text-[var(--sem-pause)]" />
-                <span>Заработано золота</span>
+                <span>Пройдено волн</span>
               </div>
               <div className="mt-1 font-mono-num text-2xl font-semibold text-[var(--p-ink-100)]">
-                {store.farmStats.gold.toLocaleString("ru-RU")}
+                {store.farmStats.wavesCleared ?? 0}
+                <span className="ml-1.5 text-xs font-normal text-[var(--p-ink-400)]">
+                  (ср. {store.farmStats.avgWave.toFixed(1)})
+                </span>
               </div>
             </div>
 
             <div className="p-3.5">
               <div className="flex items-center gap-1.5 text-xs text-[var(--p-ink-400)]">
                 <Timer className="size-3.5 text-[var(--sem-patina)]" />
-                <span>Средняя волна</span>
+                <span>В бесконечном</span>
               </div>
               <div className="mt-1 font-mono-num text-2xl font-semibold text-[var(--p-ink-100)]">
-                {store.farmStats.avgWave.toFixed(1)}
+                {(store.farmStats.endlessMin ?? 0).toFixed(1)}
                 <span className="ml-1.5 text-xs font-normal text-[var(--p-ink-400)]">
-                  ({store.farmStats.elapsedMin} мин)
+                  мин · всего {store.farmStats.elapsedMin}м
                 </span>
               </div>
             </div>

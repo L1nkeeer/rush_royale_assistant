@@ -61,6 +61,13 @@ const ESP_LAYER_LABELS: { key: keyof EspLayers; label: string }[] = [
   { key: "dodgeHelper", label: "Помощник уклонения (УДАР босса)" },
   { key: "stacks", label: "Стеки Мечей и Утильщика" },
   { key: "armorShred", label: "Срез брони на линии врагов" },
+  { key: "bossThreat", label: "Таймер босса и шкала угрозы волны" },
+  { key: "abilityRings", label: "Неоновые кольца зарядки Героя и Заклинания" },
+  { key: "dpsMvp", label: "MVP-керри (% доли) и общий живой DPS" },
+  { key: "manaProgress", label: "Микро-шкала маны до следующего призыва" },
+  { key: "boardPressure", label: "Индикатор переполнения доски (14–15/15)" },
+  { key: "opponentHud", label: "Мини-разведка соперника (мана и герой)" },
+  { key: "synergyLinks", label: "Неоновые линии синергии архетипа" },
 ];
 
 export function SettingsModal({ store }: { store: AssistantStore }) {

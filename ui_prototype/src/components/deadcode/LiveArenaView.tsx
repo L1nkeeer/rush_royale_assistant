@@ -202,7 +202,7 @@ export function LiveArenaView({ store }: { store: AssistantStore }) {
             icon={<Zap />}
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="text-[18px] 2xl:text-[20px] font-semibold leading-tight tracking-tight text-[var(--dc-ink-100)]">
+              <div className="font-serif-dc text-[23px] font-normal leading-tight tracking-tight text-[var(--dc-ink-100)]">
                 {store.recommendation.title}
               </div>
               {store.recommendation.fromRank && store.recommendation.resultRank ? (

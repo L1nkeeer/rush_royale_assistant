@@ -27,6 +27,7 @@ export interface BoardCell {
   row: number; // 0..2
   col: number; // 0..4
   unit: UnitKind;
+  slug?: string;
   name: string;
   rank: number; // 0..7
   dps: number;
@@ -114,6 +115,13 @@ export interface EspLayers {
   dodgeHelper: boolean;
   stacks: boolean;
   armorShred: boolean;
+  bossThreat: boolean;
+  abilityRings: boolean;
+  dpsMvp: boolean;
+  manaProgress: boolean;
+  boardPressure: boolean;
+  opponentHud: boolean;
+  synergyLinks: boolean;
 }
 
 export interface VisibilityToggles {

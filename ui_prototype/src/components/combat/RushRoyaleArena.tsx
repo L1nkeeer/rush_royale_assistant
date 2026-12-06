@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Flame,
@@ -29,26 +30,72 @@ const ARROW_COLORS: Record<EspArrowKind, string> = {
   standard: "#8FE8CC",
 };
 
+const SPRITE_SLUG_ALIAS: Record<string, string> = {
+  enchantedsword: "sword",
+  mysticalsword: "sword",
+  genie: "gin",
+  ridinghood: "redhood",
+  blade_dancer: "bladedancer",
+  demon_hunter: "demonhunter",
+  knight_statue: "knightstatue",
+  portal_keeper: "portalkeeper",
+  portalmage: "portalkeeper",
+  herodragon: "herodragon",
+  dragon: "herodragon",
+  pawnherodragon: "herodragon",
+  ice_mage: "coldmage",
+  icemage: "coldmage",
+  cold_mage: "coldmage",
+  plague_doctor: "plaguedoctor",
+  wind_archer: "windarcher",
+};
+
+function resolveSpriteSlug(slug: string | undefined, kind: UnitKind): string {
+  const raw = (slug || kind || "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
+  return SPRITE_SLUG_ALIAS[raw] ?? SPRITE_SLUG_ALIAS[raw.replace(/_/g, "")] ?? raw.replace(/_/g, "");
+}
+
 function UnitMedallion({
   kind,
+  slug,
+  name,
   color,
   centerCross,
 }: {
   kind: UnitKind;
+  slug?: string;
+  name?: string;
   color: string;
   centerCross?: boolean;
 }) {
+  const spriteSlug = resolveSpriteSlug(slug, kind);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [spriteSlug]);
+
+  const showSprite = Boolean(spriteSlug && spriteSlug !== "empty" && !imgFailed);
+
   return (
     <div
       className={cn(
-        "relative flex size-6 2xl:size-8 items-center justify-center rounded-full border",
-        centerCross ? "border-[#E05252]/70" : "border-white/10",
+        "relative flex size-7 2xl:size-9 shrink-0 items-center justify-center overflow-hidden rounded-[7px] border",
+        centerCross ? "border-[#E05252]/75 shadow-[0_0_8px_rgba(224,82,82,0.3)]" : "border-white/15",
       )}
       style={{
-        backgroundColor: `${color}14`,
+        backgroundColor: `${color}16`,
       }}
     >
-      {kind === "cultist" ? (
+      {showSprite ? (
+        <img
+          src={`./unit_icons/${spriteSlug}.png`}
+          alt={name || spriteSlug}
+          draggable={false}
+          onError={() => setImgFailed(true)}
+          className="size-6 2xl:size-8 select-none object-contain"
+        />
+      ) : kind === "cultist" ? (
         <svg viewBox="0 0 32 32" className="size-4 2xl:size-6" aria-hidden="true">
           <path
             d="M16 4L25 24H7L16 4Z"
@@ -138,48 +185,52 @@ function UnitMedallion({
   );
 }
 
-/** Route arrows cleanly around top edge / side lanes so they avoid cell titles */
-function cellEdgeAnchor(coord: string): { x: number; y: number } {
+/** Cell centers in isotropic 500x300 (5:3) SVG space so curves & arrowheads stay circular. */
+function cellCenter500(coord: string): { x: number; y: number } {
   const rowChar = coord[0] ?? "A";
   const colNum = Number(coord.slice(1)) || 1;
   const row = rowChar === "A" ? 0 : rowChar === "B" ? 1 : 2;
   const col = Math.max(0, Math.min(4, colNum - 1));
   return {
-    x: (col + 0.5) * 20,
-    y: row * 33.333 + 5.2,
+    x: (col + 0.5) * 100,
+    y: (row + 0.5) * 100,
   };
 }
 
-function buildTrimmedArrowPath(fromCoord: string, toCoord: string): string {
-  const a = cellEdgeAnchor(fromCoord);
-  const b = cellEdgeAnchor(toCoord);
+function buildCurvedArrowPath500(
+  fromCoord: string,
+  toCoord: string,
+): { d: string; sx: number; sy: number } {
+  const a = cellCenter500(fromCoord);
+  const b = cellCenter500(toCoord);
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const dist = Math.hypot(dx, dy) || 1;
-  const trim = Math.min(3.5, dist * 0.16);
+  const ux = dx / dist;
+  const uy = dy / dist;
 
-  const sx = a.x + (dx / dist) * trim;
-  const sy = a.y + (dy / dist) * trim;
-  const ex = b.x - (dx / dist) * trim;
-  const ey = b.y - (dy / dist) * trim;
+  const trimStart = Math.min(28, dist * 0.24);
+  const trimEnd = Math.min(32, dist * 0.27);
+  const x1 = a.x + ux * trimStart;
+  const y1 = a.y + uy * trimStart;
+  const x2 = b.x - ux * trimEnd;
+  const y2 = b.y - uy * trimEnd;
 
-  // Vertical neighbors glide cleanly along the right cell border gutter instead of slicing text
-  if (Math.abs(dx) < 2) {
-    const startX = Math.min(98.4, sx + 7.2);
-    const curveX = Math.min(99.3, sx + 9.2);
-    const midY = (sy + ey) / 2;
-    return `M ${startX.toFixed(2)} ${sy.toFixed(2)} Q ${curveX.toFixed(2)} ${midY.toFixed(2)} ${startX.toFixed(2)} ${ey.toFixed(2)}`;
+  let nx = -uy;
+  let ny = ux;
+  if (ny > 0.25) {
+    nx = -nx;
+    ny = -ny;
   }
+  const arc = Math.max(10, Math.min(26, dist * 0.14));
+  const cx = 0.5 * (x1 + x2) + nx * arc;
+  const cy = 0.5 * (y1 + y2) + ny * arc;
 
-  // Long cross-row multi-column diagonal glides via the inter-row seam to avoid crossing row labels
-  if (Math.abs(dx) > 25 && dy > 20) {
-    const gutterY = a.y + 28.5;
-    return `M ${sx.toFixed(2)} ${(a.y + 22).toFixed(2)} C ${(sx + 6).toFixed(2)} ${gutterY.toFixed(2)}, ${(ex - 12).toFixed(2)} ${gutterY.toFixed(2)}, ${ex.toFixed(2)} ${ey.toFixed(2)}`;
-  }
-
-  const mx = (sx + ex) / 2;
-  const my = Math.min(sy, ey) - Math.min(5.5, 2.4 + dist * 0.05);
-  return `M ${sx.toFixed(2)} ${sy.toFixed(2)} Q ${mx.toFixed(2)} ${my.toFixed(2)} ${ex.toFixed(2)} ${ey.toFixed(2)}`;
+  return {
+    d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+    sx: x1,
+    sy: y1,
+  };
 }
 
 function RankPips({ rank, color }: { rank: number; color: string }) {
@@ -197,17 +248,64 @@ function RankPips({ rank, color }: { rank: number; color: string }) {
   );
 }
 
+function resolveBossSlug(bossName: string): string {
+  const b = (bossName || "").trim().toLowerCase();
+  if (!b || b === "unknown" || b === "—") return "";
+  if (b.includes("warlock") || b.includes("колдун") || b.includes("sorcerer")) return "warlock";
+  if (b.includes("assassin") || b.includes("ассасин")) return "assassin";
+  if (b.includes("tribunal") || b.includes("трибунал")) return "tribunal";
+  if (b.includes("bedlam") || b.includes("бедлам")) return "bedlam";
+  if (b.includes("puppeteer") || b.includes("кукловод")) return "puppeteer";
+  if (b.includes("priest") || b.includes("священник") || b.includes("grandmaster") || b.includes("грандмастер")) return "darkpriest";
+  if (b.includes("virus") || b.includes("вирус")) return "virus";
+  if (b.includes("gorgon") || b.includes("горгон")) return "gorgon";
+  if (b.includes("pudding") || b.includes("пудинг")) return "pudding";
+  return "";
+}
+
+function BossIconBadge({ bossName }: { bossName: string }) {
+  const slug = resolveBossSlug(bossName);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [slug]);
+
+  if (!slug || failed) {
+    return <Flame className="size-3" />;
+  }
+  return (
+    <img
+      src={`./boss_icons/${slug}.png`}
+      alt={bossName}
+      draggable={false}
+      onError={() => setFailed(true)}
+      className="size-3.5 shrink-0 select-none rounded-[3px] object-contain"
+    />
+  );
+}
+
 export function RushRoyaleArena({ store }: { store: AssistantStore }) {
   const isIdle = store.scenario === "idle";
   const showEsp = store.espEnabled && !isIdle;
   const recommendedFrom = store.recommendation.fromCoord;
   const recommendedTo = store.recommendation.toCoord;
 
-  const validArrows = store.arrows.filter((arr) => {
-    const f = store.board.find((c) => c.coord === arr.from);
-    const t = store.board.find((c) => c.coord === arr.to);
-    return f && t && f.unit !== "empty" && t.unit !== "empty";
-  });
+  const validArrows = (() => {
+    const seenPairs = new Set<string>();
+    const out: typeof store.arrows = [];
+    for (const arr of store.arrows) {
+      const f = store.board.find((c) => c.coord === arr.from);
+      const t = store.board.find((c) => c.coord === arr.to);
+      if (!f || !t || f.unit === "empty" || t.unit === "empty" || arr.from === arr.to) continue;
+      const pairKey = arr.from < arr.to ? `${arr.from}|${arr.to}` : `${arr.to}|${arr.from}`;
+      if (seenPairs.has(pairKey)) continue;
+      seenPairs.add(pairKey);
+      out.push(arr);
+      if (out.length >= 2) break;
+    }
+    return out;
+  })();
 
   if (isIdle) {
     const t = getStrings(store.language);
@@ -346,7 +444,7 @@ export function RushRoyaleArena({ store }: { store: AssistantStore }) {
         <div className="flex shrink-0 items-center justify-between gap-2.5 rounded-[8px] border border-[var(--dc-border)] bg-[var(--dc-well)] px-3 py-1.5">
           <div className="flex items-center gap-2 text-[11px]">
             <span className="inline-flex items-center gap-1 rounded bg-[#D9686A]/15 px-1.5 py-0.5 font-mono-num font-medium text-[var(--dc-coral)]">
-              <Flame className="size-3" />
+              <BossIconBadge bossName={store.upcomingBoss} />
               Волна {store.wave}
             </span>
             <span className="text-[var(--dc-ink-300)]">
@@ -369,10 +467,10 @@ export function RushRoyaleArena({ store }: { store: AssistantStore }) {
                 }}
               />
             </div>
-            {showEsp && store.espLayers.armorShred ? (
+            {showEsp && store.espLayers.armorShred && store.boardCount > 0 && store.bossArmorShred > 0 ? (
               <span className="inline-flex items-center gap-1 rounded border border-[var(--accent-border)] bg-[var(--accent-tint)] px-1.5 py-0.5 font-mono-num text-[10px] font-medium text-[var(--dc-accent)]">
                 <Shield className="size-3" />
-                −38%
+                −{store.bossArmorShred}%
               </span>
             ) : null}
           </div>
@@ -387,9 +485,9 @@ export function RushRoyaleArena({ store }: { store: AssistantStore }) {
           </div>
         </div>
 
-        {/* Center 3x5 Board (strictly min-h-0 flex-1 so rows NEVER overflow onto bottom bar) */}
-        <div className="relative mx-auto flex min-h-0 w-full max-w-[780px] flex-1 items-stretch justify-center overflow-hidden">
-          <div className="relative grid h-full w-full min-h-0 grid-cols-5 grid-rows-3 gap-1.5 overflow-hidden rounded-[10px] border border-[var(--dc-border)] bg-[var(--dc-well)] p-2">
+        {/* Center 3x5 Board (proportional 5:3 aspect ratio so cells stay balanced) */}
+        <div className="relative mx-auto flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
+          <div className="relative grid aspect-[5/3] max-h-full w-full max-w-[660px] grid-cols-5 grid-rows-3 gap-1.5 overflow-hidden rounded-[10px] border border-[var(--dc-border)] bg-[var(--dc-well)] p-2">
             {store.board.map((cell: BoardCell) => {
               const meta = UNIT_META[cell.unit];
               const isEmpty = cell.unit === "empty";
@@ -421,10 +519,15 @@ export function RushRoyaleArena({ store }: { store: AssistantStore }) {
                                 : "border-[var(--dc-border)] bg-[var(--dc-well-deep)] hover:border-[var(--dc-border-strong)]",
                   )}
                 >
-                  {/* Top Row: Coord + Rank */}
+                  {/* Top Row: Coord (+ subtle detailed conf) + Rank */}
                   <div className="flex w-full items-center justify-between leading-none">
                     <span className="font-mono-num text-[10px] font-medium text-[var(--dc-comment)]">
                       {cell.coord}
+                      {!isEmpty && store.previewDebug === "detailed" ? (
+                        <span className="ml-1 text-[9px] text-[var(--dc-accent)]/75">
+                          {cell.confidence.toFixed(0)}%
+                        </span>
+                      ) : null}
                     </span>
                     {!isEmpty ? (
                       <span
@@ -450,6 +553,8 @@ export function RushRoyaleArena({ store }: { store: AssistantStore }) {
                     <div className="flex min-h-0 max-w-full flex-col items-center gap-0.5">
                       <UnitMedallion
                         kind={cell.unit}
+                        slug={cell.slug}
+                        name={cell.name}
                         color={meta.color}
                         centerCross={cell.centerCross}
                       />
@@ -464,9 +569,9 @@ export function RushRoyaleArena({ store }: { store: AssistantStore }) {
                     </span>
                   )}
 
-                  {/* Bottom Row: DPS / Stacks / Dodge */}
+                  {/* Bottom Row: Meaningful DPS / Stacks / Dodge */}
                   <div className="flex w-full items-center justify-between text-[10px] leading-none">
-                    {!isEmpty && showEsp && store.espLayers.cellDps ? (
+                    {!isEmpty && showEsp && store.espLayers.cellDps && cell.dps > 0 ? (
                       <span className="font-mono-num text-[var(--dc-ink-300)]">
                         {(cell.dps / 1000).toFixed(1)}k
                       </span>
@@ -488,24 +593,18 @@ export function RushRoyaleArena({ store }: { store: AssistantStore }) {
                     ) : null}
                   </div>
 
-                  {store.previewDebug !== "off" ? (
-                    <span className="pointer-events-none absolute inset-0 rounded-[7px] border border-dashed border-[var(--accent-border)]">
-                      {store.previewDebug === "detailed" ? (
-                        <span className="absolute right-1 bottom-1 rounded bg-black/85 px-1 font-mono-num text-[9px] text-[var(--dc-accent)]">
-                          {cell.confidence.toFixed(0)}%
-                        </span>
-                      ) : null}
-                    </span>
+                  {!isEmpty && store.previewDebug !== "off" ? (
+                    <span className="pointer-events-none absolute inset-0 rounded-[7px] border border-dashed border-[var(--accent-border)]/70" />
                   ) : null}
                 </button>
               );
             })}
 
-            {/* Click-through ESP Vector Merge Arrows */}
+            {/* Click-through ESP Curved Vector Merge Arrows */}
             {showEsp && store.espLayers.mergeArrows && validArrows.length > 0 ? (
               <svg
-                viewBox="0 0 100 100"
-                preserveAspectRatio="none"
+                viewBox="0 0 500 300"
+                preserveAspectRatio="xMidYMid meet"
                 style={{ opacity: store.espOpacity / 100 }}
                 className="pointer-events-none absolute inset-2 h-[calc(100%-16px)] w-[calc(100%-16px)]"
                 aria-hidden="true"
@@ -516,43 +615,44 @@ export function RushRoyaleArena({ store }: { store: AssistantStore }) {
                       key={kind}
                       id={`esp-arrow-${kind}`}
                       viewBox="0 0 10 10"
-                      refX="6.8"
+                      refX="8"
                       refY="5"
-                      markerWidth="4.2"
-                      markerHeight="4.2"
-                      orient="auto-start-reverse"
+                      markerWidth="4.5"
+                      markerHeight="4.5"
+                      orient="auto"
                     >
                       <path
-                        d="M 0 1 L 8 5 L 0 9 z"
+                        d="M 0 1.4 L 9.5 5 L 0 8.6 L 2.2 5 Z"
                         fill={color}
                         stroke="#050808"
-                        strokeWidth="1.2"
+                        strokeWidth="0.8"
                         strokeLinejoin="round"
                       />
                     </marker>
                   ))}
                 </defs>
                 {validArrows.map((arrow) => {
-                  const d = buildTrimmedArrowPath(arrow.from, arrow.to);
+                  const curve = buildCurvedArrowPath500(arrow.from, arrow.to);
                   const strokeColor = ARROW_COLORS[arrow.kind];
-                  const baseW = store.espLineWidth * 0.38;
+                  const baseW = Math.max(2.0, Math.min(3.4, store.espLineWidth * 1.2));
                   return (
                     <g key={arrow.id}>
                       <path
-                        d={d}
+                        d={curve.d}
                         fill="none"
                         stroke="#050808"
-                        strokeWidth={baseW + 1.15}
+                        strokeWidth={baseW + 1.6}
                         strokeLinecap="round"
-                        opacity="0.92"
+                        opacity="0.65"
                       />
+                      <circle cx={curve.sx} cy={curve.sy} r={baseW * 0.55} fill={strokeColor} />
                       <path
-                        d={d}
+                        d={curve.d}
                         fill="none"
                         stroke={strokeColor}
                         strokeWidth={baseW}
                         strokeLinecap="round"
-                        strokeDasharray={arrow.kind === "harlequin" ? "2.4 1.4" : undefined}
+                        strokeDasharray={arrow.kind === "harlequin" ? "7 4" : undefined}
                         markerEnd={`url(#esp-arrow-${arrow.kind})`}
                       />
                     </g>

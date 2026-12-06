@@ -151,8 +151,8 @@ html[data-theme-mode="light"] {
   --color-ring: var(--ring);
 
   --font-serif-dc: "Cormorant Garamond", Georgia, serif;
-  --font-display: "Inter", system-ui, -apple-system, sans-serif;
-  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-display: "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: "JetBrains Mono", ui-monospace, monospace;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
@@ -172,6 +172,8 @@ html[data-theme-mode="light"] {
   html {
     font-size: calc(16px * var(--font-scale));
     color-scheme: dark;
+    user-select: none;
+    -webkit-user-select: none;
   }
 
   body {
@@ -183,7 +185,22 @@ html[data-theme-mode="light"] {
     line-height: 1.45;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    user-select: none;
+    -webkit-user-select: none;
     overflow: hidden;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"],
+  .dc-selectable {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  img,
+  svg {
+    -webkit-user-drag: none;
   }
 }
 

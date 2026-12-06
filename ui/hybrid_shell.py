@@ -84,7 +84,20 @@ class _DistSchemeHandler(QWebEngineUrlSchemeHandler):
         raw_path = info.requestUrl().path().lstrip("/") or "index.html"
         target = (self._dist_root / raw_path).resolve()
 
-        if not target.is_relative_to(self._dist_root) or not target.is_file():
+        if (not target.is_relative_to(self._dist_root) or not target.is_file()) and raw_path.startswith("unit_icons/"):
+            slug = Path(raw_path).stem.lower().replace("_", "")
+            assets_units = (self._dist_root.parent.parent / "dataset" / "game_assets" / "units").resolve()
+            for candidate_name in (Path(raw_path).stem.lower(), slug):
+                for fname in ("reference_nobg.png", "reference.png"):
+                    cand = (assets_units / candidate_name / fname).resolve()
+                    if cand.is_relative_to(assets_units) and cand.is_file():
+                        target = cand
+                        break
+                if target.is_file():
+                    break
+
+        is_asset_icon = raw_path.startswith("unit_icons/") or raw_path.startswith("boss_icons/")
+        if not (target.is_file() and (target.is_relative_to(self._dist_root) or is_asset_icon)):
             # SPA route fallback
             target = (self._dist_root / "index.html").resolve()
             if not target.is_file():
@@ -141,7 +154,7 @@ class HybridWebShell(QWidget):
         self._profile.scripts().insert(init_script)
 
         self._page = QWebEnginePage(self._profile, self)
-        self._page.setBackgroundColor(QColor("#050808"))
+        self._page.setBackgroundColor(QColor("#000000"))
         settings = self._page.settings()
         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
