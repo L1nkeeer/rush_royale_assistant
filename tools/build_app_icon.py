@@ -18,15 +18,22 @@ PNG = ROOT / "assets" / "ui" / "app_icon.png"
 ICO = ROOT / "assets" / "ui" / "app_icon.ico"
 
 
-def render(size: int) -> QImage:
-    image = QImage(size, size, QImage.Format.Format_ARGB32)
+ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
+
+
+def render_rgba(renderer: QSvgRenderer, size: int) -> Image.Image:
+    """Render SVG into a straight-RGBA Pillow image at the given square size."""
+    image = QImage(size, size, QImage.Format.Format_RGBA8888)
     image.fill(0)
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    renderer = QSvgRenderer(str(SVG))
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
     renderer.render(painter, QRectF(0, 0, size, size))
     painter.end()
-    return image
+    raw_bytes = image.constBits().asstring(image.sizeInBytes())
+    return Image.frombuffer(
+        "RGBA", (size, size), raw_bytes, "raw", "RGBA", image.bytesPerLine(), 1
+    ).copy()
 
 
 def main() -> int:
@@ -34,20 +41,19 @@ def main() -> int:
     if not SVG.is_file():
         print(f"Missing {SVG}")
         return 1
-    big = render(512)
-    big.save(str(PNG))
-    frames = []
-    for size in (16, 24, 32, 48, 64, 128, 256):
-        image = render(size)
-        # Convert through a temp buffer so Pillow sees straight RGBA.
-        buf = image.convertToFormat(QImage.Format.Format_RGBA8888)
-        ptr = buf.bits()
-        ptr.setsize(buf.sizeInBytes())
-        pil = Image.frombuffer(
-            "RGBA", (size, size), bytes(ptr), "raw", "RGBA", 0, 1
-        ).copy()
-        frames.append(pil)
-    frames[-1].save(ICO, format="ICO", sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
+    renderer = QSvgRenderer(str(SVG))
+    if not renderer.isValid():
+        print(f"Invalid SVG {SVG}")
+        return 1
+
+    render_rgba(renderer, 512).save(PNG, format="PNG")
+    frames = [render_rgba(renderer, size) for size in ICO_SIZES]
+    frames[-1].save(
+        ICO,
+        format="ICO",
+        sizes=[(s, s) for s in ICO_SIZES],
+        append_images=frames[:-1],
+    )
     print(f"wrote {PNG} and {ICO}")
     return 0
 
