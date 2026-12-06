@@ -536,4 +536,473 @@ def test_preview_widget_clears_stale_tactical_overlay_post_match():
         widget.close()
 
 
+def test_overlay_summon_center_viewport_scaling_and_upgrade_slot(tmp_path):
+    from types import SimpleNamespace
+    from PyQt6.QtGui import QImage
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(
+        base_dir=tmp_path,
+        data_dir=tmp_path / "data",
+        in_game_overlay_enabled=True,
+        deck_units=["cultist", "dryad", "harlequin", "summoner", "witch"],
+    )
+    cfg.calibration.summon_roi = (0.525, 0.852, 0.11, 0.04)
+
+    overlay = InGameTacticalOverlay(config=cfg)
+    try:
+        board = Board(rows=3, cols=5)
+        board.set_cell(0, "cultist", rank=2, confidence=0.95)
+        state = GameState(
+            game_screen_state="IN_MATCH",
+            board=board,
+            mana=450,
+            summon_cost=100,
+            hero_ability_ready=True,
+        )
+        # Simulate wide resized window with stale narrower capture viewport_offset
+        overlay.update_tactical(
+            recommendation=SimpleNamespace(action_type="UPGRADE", unit_type="harlequin", slot_index=None),
+            state=state,
+            target_hwnd=12345,
+            viewport_offset=(220, 0, 560, 1000),
+            recommendations=[
+                SimpleNamespace(action_type="SUMMON"),
+                SimpleNamespace(action_type="UPGRADE", unit_type="harlequin", slot_index=None),
+            ],
+        )
+        vx, vy, vw, vh = overlay._logical_viewport(1400, 1000)
+        assert abs((vx + vw * 0.5) - 700.0) < 4.0
+        assert overlay._resolve_upgrade_slot_index(overlay._recommendations[1]) == 2
+
+        bx, _, bw, _, _, _ = overlay._board_geometry(560, 1000)
+        s_rect = overlay._summon_button_rect(560, 1000)
+        assert abs(s_rect.center().x() - (bx + bw * 0.5)) < 15.0
+
+        img = QImage(1400, 1000, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        overlay.resize(1400, 1000)
+        overlay.render(img)
+        assert not img.isNull()
+
+        # Verify curved merge & dragon dodge arrows render cleanly
+        board.set_cell(7, "HeroDragon", rank=1, confidence=0.95)
+        board.cells[0].is_targeted = True
+        state.targeted_cells = {"A1": "assassin"}
+        overlay.update_tactical(
+            recommendation=SimpleNamespace(action_type="MERGE", source_cell="A1", target_cell="B3", merge_kind="dragon_consume"),
+            state=state,
+            target_hwnd=12345,
+        )
+        img2 = QImage(583, 1000, QImage.Format.Format_ARGB32_Premultiplied)
+        img2.fill(0)
+        overlay.resize(583, 1000)
+        overlay.render(img2)
+        assert not img2.isNull()
+    finally:
+        overlay.close()
+
+
+def test_in_game_overlay_minimalist_no_zero_shred_banner_and_dedup_arrows(tmp_path):
+    from types import SimpleNamespace
+    from PyQt6.QtGui import QImage
+    import numpy as np
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(
+        base_dir=tmp_path,
+        data_dir=tmp_path / "data",
+        in_game_overlay_enabled=True,
+        in_game_overlay_armor_shred=True,
+        in_game_overlay_keystone_aura=False,
+        in_game_overlay_dps_enabled=False,
+        in_game_overlay_summon_counter=False,
+    )
+    overlay = InGameTacticalOverlay(config=cfg)
+    try:
+        board = Board(rows=3, cols=5)
+        board.set_cell(10, "witch", rank=2, confidence=0.98)  # C1
+        board.set_cell(12, "witch", rank=2, confidence=0.98)  # C3
+        # boss_armor_broken_pct=0.0 even with upcoming_boss="TRIBUNAL": top-center banner must stay empty
+        state = GameState(
+            game_screen_state="IN_MATCH",
+            board=board,
+            upcoming_boss="TRIBUNAL",
+            boss_timer_sec=10.0,
+            boss_armor_broken_pct=0.0,
+        )
+        overlay.update_tactical(
+            recommendation=SimpleNamespace(action_type="MERGE", source_cell="C1", target_cell="C3", merge_kind="standard"),
+            state=state,
+            target_hwnd=12345,
+            recommendations=[
+                SimpleNamespace(action_type="MERGE", source_cell="C1", target_cell="C3", merge_kind="standard"),
+                SimpleNamespace(action_type="MERGE", source_cell="C3", target_cell="C1", merge_kind="standard"),
+            ],
+        )
+        img = QImage(583, 1000, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        overlay.resize(583, 1000)
+        overlay.render(img)
+        ptr = img.constBits()
+        ptr.setsize(int(img.sizeInBytes()))
+        arr = np.frombuffer(ptr, dtype=np.uint8).reshape(1000, 583, 4)
+        # Row 2 center (y=36..60, where old "БРОНЯ БОССА: 100%" banner lived) must be completely transparent
+        assert int(arr[34:65, 190:390, 3].max()) == 0
+    finally:
+        overlay.close()
+
+
+def test_in_game_overlay_layer_toggles_and_cache_budget(tmp_path):
+    from types import SimpleNamespace
+    from PyQt6.QtGui import QImage
+    import numpy as np
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(
+        base_dir=tmp_path,
+        data_dir=tmp_path / "data",
+        in_game_overlay_enabled=True,
+        in_game_overlay_keystone_aura=True,
+        in_game_overlay_dodge_helper=True,
+        in_game_overlay_rank_preview=True,
+        in_game_overlay_dps_enabled=True,
+        in_game_overlay_summon_counter=True,
+        in_game_overlay_stacks_enabled=True,
+        in_game_overlay_armor_shred=True,
+        in_game_overlay_animated_pulse=True,
+    )
+    overlay = InGameTacticalOverlay(config=cfg)
+    overlay.resize(583, 1000)
+
+    def _render_alpha() -> np.ndarray:
+        img = QImage(583, 1000, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        overlay.render(img)
+        ptr = img.constBits()
+        ptr.setsize(int(img.sizeInBytes()))
+        return np.frombuffer(ptr, dtype=np.uint8).reshape(1000, 583, 4)[:, :, 3].copy()
+
+    try:
+        assert overlay._anim_timer.interval() >= 33
+
+        board = Board(rows=3, cols=5)
+        board.set_cell(0, "cultist", rank=3, confidence=0.98)       # A1 keystone
+        board.set_cell(2, "dryad", rank=1, confidence=0.96)         # A3 targeted dodge
+        board.cells[2].is_targeted = True
+        board.set_cell(3, "harlequin", rank=1, confidence=0.96)     # A4 escape target
+        board.set_cell(5, "scrapper", rank=2, confidence=0.97)      # B1 stacks
+        board.cells[5].stacks = 3
+        board.set_cell(11, "witch", rank=2, confidence=0.98)        # C2
+        board.set_cell(14, "witch", rank=2, confidence=0.98)        # C5
+
+        state = GameState(
+            game_screen_state="IN_MATCH",
+            board=board,
+            mana=450,
+            summon_cost=100,
+            boss_armor_broken_pct=38.0,
+            targeted_cells={"A3": "warlock"},
+            pawn_damage={"A1": 1_500_000.0, "C5": 12_000.0},
+            pawn_stacks={"B1": 3},
+            hero_ability_ready=True,
+            opponent_mana=320,
+        )
+        overlay.update_tactical(
+            recommendation=SimpleNamespace(action_type="MERGE", source_cell="C2", target_cell="C5", unit_type="witch", merge_kind="standard"),
+            state=state,
+            target_hwnd=12345,
+            recommendations=[
+                SimpleNamespace(action_type="MERGE", source_cell="C2", target_cell="C5", unit_type="witch", merge_kind="standard"),
+                SimpleNamespace(action_type="SUMMON"),
+                SimpleNamespace(action_type="UPGRADE", slot_index=0),
+            ],
+        )
+
+        alpha_all = _render_alpha()
+        assert int(alpha_all.sum()) > 0
+        # Armor shred pill at top center (row 1 or row 2) visible when boss_armor_broken_pct=38
+        assert int(alpha_all[8:60, 220:360].max()) > 0
+
+        font_count_1 = len(overlay._fonts)
+        pen_count_1 = len(overlay._pen_cache)
+        arrow_count_1 = len(overlay._arrow_cache)
+        _ = _render_alpha()
+        assert len(overlay._fonts) == font_count_1
+        assert len(overlay._pen_cache) == pen_count_1
+        assert len(overlay._arrow_cache) == arrow_count_1
+
+        # Turning off each optional layer strictly reduces painted pixels
+        for attr in (
+            "in_game_overlay_armor_shred",
+            "in_game_overlay_dodge_helper",
+            "in_game_overlay_stacks_enabled",
+            "in_game_overlay_dps_enabled",
+            "in_game_overlay_summon_counter",
+            "in_game_overlay_keystone_aura",
+            "in_game_overlay_rank_preview",
+        ):
+            setattr(cfg, attr, False)
+        alpha_min = _render_alpha()
+        assert int(alpha_min[8:60, 220:360].max()) == 0
+        assert int(alpha_min.sum()) < int(alpha_all.sum())
+
+        # Empty board / non-match renders 0 pixels across entire widget (including top-right status)
+        overlay.update_tactical(
+            recommendation=None,
+            state=GameState(game_screen_state="LOBBY", board=Board(rows=3, cols=5)),
+            target_hwnd=12345,
+        )
+        assert int(_render_alpha().max()) == 0
+    finally:
+        overlay.close()
+
+
+def test_in_game_overlay_new_toggles_clean_disable(tmp_path):
+    """Each of the 7 new tactical HUD features is independently toggleable and clears cleanly."""
+    from types import SimpleNamespace
+    from PyQt6.QtGui import QImage
+    import numpy as np
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(
+        base_dir=tmp_path,
+        data_dir=tmp_path / "data",
+        in_game_overlay_enabled=True,
+        in_game_overlay_keystone_aura=False,
+        in_game_overlay_rank_preview=False,
+        in_game_overlay_dps_enabled=False,
+        in_game_overlay_summon_counter=False,
+        in_game_overlay_dodge_helper=False,
+        in_game_overlay_stacks_enabled=False,
+        in_game_overlay_armor_shred=False,
+        in_game_overlay_boss_threat=False,
+        in_game_overlay_ability_rings=False,
+        in_game_overlay_dps_mvp=False,
+        in_game_overlay_mana_progress=False,
+        in_game_overlay_board_pressure=False,
+        in_game_overlay_opponent_hud=False,
+        in_game_overlay_synergy_links=False,
+    )
+    overlay = InGameTacticalOverlay(config=cfg)
+    overlay.resize(583, 1000)
+
+    def _render_alpha() -> np.ndarray:
+        img = QImage(583, 1000, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        overlay.render(img)
+        ptr = img.constBits()
+        ptr.setsize(int(img.sizeInBytes()))
+        return np.frombuffer(ptr, dtype=np.uint8).reshape(1000, 583, 4)[:, :, 3].copy()
+
+    try:
+        # 15/15 full board with Cultist cross centered at B2
+        board = Board(rows=3, cols=5)
+        cross_labels = {"A2", "B1", "B2", "B3", "C2"}
+        for i in range(15):
+            lbl = board.cells[i].label
+            u = "cultist" if lbl in cross_labels else "witch"
+            board.set_cell(i, u, rank=2, confidence=0.98)
+
+        state = GameState(
+            game_screen_state="IN_MATCH",
+            board=board,
+            mana=60,
+            summon_cost=100,
+            can_spawn=False,
+            upcoming_boss="WARLOCK",
+            boss_timer_sec=7.0,
+            danger_known=True,
+            danger_level=0.82,
+            hero_ability_ready=True,
+            battle_spell_ready=True,
+            pawn_damage={"A1": 950_000.0, "B2": 50_000.0},
+            damage_rate=190_000.0,
+            opponent_mana=1400,
+            opponent_hero_ready=True,
+        )
+        overlay.update_tactical(recommendation=None, state=state, target_hwnd=12345)
+
+        baseline = _render_alpha()
+        # Only top-left status pill draws when all optional layers are disabled
+        assert int(baseline[40:, :, ].max()) == 0
+        assert int(baseline[:, 220:].max()) == 0
+
+        checks = [
+            ("in_game_overlay_boss_threat", (555, 588, 360, 495)),
+            ("in_game_overlay_board_pressure", (555, 588, 98, 220)),
+            ("in_game_overlay_ability_rings", (820, 995, 410, 575)),
+            ("in_game_overlay_mana_progress", (885, 902, 225, 360)),
+            ("in_game_overlay_opponent_hud", (6, 36, 430, 578)),
+            ("in_game_overlay_dps_mvp", (588, 630, 102, 180)),
+            ("in_game_overlay_synergy_links", (590, 816, 105, 480)),
+        ]
+        for attr, (y0, y1, x0, x1) in checks:
+            setattr(cfg, attr, True)
+            a_on = _render_alpha()
+            assert int(a_on[y0:y1, x0:x1].max()) > 0, f"{attr} did not draw in expected region"
+            setattr(cfg, attr, False)
+            a_off = _render_alpha()
+            assert int(a_off[y0:y1, x0:x1].max()) == 0, f"{attr} left pixels behind when disabled"
+
+        # Master toggle off disables even status pill
+        cfg.in_game_overlay_enabled = False
+        assert int(_render_alpha().max()) == 0
+    finally:
+        overlay.close()
+
+
+def test_in_game_overlay_frosted_glass_cache_hits(tmp_path):
+    """Frosted-glass QPixmap panels are LRU-cached (<= 64) and reused across repeated frames."""
+    from PyQt6.QtGui import QImage
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(base_dir=tmp_path, data_dir=tmp_path / "data", in_game_overlay_enabled=True)
+    overlay = InGameTacticalOverlay(config=cfg)
+    overlay.resize(583, 1000)
+    try:
+        board = Board(rows=3, cols=5)
+        board.set_cell(0, "cultist", rank=3, confidence=0.98)
+        board.set_cell(5, "scrapper", rank=2, confidence=0.97)
+        board.cells[5].stacks = 3
+        state = GameState(
+            game_screen_state="IN_MATCH",
+            board=board,
+            mana=450,
+            summon_cost=100,
+            boss_armor_broken_pct=38.0,
+            pawn_damage={"A1": 1_200_000.0},
+            pawn_stacks={"B1": 3},
+            hero_ability_ready=True,
+            opponent_mana=520,
+        )
+        overlay.update_tactical(recommendation=None, state=state, target_hwnd=12345)
+
+        img = QImage(583, 1000, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        overlay.render(img)
+        assert 0 < len(overlay._glass_cache) <= 64
+        misses_after_first = overlay._glass_cache_misses
+        hits_before_second = overlay._glass_cache_hits
+
+        img.fill(0)
+        overlay.render(img)
+        assert overlay._glass_cache_misses == misses_after_first
+        assert overlay._glass_cache_hits > hits_before_second
+        assert len(overlay._glass_cache) <= 64
+    finally:
+        overlay.close()
+
+
+def test_in_game_overlay_paint_performance_under_3ms(tmp_path):
+    """Average render time of a fully loaded 583x1000 frame over 50 iterations must be < 3.0 ms."""
+    import time
+    from types import SimpleNamespace
+    from PyQt6.QtGui import QImage
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(base_dir=tmp_path, data_dir=tmp_path / "data", in_game_overlay_enabled=True)
+    overlay = InGameTacticalOverlay(config=cfg)
+    overlay.resize(583, 1000)
+    try:
+        board = Board(rows=3, cols=5)
+        cross = {"A2", "B1", "B2", "B3", "C2"}
+        for i in range(15):
+            lbl = board.cells[i].label
+            u = "cultist" if lbl in cross else ("scrapper" if i == 0 else ("dryad" if i == 14 else "sword"))
+            board.set_cell(i, u, rank=3 if lbl in cross else 2, confidence=0.98)
+        board.cells[0].stacks = 3
+        board.cells[3].stacks = 10
+        board.cells[10].is_targeted = True
+
+        state = GameState(
+            game_screen_state="IN_MATCH",
+            board=board,
+            mana=75,
+            summon_cost=100,
+            can_spawn=False,
+            wave=12,
+            upcoming_boss="WARLOCK",
+            boss_timer_sec=7.0,
+            danger_known=True,
+            danger_level=0.84,
+            boss_armor_broken_pct=38.0,
+            targeted_cells={"C1": "warlock"},
+            pawn_damage={"B2": 1_850_000.0, "B1": 620_000.0, "B3": 590_000.0},
+            pawn_stacks={"A1": 3, "A4": 10},
+            damage_rate=245_000.0,
+            hero_ability_ready=True,
+            battle_spell_ready=True,
+            opponent_mana=1420,
+            opponent_hero_ready=True,
+        )
+        recs = [
+            SimpleNamespace(action_type="MERGE", source_cell="C5", target_cell="B2", unit_type="dryad", merge_kind="dryad_upgrade"),
+            SimpleNamespace(action_type="MERGE", source_cell="A3", target_cell="A1", unit_type="witch", merge_kind="scrapper_consume"),
+            SimpleNamespace(action_type="UPGRADE", slot_index=1),
+        ]
+        overlay.update_tactical(recommendation=recs[0], state=state, target_hwnd=12345, recommendations=recs)
+
+        img = QImage(583, 1000, QImage.Format.Format_ARGB32_Premultiplied)
+        for _ in range(10):
+            img.fill(0)
+            overlay.render(img)
+
+        paint_ms: list[float] = []
+        orig_paint = overlay.paintEvent
+
+        def _timed_paint(ev):
+            t0 = time.perf_counter()
+            orig_paint(ev)
+            paint_ms.append((time.perf_counter() - t0) * 1000.0)
+
+        overlay.paintEvent = _timed_paint  # type: ignore[method-assign]
+        try:
+            for _ in range(50):
+                img.fill(0)
+                overlay.render(img)
+        finally:
+            overlay.paintEvent = orig_paint  # type: ignore[method-assign]
+
+        assert len(paint_ms) == 50
+        assert not img.isNull()
+        avg_ms = sum(paint_ms) / 50.0
+        assert avg_ms < 3.0, f"Overlay paintEvent too slow: {avg_ms:.2f} ms avg (limit 3.0 ms)"
+    finally:
+        overlay.close()
+
+
+def test_in_game_overlay_anim_timer_stops_when_idle_or_out_of_match(tmp_path):
+    """Animation timer runs at <= 30 FPS when animated cues exist and stops when idle or out of match."""
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AssistantConfig(base_dir=tmp_path, data_dir=tmp_path / "data", in_game_overlay_enabled=True)
+    overlay = InGameTacticalOverlay(config=cfg)
+    try:
+        assert overlay._anim_timer.interval() >= 33
+        assert overlay._anim_timer.isActive() is False
+
+        board = Board(rows=3, cols=5)
+        board.set_cell(0, "cultist", rank=2, confidence=0.95)
+        state_active = GameState(
+            game_screen_state="IN_MATCH",
+            board=board,
+            hero_ability_ready=True,
+        )
+        overlay.show()
+        overlay.update_tactical(recommendation=None, state=state_active, target_hwnd=12345)
+        assert overlay._anim_timer.isActive() is True
+
+        overlay.update_tactical(
+            recommendation=None,
+            state=GameState(game_screen_state="LOBBY", board=Board(rows=3, cols=5)),
+            target_hwnd=12345,
+        )
+        assert overlay._anim_timer.isActive() is False
+    finally:
+        overlay.close()
+
+
+
+
+
 

@@ -61,19 +61,63 @@ _UNIT_LABELS: Dict[str, tuple[str, str]] = {
     "dryad": ("dryad", "Дриада"),
     "harlequin": ("harlequin", "Арлекин"),
     "scrapper": ("scrapper", "Утильщик"),
-    "herodragon": ("scrapper", "Утильщик"),
-    "dragon": ("scrapper", "Утильщик"),
-    "pawnherodragon": ("scrapper", "Утильщик"),
+    "herodragon": ("scrapper", "Дракончик"),
+    "dragon": ("scrapper", "Дракончик"),
+    "pawnherodragon": ("scrapper", "Дракончик"),
     "sword": ("sword", "Мечник"),
     "enchantedsword": ("sword", "Мечник"),
     "shaman": ("shaman", "Шаман"),
     "mime": ("harlequin", "Мимик"),
+    "demonologist": ("harlequin", "Демонолог"),
+    "witch": ("harlequin", "Ведьма"),
+    "clock": ("sword", "Часы Власти"),
+    "stasis": ("sword", "Стазис"),
+    "summoner": ("dryad", "Призыватель"),
+    "priestess": ("dryad", "Жрица"),
+    "portalkeeper": ("scrapper", "Портал-кипер"),
+    "portal_keeper": ("scrapper", "Портал-кипер"),
+    "inquisitor": ("cultist", "Инквизитор"),
+    "monk": ("cultist", "Монах"),
+    "bladedancer": ("cultist", "Танцовщица"),
+    "blade_dancer": ("cultist", "Танцовщица"),
+    "demonhunter": ("cultist", "Охотник на дем."),
+    "demon_hunter": ("cultist", "Охотник на дем."),
+    "chemist": ("shaman", "Химик"),
+    "trapper": ("shaman", "Траппер"),
+    "knightstatue": ("sword", "Статуя рыцаря"),
+    "knight_statue": ("sword", "Статуя рыцаря"),
+    "boreas": ("cultist", "Борей"),
+    "bruiser": ("cultist", "Громила"),
+    "banshee": ("cultist", "Банши"),
+    "bard": ("cultist", "Бард"),
+    "tesla": ("cultist", "Тесла"),
+    "treant": ("cultist", "Энт"),
+    "corsair": ("cultist", "Корсар"),
+    "engineer": ("cultist", "Инженер"),
+    "meteor": ("cultist", "Метеор"),
+    "frost": ("shaman", "Мороз"),
+    "coldmage": ("shaman", "Маг холода"),
+    "reaper": ("shaman", "Жнец"),
+    "pyrotechnic": ("cultist", "Пиротехник"),
+    "executioner": ("cultist", "Палач"),
+    "zealot": ("cultist", "Фанатик"),
+    "alchemist": ("shaman", "Алхимик"),
+    "crystalmancer": ("cultist", "Кристалмансер"),
+    "vampire": ("shaman", "Вампир"),
+    "redhood": ("cultist", "Кр. Шапочка"),
+    "ridinghood": ("cultist", "Кр. Шапочка"),
+    "gin": ("cultist", "Джинн"),
+    "genie": ("cultist", "Джинн"),
+    "robot": ("cultist", "Робот"),
 }
 
 _COORD_RE = re.compile(r"\b([A-C][1-5])\b", re.IGNORECASE)
 
 
 def _map_unit(raw_unit: str) -> tuple[str, str]:
+    raw_low = (raw_unit or "").strip().lower()
+    if "dragon" in raw_low:
+        return _UNIT_LABELS["herodragon"]
     slug = unit_slug(raw_unit or "")
     if not slug or slug in ("empty", "none", "unknown"):
         return ("empty", "Пусто")
@@ -253,13 +297,17 @@ class HybridBridge(QObject):
                 target = str(data.get("sessionState", "paused"))
                 if target == "running":
                     if mw.recorder.is_paused:
-                        mw._begin_recording()
+                        mw._resume_recording()
                     elif not mw.recorder.is_running:
                         cap = getattr(mw.recorder, "capture", None)
                         if not getattr(cfg, "is_mock", False) and cap is not None:
                             if not getattr(cap, "target_hwnd", 0) and hasattr(cap, "auto_bind_game_window"):
                                 cap.auto_bind_game_window()
                         mw._start_recording()
+                    else:
+                        if hasattr(mw, "in_game_overlay"):
+                            mw.in_game_overlay.set_session_active(True)
+                        mw.update_in_game_overlay()
                 elif target == "paused":
                     if mw.recorder.is_running and not mw.recorder.is_paused:
                         mw._pause_recording()
@@ -319,39 +367,49 @@ class HybridBridge(QObject):
                 mode = _WEB_TO_MERGE_MODE.get(str(data.get("mergeMode", "manual")), MergeMode.MANUAL)
                 mw._apply_merge_mode(mode)
                 self.push_feed_event(f"Режим слияния: {mode.value}", "", "system")
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_auto_summon":
                 enabled = bool(data.get("enabled", True))
                 if hasattr(mw, "chk_auto_summon"):
+                    mw.chk_auto_summon.blockSignals(True)
                     mw.chk_auto_summon.setChecked(enabled)
-                else:
-                    mw._on_auto_summon_toggled(enabled)
+                    mw.chk_auto_summon.blockSignals(False)
+                mw._on_auto_summon_toggled(enabled)
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_auto_hero":
                 enabled = bool(data.get("enabled", True))
                 if hasattr(mw, "chk_auto_hero_ability"):
+                    mw.chk_auto_hero_ability.blockSignals(True)
                     mw.chk_auto_hero_ability.setChecked(enabled)
-                else:
-                    mw._on_auto_hero_ability_toggled(enabled)
+                    mw.chk_auto_hero_ability.blockSignals(False)
+                mw._on_auto_hero_ability_toggled(enabled)
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_auto_spell":
                 enabled = bool(data.get("enabled", True))
                 if hasattr(mw, "chk_auto_battle_spell"):
+                    mw.chk_auto_battle_spell.blockSignals(True)
                     mw.chk_auto_battle_spell.setChecked(enabled)
-                else:
-                    mw._on_auto_battle_spell_toggled(enabled)
+                    mw.chk_auto_battle_spell.blockSignals(False)
+                mw._on_auto_battle_spell_toggled(enabled)
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_auto_upgrade":
                 cfg.auto_upgrade_enabled = bool(data.get("enabled", True))
                 mw.persist_settings()
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_auto_modifier":
                 cfg.auto_modifier_enabled = bool(data.get("enabled", True))
                 mw.persist_settings()
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_event_barrel":
                 cfg.event_barrel_enabled = bool(data.get("enabled", True))
                 mw.persist_settings()
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_combat_tuning":
                 if "autoUpgradeMaxLevel" in data:
@@ -360,8 +418,18 @@ class HybridBridge(QObject):
                     cfg.upgrade_mana_reserve = max(0, min(2000, int(data["upgradeManaReserve"])))
                 if "upgradePriority" in data:
                     prio = str(data["upgradePriority"]).strip().lower()
-                    if prio in ("dps_first", "cheapest", "even"):
+                    if prio in ("dps_only", "selected_slots", "dps_first", "cheapest", "even"):
                         cfg.upgrade_priority = prio
+                if "upgradeSlots" in data and isinstance(data["upgradeSlots"], list):
+                    cleaned_slots: list[int] = []
+                    for item in data["upgradeSlots"]:
+                        try:
+                            si = int(item)
+                            if 0 <= si < 5 and si not in cleaned_slots:
+                                cleaned_slots.append(si)
+                        except (TypeError, ValueError):
+                            continue
+                    cfg.upgrade_slots = sorted(cleaned_slots)
                 if "heroMinCooldownSec" in data:
                     val = max(3.0, min(60.0, float(data["heroMinCooldownSec"])))
                     cfg.hero_min_cooldown_sec = val
@@ -395,11 +463,32 @@ class HybridBridge(QObject):
                 mw.update_deck_archetype(arch_code)
                 mw.persist_settings()
                 self.push_feed_event(f"Профиль колоды: {arch_ru}", f"Код: {arch_code}", "system")
+                self.emit_snapshot(include_config=False)
+
+            elif action == "auto_detect_deck":
+                from ai.archetypes import ArchetypeEngine
+
+                state_cur = getattr(mw, "latest_game_state", None)
+                detected_slugs = ArchetypeEngine.detect_live_deck(state_cur)
+                if detected_slugs:
+                    cfg.deck_units = detected_slugs
+                mw.update_deck_archetype("AUTO")
+                mw.persist_settings()
+                det_enum = ArchetypeEngine().detect_archetype(state_cur, override="AUTO")
+                det_ru = _ARCHETYPE_TO_RU.get(det_enum.value, "Авто") if detected_slugs else "Авто"
+                self.push_feed_event(f"Авто-определение колоды: {det_ru}", ", ".join(detected_slugs), "system")
+                self.toastMessage.emit(
+                    f"Колода определена: {det_ru} ({len(detected_slugs)} карт)"
+                    if detected_slugs
+                    else "Режим Авто включён (ожидание карт в памяти)"
+                )
+                self.emit_snapshot(include_config=True)
 
             elif action == "set_esp_enabled":
                 cfg.in_game_overlay_enabled = bool(data.get("enabled", True))
                 mw.update_in_game_overlay()
                 mw.persist_settings()
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_esp_layers":
                 layers = data.get("layers")
@@ -428,8 +517,30 @@ class HybridBridge(QObject):
                     cfg.in_game_overlay_armor_shred = bool(
                         layers.get("armorShred", cfg.in_game_overlay_armor_shred)
                     )
+                    cfg.in_game_overlay_boss_threat = bool(
+                        layers.get("bossThreat", getattr(cfg, "in_game_overlay_boss_threat", True))
+                    )
+                    cfg.in_game_overlay_ability_rings = bool(
+                        layers.get("abilityRings", getattr(cfg, "in_game_overlay_ability_rings", True))
+                    )
+                    cfg.in_game_overlay_dps_mvp = bool(
+                        layers.get("dpsMvp", getattr(cfg, "in_game_overlay_dps_mvp", True))
+                    )
+                    cfg.in_game_overlay_mana_progress = bool(
+                        layers.get("manaProgress", getattr(cfg, "in_game_overlay_mana_progress", True))
+                    )
+                    cfg.in_game_overlay_board_pressure = bool(
+                        layers.get("boardPressure", getattr(cfg, "in_game_overlay_board_pressure", True))
+                    )
+                    cfg.in_game_overlay_opponent_hud = bool(
+                        layers.get("opponentHud", getattr(cfg, "in_game_overlay_opponent_hud", True))
+                    )
+                    cfg.in_game_overlay_synergy_links = bool(
+                        layers.get("synergyLinks", getattr(cfg, "in_game_overlay_synergy_links", True))
+                    )
                     mw.update_in_game_overlay()
                     mw.persist_settings()
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_esp_style":
                 if "lineWidth" in data:
@@ -438,17 +549,21 @@ class HybridBridge(QObject):
                     cfg.in_game_overlay_opacity = max(0.1, min(1.0, float(data["opacity"]) / 100.0))
                 mw.update_in_game_overlay()
                 mw.persist_settings()
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_mini_hud":
                 visible = bool(data.get("visible", False))
                 mw._toggle_mini_hud(visible)
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_farm_running":
                 running = bool(data.get("running", False))
                 if hasattr(mw, "chk_auto_farm"):
+                    mw.chk_auto_farm.blockSignals(True)
                     mw.chk_auto_farm.setChecked(running)
-                else:
-                    mw._on_auto_farm_toggled(running)
+                    mw.chk_auto_farm.blockSignals(False)
+                mw._on_auto_farm_toggled(running)
+                self.emit_snapshot(include_config=False)
 
             elif action == "set_farm_mode":
                 mode_code = _WEB_TO_FARM.get(str(data.get("farmMode", "coop_ch6")), "COOP_CHAPTER_6")
@@ -694,6 +809,29 @@ class HybridBridge(QObject):
         if handle is not None and hasattr(handle, "startSystemMove"):
             handle.startSystemMove()
 
+    def _build_farm_stats_payload(self, farm: Any, current_wave: int, elapsed_sec: int) -> Dict[str, Any]:
+        raw = farm.get_stats(current_wave=current_wave) if (farm is not None and hasattr(farm, "get_stats")) else None
+        if isinstance(raw, dict):
+            return {
+                "battles": int(raw.get("battles", 0) or 0),
+                "wins": int(raw.get("wins", 0) or 0),
+                "gold": int(raw.get("gold", 0) or 0),
+                "avgWave": float(raw.get("avgWave", 0.0) or 0.0),
+                "wavesCleared": int(raw.get("wavesCleared", 0) or 0),
+                "endlessMin": float(raw.get("endlessMin", 0.0) or 0.0),
+                "elapsedMin": int(raw.get("elapsedMin", elapsed_sec // 60) or 0),
+            }
+        endless_sec = float(getattr(farm, "endless_time_sec", 0.0) or 0.0) if farm else 0.0
+        return {
+            "battles": int(getattr(farm, "matches_played", 0) or 0) if farm else 0,
+            "wins": int(getattr(farm, "matches_won", 0) or 0) if farm else 0,
+            "gold": 0,
+            "avgWave": float(current_wave),
+            "wavesCleared": int(getattr(farm, "total_waves_cleared", 0) or 0) if farm else 0,
+            "endlessMin": round(endless_sec / 60.0, 1),
+            "elapsedMin": elapsed_sec // 60,
+        }
+
     def build_snapshot(self, include_config: bool = False) -> Dict[str, Any]:
         mw = self._mw
         cfg = mw.config
@@ -768,7 +906,9 @@ class HybridBridge(QObject):
                         }
                     )
                 else:
-                    u_kind, u_name = _map_unit(getattr(c, "unit_type", ""))
+                    raw_unit_text = str(getattr(c, "unit_type", "") or "").strip().lower()
+                    raw_slug = "herodragon" if "dragon" in raw_unit_text else unit_slug(raw_unit_text)
+                    u_kind, u_name = _map_unit(raw_unit_text)
                     dps_val = int(round(float(pawn_damage.get(coord, 0) or 0)))
                     total_board_dps += dps_val
                     stacks_val = int(pawn_stacks.get(coord, getattr(c, "stacks", 0)) or 0)
@@ -778,6 +918,7 @@ class HybridBridge(QObject):
                         "row": r,
                         "col": col,
                         "unit": u_kind,
+                        "slug": raw_slug or u_kind,
                         "name": u_name,
                         "rank": rank_val,
                         "dps": dps_val,
@@ -793,11 +934,14 @@ class HybridBridge(QObject):
         if damage_rate is not None and float(damage_rate) > 0:
             total_board_dps = int(round(float(damage_rate)))
 
-        # Map ShadowAI recommendation & ESP arrows
+        # Map ShadowAI recommendation & ESP arrows (deduplicated symmetric pairs, max 2)
         exp = getattr(mw, "_last_explanation", None)
         recs = list(getattr(mw, "_last_recommendations", []) or [])
         arrows_out: List[Dict[str, Any]] = []
-        for idx, rec_obj in enumerate(recs[:4]):
+        seen_arrow_pairs: set[frozenset[str]] = set()
+        for idx, rec_obj in enumerate(recs[:6]):
+            if len(arrows_out) >= 2:
+                break
             src = getattr(rec_obj, "from_cell", None) or getattr(rec_obj, "source_cell", None)
             dst = getattr(rec_obj, "to_cell", None) or getattr(rec_obj, "target_cell", None)
             if not (src and dst):
@@ -805,17 +949,24 @@ class HybridBridge(QObject):
                 found = _COORD_RE.findall(desc)
                 if len(found) >= 2:
                     src, dst = found[0].upper(), found[1].upper()
-            if src and dst and src != dst:
-                from_c = cells_by_coord.get(str(src).upper())
-                arrows_out.append(
-                    {
-                        "id": f"py-arr-{idx}",
-                        "from": str(src).upper(),
-                        "to": str(dst).upper(),
-                        "kind": _arrow_kind(getattr(from_c, "unit_type", "") if from_c else ""),
-                        "label": str(getattr(rec_obj, "reason", "") or f"{src} → {dst}")[:60],
-                    }
-                )
+            if src and dst:
+                src_u = str(src).strip().upper()
+                dst_u = str(dst).strip().upper()
+                if src_u != dst_u:
+                    pair_id = frozenset((src_u, dst_u))
+                    if pair_id in seen_arrow_pairs:
+                        continue
+                    seen_arrow_pairs.add(pair_id)
+                    from_c = cells_by_coord.get(src_u)
+                    arrows_out.append(
+                        {
+                            "id": f"py-arr-{idx}",
+                            "from": src_u,
+                            "to": dst_u,
+                            "kind": _arrow_kind(getattr(from_c, "unit_type", "") if from_c else ""),
+                            "label": str(getattr(rec_obj, "reason", "") or f"{src_u} → {dst_u}")[:60],
+                        }
+                    )
 
         best_title = "Ожидание состояния"
         conf_pct = 0
@@ -874,6 +1025,28 @@ class HybridBridge(QObject):
         auto_ctrl = getattr(mw, "auto_controller", None)
         farm = getattr(mw, "auto_farm", None)
 
+        from ai.archetypes import ArchetypeEngine
+
+        live_deck_slugs = ArchetypeEngine.detect_live_deck(state)
+        if not live_deck_slugs:
+            live_deck_slugs = [
+                unit_slug(str(u))
+                for u in (getattr(cfg, "deck_units", []) or [])
+                if u and unit_slug(str(u)) not in ("", "empty", "unknown", "none")
+            ][:5]
+        detected_deck_out = [
+            {"slug": s, "name": _map_unit(s)[1]} for s in live_deck_slugs
+        ]
+        detected_arch_ru = ""
+        if state is not None and live_deck_slugs:
+            det_arch = ArchetypeEngine().detect_archetype(state, override="AUTO")
+            detected_arch_ru = _ARCHETYPE_TO_RU.get(det_arch.value, "Универсал")
+        boss_armor_shred = (
+            max(0, int(round(float(getattr(state, "boss_armor_broken_pct", 0.0) or 0.0))))
+            if state is not None
+            else 0
+        )
+
         snap: Dict[str, Any] = {
             "isDesktop": True,
             "windowMaximized": bool(mw.isMaximized()),
@@ -881,8 +1054,12 @@ class HybridBridge(QObject):
             "sessionState": session_state,
             "scenario": scenario,
             "mergeMode": merge_mode_str,
+            "detectedDeck": detected_deck_out,
+            "detectedArchetype": detected_arch_ru,
+            "bossArmorShred": boss_armor_shred,
             "wave": wave_val,
             "waveTimerSec": _parse_timer_seconds(getattr(state, "time_left", "") if state else ""),
+            "upcomingBoss": str(getattr(state, "upcoming_boss", "") or "") if state else "",
             "mana": int(getattr(state, "mana", 0) or 0) if state else 0,
             "summonCost": int(getattr(state, "summon_cost", 10) or 10) if state else 10,
             "threatPct": danger_pct,
@@ -926,13 +1103,7 @@ class HybridBridge(QObject):
                 "dbErrors": 0,
             },
             "farmRunning": bool(farm and getattr(farm, "enabled", False)),
-            "farmStats": {
-                "battles": int(getattr(farm, "matches_played", 0) or 0) if farm else 0,
-                "wins": int(getattr(farm, "matches_won", 0) or 0) if farm else 0,
-                "gold": 0,
-                "avgWave": float(wave_val),
-                "elapsedMin": elapsed_sec // 60,
-            },
+            "farmStats": self._build_farm_stats_payload(farm, int(wave_val), elapsed_sec),
         }
 
         if include_config:
@@ -987,7 +1158,11 @@ class HybridBridge(QObject):
                     "eventBarrel": bool(getattr(cfg, "event_barrel_enabled", True)),
                     "autoUpgradeMaxLevel": int(getattr(cfg, "auto_upgrade_max_level", 5) or 5),
                     "upgradeManaReserve": int(getattr(cfg, "upgrade_mana_reserve", 0) or 0),
-                    "upgradePriority": str(getattr(cfg, "upgrade_priority", "dps_first") or "dps_first"),
+                    "upgradePriority": str(getattr(cfg, "upgrade_priority", "dps_only") or "dps_only"),
+                    "upgradeSlots": [
+                        int(s) for s in (getattr(cfg, "upgrade_slots", []) or [])
+                        if isinstance(s, int) and 0 <= s < 5
+                    ],
                     "heroMinCooldownSec": round(float(getattr(cfg, "hero_min_cooldown_sec", 15.0) or 15.0), 1),
                     "heroTriggerMode": str(getattr(cfg, "hero_trigger_mode", "always") or "always"),
                     "spellThreatThreshold": int(getattr(cfg, "spell_threat_threshold_pct", 0) or 0),
@@ -1005,6 +1180,13 @@ class HybridBridge(QObject):
                         "dodgeHelper": bool(getattr(cfg, "in_game_overlay_dodge_helper", True)),
                         "stacks": bool(getattr(cfg, "in_game_overlay_stacks_enabled", True)),
                         "armorShred": bool(getattr(cfg, "in_game_overlay_armor_shred", True)),
+                        "bossThreat": bool(getattr(cfg, "in_game_overlay_boss_threat", True)),
+                        "abilityRings": bool(getattr(cfg, "in_game_overlay_ability_rings", True)),
+                        "dpsMvp": bool(getattr(cfg, "in_game_overlay_dps_mvp", True)),
+                        "manaProgress": bool(getattr(cfg, "in_game_overlay_mana_progress", True)),
+                        "boardPressure": bool(getattr(cfg, "in_game_overlay_board_pressure", True)),
+                        "opponentHud": bool(getattr(cfg, "in_game_overlay_opponent_hud", True)),
+                        "synergyLinks": bool(getattr(cfg, "in_game_overlay_synergy_links", True)),
                     },
                     "espLineWidth": float(getattr(cfg, "in_game_overlay_line_width", 3)),
                     "espOpacity": int(round(float(getattr(cfg, "in_game_overlay_opacity", 0.85)) * 100)),

@@ -254,7 +254,8 @@ class AssistantConfig:
     auto_upgrade_enabled: bool = True
     auto_upgrade_max_level: int = 5
     upgrade_mana_reserve: int = 0
-    upgrade_priority: str = "dps_first"
+    upgrade_priority: str = "dps_only"
+    upgrade_slots: list[int] = field(default_factory=list)
     auto_modifier_enabled: bool = True
     event_barrel_enabled: bool = True
     event_barrel_cooldown_sec: float = 4.0
@@ -316,6 +317,13 @@ class AssistantConfig:
     in_game_overlay_dodge_helper: bool = True
     in_game_overlay_stacks_enabled: bool = True
     in_game_overlay_armor_shred: bool = True
+    in_game_overlay_boss_threat: bool = True
+    in_game_overlay_ability_rings: bool = True
+    in_game_overlay_dps_mvp: bool = True
+    in_game_overlay_mana_progress: bool = True
+    in_game_overlay_board_pressure: bool = True
+    in_game_overlay_opponent_hud: bool = True
+    in_game_overlay_synergy_links: bool = True
     in_game_overlay_line_width: int = 3
     in_game_overlay_opacity: float = 0.85
     capture_fps: int = 60
@@ -626,6 +634,18 @@ class AssistantConfig:
         else:
             data["deck_units"] = []
 
+        slots_raw = data.get("upgrade_slots", [])
+        clean_slots: list[int] = []
+        if isinstance(slots_raw, (list, tuple)):
+            for item in slots_raw:
+                try:
+                    idx = int(item)
+                    if 0 <= idx < 5 and idx not in clean_slots:
+                        clean_slots.append(idx)
+                except (TypeError, ValueError):
+                    continue
+        data["upgrade_slots"] = sorted(clean_slots)
+
         proc_raw = data.get("target_process_names", ["winrr"])
         if isinstance(proc_raw, (list, tuple)):
             cleaned_procs = [str(p).strip().lower() for p in proc_raw if isinstance(p, str) and str(p).strip()]
@@ -638,7 +658,7 @@ class AssistantConfig:
             ("auto_farm_mode", "COOP_CHAPTER_6"),
             ("deck_archetype", "AUTO"),
             ("hero_trigger_mode", "always"),
-            ("upgrade_priority", "dps_first"),
+            ("upgrade_priority", "dps_only"),
             ("target_window_title", "Rush Royale"),
             ("background_video_path", "assets/video/background_loop.mp4"),
             ("hotkey_auto_merge", "F9"),

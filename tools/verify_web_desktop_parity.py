@@ -172,6 +172,7 @@ def run_desktop_probe() -> dict:
     cfg.capture_source = CaptureSource.REAL_GAME
     cfg.use_hybrid_ui = True
     cfg.save_on_close = False
+    cfg.gui_settings = {}
 
     mw = MainWindow(cfg)
     assert getattr(mw, "hybrid_shell", None) is not None, "HybridWebShell missing"

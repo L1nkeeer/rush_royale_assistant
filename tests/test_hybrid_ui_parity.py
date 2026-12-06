@@ -192,7 +192,7 @@ def _make_stub_main_window(tmp_path: Path):
         recorder=recorder,
         auto_controller=auto_ctrl,
         auto_farm=auto_farm,
-        in_game_overlay=SimpleNamespace(set_target_hwnd=lambda h: None),
+        in_game_overlay=SimpleNamespace(set_target_hwnd=lambda h: None, set_session_active=lambda a: None),
         preview_widget=SimpleNamespace(set_debug_overlay=lambda v: None),
         telegram_bot=SimpleNamespace(is_configured=False),
         db=_FakeDb(),
@@ -222,7 +222,8 @@ def _make_stub_main_window(tmp_path: Path):
         _update_real_game_pipeline_state=lambda: mw._calls.append("pipeline"),
         _start_recording=lambda: setattr(recorder, "is_running", True),
         _pause_recording=lambda: setattr(recorder, "is_paused", True),
-        _begin_recording=lambda: setattr(recorder, "is_paused", False),
+        _resume_recording=lambda: (setattr(recorder, "is_paused", False), mw._calls.append("resume")),
+        _begin_recording=lambda: (setattr(recorder, "is_paused", False), mw._calls.append("begin")),
         _stop_recording=lambda: (setattr(recorder, "is_running", False), setattr(recorder, "is_paused", False)),
         _execute_single_merge_now=lambda: mw._calls.append("merge_now"),
         _execute_single_summon_now=lambda: mw._calls.append("summon_now"),
@@ -436,6 +437,7 @@ def test_bridge_live_gamestate_board_and_arrows_serialization(tmp_path):
     cells = {c["coord"]: c for c in snap["board"]}
     assert len(cells) == 15
     assert cells["A1"]["unit"] == "cultist"
+    assert cells["A1"]["slug"] == "cultist"
     assert cells["A1"]["rank"] == 4
     assert cells["A1"]["dps"] == 310000
     assert cells["A1"]["stacks"] == 12
@@ -479,3 +481,157 @@ def test_bridge_live_gamestate_board_and_arrows_serialization(tmp_path):
     assert snap2["eventBarrelFullDelaySec"] == 2.5
     assert snap2["summonCooldownSec"] == 1.4
     assert snap2["minConfidencePct"] == 75
+
+    bridge.dispatchCommand(
+        "set_combat_tuning",
+        json.dumps({"upgradePriority": "selected_slots", "upgradeSlots": [0, 3]}),
+    )
+    snap3 = bridge.build_snapshot(include_config=True)
+    assert snap3["upgradePriority"] == "selected_slots"
+    assert snap3["upgradeSlots"] == [0, 3]
+
+
+def test_bridge_set_farm_running_starts_even_when_checkbox_already_checked(tmp_path):
+    mw = _make_stub_main_window(tmp_path)
+    farm_calls = []
+
+    class _FakeCheck:
+        def __init__(self):
+            self._checked = True
+            self._blocked = False
+
+        def isChecked(self):
+            return self._checked
+
+        def blockSignals(self, block):
+            self._blocked = bool(block)
+
+        def setChecked(self, val):
+            changed = self._checked != bool(val)
+            self._checked = bool(val)
+            if changed and not self._blocked:
+                mw._on_auto_farm_toggled(self._checked)
+
+    def _on_farm(val):
+        farm_calls.append(bool(val))
+        mw.config.auto_farm_enabled = bool(val)
+        mw.auto_farm.enabled = bool(val)
+
+    mw.chk_auto_farm = _FakeCheck()
+    mw._on_auto_farm_toggled = _on_farm
+    bridge = HybridBridge(mw)  # type: ignore[arg-type]
+
+    bridge.dispatchCommand("set_farm_running", '{"running": true}')
+    assert farm_calls == [True]
+    assert mw.auto_farm.enabled is True
+    assert bridge.build_snapshot()["farmRunning"] is True
+
+
+def test_bridge_set_session_state_pause_then_running_resumes_not_begin(tmp_path):
+    mw = _make_stub_main_window(tmp_path)
+    mw.recorder.is_running = True
+    mw.recorder.is_paused = False
+    bridge = HybridBridge(mw)  # type: ignore[arg-type]
+
+    bridge.dispatchCommand("set_session_state", '{"sessionState": "paused"}')
+    assert mw.recorder.is_paused is True
+    assert bridge.build_snapshot()["sessionState"] == "paused"
+
+    mw._calls.clear()
+    bridge.dispatchCommand("set_session_state", '{"sessionState": "running"}')
+    assert "resume" in mw._calls
+    assert "begin" not in mw._calls
+    assert mw.recorder.is_paused is False
+    assert bridge.build_snapshot()["sessionState"] == "running"
+
+
+def test_match_session_service_resume_clears_paused_even_on_state_drift():
+    from game.match_session import MatchSessionService, MatchSessionState
+
+    rec = SimpleNamespace(is_running=True, is_paused=True)
+    rec.pause_recording = lambda: setattr(rec, "is_paused", True)
+    rec.resume_recording = lambda: setattr(rec, "is_paused", False)
+
+    svc = MatchSessionService(
+        recorder=rec,  # type: ignore[arg-type]
+        database=SimpleNamespace(),  # type: ignore[arg-type]
+        learning_engine=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+    svc.session_state = MatchSessionState.RECORDING  # simulated drift while recorder is paused
+    svc.resume_match()
+    assert rec.is_paused is False
+    assert svc.session_state == MatchSessionState.RECORDING
+
+    svc.pause_match()
+    assert rec.is_paused is True
+    assert svc.session_state == MatchSessionState.PAUSED
+
+
+def test_main_window_auto_farm_toggled_resumes_paused_recorder(tmp_path):
+    from ui.main_window import MainWindow
+
+    calls = []
+    rec = SimpleNamespace(is_running=True, is_paused=True)
+    farm_starts = []
+    mw = SimpleNamespace(
+        config=SimpleNamespace(auto_farm_enabled=False, auto_farm_max_matches=0, save_on_close=False),
+        recorder=rec,
+        auto_controller=SimpleNamespace(clear_stop_latch=lambda: calls.append("clear_latch")),
+        auto_farm=SimpleNamespace(start=lambda max_matches=0: farm_starts.append(max_matches), stop=lambda: None),
+        farm_timer=SimpleNamespace(isActive=lambda: False, start=lambda: calls.append("timer_start"), stop=lambda: None),
+        _resume_recording=lambda: (setattr(rec, "is_paused", False), calls.append("resume")),
+        _start_recording=lambda: calls.append("start"),
+    )
+    MainWindow._on_auto_farm_toggled(mw, True)
+    assert "clear_latch" in calls
+    assert "resume" in calls
+    assert "start" not in calls
+    assert farm_starts == [0]
+    assert rec.is_paused is False
+
+
+def test_bridge_dedup_arrows_clock_dragon_labels_and_auto_deck_detection(tmp_path):
+    mw = _make_stub_main_window(tmp_path)
+    bridge = HybridBridge(mw)  # type: ignore[arg-type]
+
+    board = Board()
+    board.set_cell(10, "Witch", rank=2, confidence=0.98)       # C1
+    board.set_cell(12, "Witch", rank=2, confidence=0.98)       # C3
+    board.set_cell(11, "HeroDragon", rank=1, confidence=0.99)  # C2
+    board.set_cell(13, "Clock", rank=3, confidence=0.99)       # C4
+
+    gs = GameState(
+        game_screen_state="IN_MATCH",
+        board=board,
+        hand_units=["Cultist", "Dryad", "Harlequin", "Clock", "Witch"],
+        mana=500,
+        summon_cost=100,
+        boss_armor_broken_pct=0.0,
+    )
+    mw.recorder.is_running = True
+    mw.latest_game_state = gs
+    # Symmetric duplicate recs C1->C3 and C3->C1
+    mw._last_recommendations = [
+        SimpleNamespace(from_cell="C1", to_cell="C3", reason="Слить C1 -> C3"),
+        SimpleNamespace(from_cell="C3", to_cell="C1", reason="Слить C3 -> C1"),
+    ]
+
+    snap = bridge.build_snapshot(include_config=False)
+    assert len(snap["arrows"]) == 1
+    assert snap["arrows"][0]["from"] == "C1"
+    assert snap["arrows"][0]["to"] == "C3"
+
+    cells = {c["coord"]: c for c in snap["board"]}
+    assert cells["C2"]["slug"] == "herodragon"
+    assert cells["C2"]["name"] == "Дракончик"
+    assert cells["C4"]["slug"] == "clock"
+    assert cells["C4"]["name"] == "Часы Власти"
+
+    assert [c["slug"] for c in snap["detectedDeck"]] == ["cultist", "dryad", "harlequin", "clock", "witch"]
+    assert snap["detectedArchetype"] == "Культист"
+    assert snap["bossArmorShred"] == 0
+
+    bridge.dispatchCommand("auto_detect_deck", "{}")
+    assert mw.config.deck_archetype == "AUTO"
+    assert mw.config.deck_units == ["cultist", "dryad", "harlequin", "clock", "witch"]
+

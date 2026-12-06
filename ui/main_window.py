@@ -2205,7 +2205,7 @@ class MainWindow(QMainWindow):
 
         self.chk_auto_farm = ToggleSwitch("Авто-вход в бой (фарм)")
         self.chk_auto_farm.setObjectName("chk_auto_farm")
-        self.chk_auto_farm.setChecked(bool(getattr(self.config, "auto_farm_enabled", False)))
+        self.chk_auto_farm.setChecked(False)
         self.chk_auto_farm.setToolTip(
             "Автоматический цикл боёв: в лобби нажимает «В бой», проводит матч и выходит из экрана наград"
         )
@@ -2846,16 +2846,31 @@ class MainWindow(QMainWindow):
             self.preview_widget.clear_frame()
         self._refresh_observation_statistics()
 
+    def _resume_recording(self) -> None:
+        """Resumes a paused recording session and restores live overlay visibility."""
+        try:
+            self.session_service.resume_match()
+            self.btn_pause.setText("PAUSE")
+            self.btn_gv_pause.setText("PAUSE")
+            self._update_real_game_pipeline_state()
+            if hasattr(self, "in_game_overlay"):
+                self.in_game_overlay.set_session_active(True)
+                self.update_in_game_overlay()
+            self._sync_preview_timer()
+        except Exception as e:
+            logger.error(f"Error resuming recording: {e}", exc_info=True)
+            self._show_recording_error("Resume", str(e), "CONTINUES")
+
     def _pause_recording(self) -> None:
         try:
             if self.recorder.is_paused:
-                self.session_service.resume_match()
-                self.btn_pause.setText("PAUSE")
-                self.btn_gv_pause.setText("PAUSE")
-            else:
-                self.session_service.pause_match()
-                self.btn_pause.setText("RESUME")
-                self.btn_gv_pause.setText("RESUME")
+                self._resume_recording()
+                return
+            self.session_service.pause_match()
+            self.btn_pause.setText("RESUME")
+            self.btn_gv_pause.setText("RESUME")
+            if hasattr(self, "in_game_overlay"):
+                self.in_game_overlay.set_session_active(False)
             self._update_real_game_pipeline_state()
         except Exception as e:
             logger.error(f"Error toggling recording pause: {e}", exc_info=True)
@@ -2927,10 +2942,24 @@ class MainWindow(QMainWindow):
             if self.video_bg is not None and bool(getattr(self.config, "background_video", True)):
                 self.video_bg.set_active(True)
 
-            # Requirement 17: Show RECORDING COMPLETE dialog.  During a close
-            # the main window is already hidden behind the shutdown splash;
-            # a modal box there would cover the splash and keep the app alive.
-            if self._shutdown_thread is None and self.isVisible():
+            # Requirement 17: Show RECORDING COMPLETE dialog only in legacy non-hybrid mode.
+            # In Hybrid UI, push a non-blocking toast + feed entry so it never interrupts play.
+            bridge = getattr(self, "_hybrid_bridge", None)
+            if getattr(self, "_hybrid_shell", None) is not None and bridge is not None:
+                actions_n = int(summary.get("actions", 0) or 0)
+                dur_txt = str(summary.get("duration", "00:00"))
+                states_n = int(summary.get("states", 0) or 0)
+                try:
+                    bridge.push_feed_event(
+                        f"Матч сохранён ({dur_txt})",
+                        f"Действий: {actions_n}, состояний: {states_n}",
+                        "system",
+                    )
+                    bridge.toastMessage.emit(f"Запись завершена: {actions_n} действ., {dur_txt}")
+                    bridge.emit_snapshot(include_config=False)
+                except Exception:
+                    pass
+            elif self._shutdown_thread is None and self.isVisible():
                 QMessageBox.information(
                     self,
                     "RECORDING COMPLETE",
@@ -4129,6 +4158,70 @@ class MainWindow(QMainWindow):
                 except Exception:
                     logger.debug("Modifier advisor failed", exc_info=True)
 
+            # Priority -0.5: Emergency Boss-Strike Dodge (Warlock meteor / Assassin strike / Curse)
+            if (
+                not action_executed
+                and bool(getattr(self.config, "in_game_overlay_dodge_helper", True))
+                and getattr(self.latest_game_state, "targeted_cells", None)
+            ):
+                try:
+                    from game.combat_tracker import find_emergency_dodge_move
+                    from ai.recommendation_engine import ActionRecommendation
+
+                    dodge = find_emergency_dodge_move(self.latest_game_state)
+                    if dodge:
+                        d_src, d_tgt, d_kind, d_reason = dodge
+                        c_src = (
+                            self.latest_game_state.board.get_cell_by_label(d_src)
+                            if getattr(self.latest_game_state, "board", None)
+                            else None
+                        )
+                        dodge_rec = ActionRecommendation(
+                            rank_order=0,
+                            action_type=PlayerActionType.MERGE,
+                            unit_type=str(getattr(c_src, "unit_type", "") or ""),
+                            source_cell=d_src,
+                            target_cell=d_tgt,
+                            rank=int(getattr(c_src, "rank", 1) or 1),
+                            reason=d_reason,
+                            why_points=[d_reason],
+                            confidence_pct=99,
+                            confidence_state=None,
+                            merge_kind=d_kind,
+                        )
+                        ok_dodge, _why_dodge = self.auto_controller.can_merge(
+                            state=self.latest_game_state,
+                            recommendation=dodge_rec,
+                            target_hwnd=target_hwnd,
+                            ignore_cooldown=True,
+                            ignore_stability=True,
+                        )
+                        if ok_dodge:
+                            if hasattr(self, "in_game_overlay"):
+                                self.in_game_overlay.update_tactical(
+                                    recommendation=dodge_rec,
+                                    state=self.latest_game_state,
+                                    calib=calib,
+                                    target_hwnd=target_hwnd,
+                                    viewport_offset=viewport_offset,
+                                )
+                            if hasattr(self, "preview_widget"):
+                                self.preview_widget.set_active_recommendation(dodge_rec)
+                            merged = self.auto_controller.execute_merge_async(
+                                source_cell=d_src,
+                                target_cell=d_tgt,
+                                target_hwnd=target_hwnd,
+                                calib=calib,
+                                viewport_offset=viewport_offset,
+                            )
+                            if merged:
+                                logger.info("Auto-Controller executing EMERGENCY DODGE: %s -> %s (%s)", d_src, d_tgt, d_reason)
+                                self.last_event_text = f"Уворот {d_src} -> {d_tgt}!"
+                                self.lbl_obs_last_event.setText(f"Уворот {d_src}->{d_tgt}")
+                                return
+                except Exception:
+                    logger.debug("Emergency dodge step failed", exc_info=True)
+
             # Priority 0: abilities.  They are independent of merging, so a
             # ready hero/spell fires even while the board is being merged.  One
             # click per tick because `is_executing` is shared with merge and
@@ -4622,7 +4715,8 @@ class MainWindow(QMainWindow):
                         locked_until=locked_map,
                         max_level=int(getattr(self.config, "auto_upgrade_max_level", 5) or 5),
                         mana_reserve=int(getattr(self.config, "upgrade_mana_reserve", 0) or 0),
-                        priority=str(getattr(self.config, "upgrade_priority", "dps_first") or "dps_first"),
+                        priority=str(getattr(self.config, "upgrade_priority", "dps_only") or "dps_only"),
+                        allowed_slots=getattr(self.config, "upgrade_slots", None),
                     )
                     if upg_pick is not None:
                         slot_idx, slot_slug, slot_cost = upg_pick
@@ -5090,8 +5184,19 @@ class MainWindow(QMainWindow):
                 if hasattr(self, "farm_timer") and not self.farm_timer.isActive():
                     self.farm_timer.start()
                 # Ensure the recorder and vision pipeline are running so AutoFarm sees the screen
-                if hasattr(self, "recorder") and not self.recorder.is_running:
-                    self._start_recording()
+                if hasattr(self, "recorder"):
+                    if self.recorder.is_paused:
+                        self._resume_recording()
+                    elif not self.recorder.is_running:
+                        cap = getattr(self.recorder, "capture", None)
+                        if (
+                            not getattr(self.config, "is_mock", False)
+                            and cap is not None
+                            and not getattr(cap, "target_hwnd", 0)
+                            and hasattr(cap, "auto_bind_game_window")
+                        ):
+                            cap.auto_bind_game_window()
+                        self._start_recording()
             else:
                 self.auto_farm.stop()
                 if hasattr(self, "farm_timer") and self.farm_timer.isActive():
@@ -5341,29 +5446,17 @@ class MainWindow(QMainWindow):
                 self.lbl_locked.setText(f"[ACTIVE] Auto-Merge Emulation (ESC / {emg_key} to stop)")
                 self.lbl_locked.setStyleSheet("color: #FF7B60; font-weight: 700;")
 
-            # Automatically start recorder pipeline in memory mode without requiring START or video
-            if hasattr(self, "recorder") and not self.recorder.is_running:
+            # Automatically start or resume recorder pipeline so AUTO mode has live board data
+            if hasattr(self, "recorder"):
                 try:
-                    if hasattr(self.recorder.capture, "auto_bind_game_window"):
-                        self.recorder.capture.auto_bind_game_window()
-                    self._begin_recording()
+                    if self.recorder.is_paused:
+                        self._resume_recording()
+                    elif not self.recorder.is_running:
+                        if hasattr(self.recorder.capture, "auto_bind_game_window") and not getattr(self.recorder.capture, "target_hwnd", 0):
+                            self.recorder.capture.auto_bind_game_window()
+                        self._start_recording()
                 except Exception as exc:
                     logger.warning(f"Could not auto-start recorder on AUTO mode toggle: {exc}")
-
-            # Automatically start continuous auto-farm cycle if enabled in config
-            if (
-                hasattr(self, "auto_farm")
-                and not self.auto_farm.enabled
-                and bool(getattr(self.config, "auto_farm_enabled", True))
-            ):
-                max_matches = getattr(self.config, "auto_farm_max_matches", 0)
-                if hasattr(self, "spin_farm_max_matches"):
-                    max_matches = self.spin_farm_max_matches.value()
-                self.auto_farm.start(max_matches=max_matches)
-                if hasattr(self, "chk_auto_farm"):
-                    self.chk_auto_farm.blockSignals(True)
-                    self.chk_auto_farm.setChecked(True)
-                    self.chk_auto_farm.blockSignals(False)
         elif mode == MergeMode.SEMI_AUTO:
             if hasattr(self, "preview_widget"):
                 self.preview_widget.set_auto_mode_active(False)
@@ -5560,6 +5653,7 @@ class MainWindow(QMainWindow):
     @pyqtSlot()
     def _emergency_stop_auto_merge(self) -> None:
         """Instantly aborts auto-merge, releases mouse, and sets mode to MANUAL."""
+        logger.warning("Emergency stop triggered via UI/hotkey")
         if hasattr(self, "auto_farm"):
             self._on_panic_stop_farm()
         if hasattr(self, "auto_controller"):
@@ -5683,6 +5777,15 @@ class MainWindow(QMainWindow):
             if not bool(getattr(self.config, "in_game_overlay_enabled", True)):
                 self.in_game_overlay.hide()
             else:
+                target_hwnd = self._get_target_hwnd()
+                if target_hwnd:
+                    self.in_game_overlay.set_target_hwnd(target_hwnd)
+                if (
+                    hasattr(self, "recorder")
+                    and self.recorder.is_running
+                    and not self.recorder.is_paused
+                ):
+                    self.in_game_overlay.set_session_active(True)
                 self.in_game_overlay._sync_geometry()
 
     @pyqtSlot()
