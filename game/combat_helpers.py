@@ -27,6 +27,13 @@ _CARRY_DPS_SLUGS = frozenset({
 })
 _UTILITY_LOW_UPGRADE_SLUGS = frozenset({
     "dryad", "harlequin", "mime", "summoner", "scrapper", "priestess", "portal",
+    "portalkeeper", "demonologist", "cauldron", "shaman", "stasis", "witch",
+    "clock", "trapper", "chemist", "frost", "coldmage", "icemage", "sword",
+    "enchantedsword", "knightstatue", "grindstone", "banner", "hex",
+    "gunslinger", "kobold", "reaper", "vampire", "executioner",
+})
+_BARREL_FODDER_SLUGS = frozenset({
+    "dryad", "harlequin", "mime", "summoner", "scrapper", "priestess", "portal",
 })
 _DEFAULT_DECK_ROI = (0.037, 0.897, 0.747, 0.095)
 _DEFAULT_BARREL_ROI = (0.885, 0.675, 0.095, 0.068)
@@ -196,7 +203,7 @@ class DeckUpgradeTracker:
         elif occupied == 0 and self._had_match_activity and mana_val is not None and mana_val <= 600:
             self.reset()
 
-        # Check pending upgrade confirmation via mana delta
+        # Check pending upgrade confirmation via mana delta (2.8s window covers high >500ms ping)
         if self.pending_click is not None and mana_val is not None:
             p_slot, mana_before, expected_cost, ts = self.pending_click
             dt = cur_t - ts
@@ -205,7 +212,7 @@ class DeckUpgradeTracker:
                 self.no_drop_strikes[p_slot] = 0
                 self.locked_until.pop(p_slot, None)
                 self.pending_click = None
-            elif dt >= 1.25:
+            elif dt >= 1.45:
                 strikes = self.no_drop_strikes.get(p_slot, 0) + 1
                 self.no_drop_strikes[p_slot] = strikes
                 if strikes >= 2:
@@ -242,6 +249,7 @@ class DeckUpgradeTracker:
     ) -> None:
         cur_t = time.monotonic() if now is None else now
         self.slot_cooldowns[slot_idx] = cur_t
+        self.locked_until[slot_idx] = max(self.locked_until.get(slot_idx, 0.0), cur_t + 2.4)
         if mana_before is not None:
             self.pending_click = (int(slot_idx), int(mana_before), int(expected_cost), cur_t)
 
@@ -359,12 +367,13 @@ def choose_deck_upgrade_slot(
     calib: Any = None,
     slot_cooldowns: Optional[Mapping[int, float]] = None,
     now: Optional[float] = None,
-    cooldown_sec: float = 3.5,
+    cooldown_sec: float = 4.5,
     known_levels: Optional[Mapping[int, int]] = None,
     locked_until: Optional[Mapping[int, float]] = None,
     max_level: int = 5,
     mana_reserve: int = 0,
-    priority: str = "dps_first",
+    priority: str = "dps_only",
+    allowed_slots: Optional[Iterable[int]] = None,
 ) -> Optional[Tuple[int, str, int]]:
     """
     Selects the best deck card slot (0..4) for mana power-up (L1->L5) and returns
@@ -429,24 +438,47 @@ def choose_deck_upgrade_slot(
     k_lvls = known_levels or {}
     cap_lvl = max(1, min(5, int(max_level)))
     reserve_mana = max(0, int(mana_reserve))
-    prio_mode = str(priority or "dps_first").strip().lower()
+    prio_mode = str(priority or "dps_only").strip().lower()
+    allowed_set = set()
+    if allowed_slots is not None:
+        for s in allowed_slots:
+            try:
+                si = int(s)
+                if 0 <= si < 5:
+                    allowed_set.add(si)
+            except (TypeError, ValueError):
+                continue
+
+    # Detect whether any known carry-DPS card is present on board/hand so utility fodder isn't upgraded instead
+    has_carry_on_board = any((slug in _CARRY_DPS_SLUGS and r > 0) for slug, r in rank_sum.items())
 
     best: Optional[Tuple[float, int, str, int]] = None
     for idx in range(5):
+        if allowed_set and idx not in allowed_set:
+            continue
         if (cur_t - float(cd_map.get(idx, 0.0))) < cooldown_sec:
             continue
         if float(locks.get(idx, 0.0)) > cur_t:
             continue
         slug = _norm_slug(raw_slots[idx] if idx < len(raw_slots) else "")
+        if not allowed_set and prio_mode in ("dps_only", "selected_slots"):
+            # Only upgrade explicit DPS carry units (or highest-DPS unit on board when no standard carry slug matches)
+            if slug in _UTILITY_LOW_UPGRADE_SLUGS:
+                continue
+            if has_carry_on_board and slug not in _CARRY_DPS_SLUGS:
+                continue
+        if not allowed_set and prio_mode == "dps_first" and has_carry_on_board and slug in _UTILITY_LOW_UPGRADE_SLUGS:
+            # Never burn carry mana on utility fodder in dps_first once a carry is on board
+            continue
         if slug in _UTILITY_LOW_UPGRADE_SLUGS:
             # Utility merge fodder typically isn't worth early upgrades (and slot 4 often has no cost)
-            role_mult = 0.25
+            role_mult = 0.08
         elif slug in _CARRY_DPS_SLUGS:
-            role_mult = 2.2
+            role_mult = 2.6
         elif slug:
-            role_mult = 1.2
+            role_mult = 1.0
         else:
-            role_mult = 0.5
+            role_mult = 0.35
 
         badge_lvl: Optional[int] = None
         if frame is not None:
@@ -574,7 +606,7 @@ def select_barrel_sacrifice_cell(
             cost += 80.0
             if counts.get(slug, 0) <= 1:
                 cost += 120.0
-        elif slug in _UTILITY_LOW_UPGRADE_SLUGS:
+        elif slug in _BARREL_FODDER_SLUGS:
             cost -= 25.0
         if counts.get(slug, 0) >= 3 and rank == 1:
             cost -= 15.0

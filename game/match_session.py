@@ -69,13 +69,15 @@ class MatchSessionService:
             raise
 
     def pause_match(self) -> None:
-        if self.session_state == MatchSessionState.RECORDING:
+        if self.session_state == MatchSessionState.RECORDING or (
+            self.recorder.is_running and not self.recorder.is_paused
+        ):
             self.recorder.pause_recording()
             self.session_state = MatchSessionState.PAUSED
             logger.info(f"Match session paused: {self.current_match_id}")
 
     def resume_match(self) -> None:
-        if self.session_state == MatchSessionState.PAUSED:
+        if self.session_state == MatchSessionState.PAUSED or self.recorder.is_paused:
             self.recorder.resume_recording()
             self.session_state = MatchSessionState.RECORDING
             logger.info(f"Match session resumed: {self.current_match_id}")

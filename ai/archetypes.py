@@ -41,7 +41,63 @@ class ArchetypeEngine:
             return ""
         return unit_type.strip().lower().replace("_", "").replace("-", "")
 
-    def detect_archetype(self, state: GameState, override: Optional[str] = None) -> DeckArchetype:
+    @staticmethod
+    def detect_live_deck(state: Optional[GameState]) -> List[str]:
+        """Extracts up to 5 normalized unique unit slugs from hand_units, deck_units, and board."""
+        if state is None:
+            return []
+        from game.units import unit_slug
+
+        out: List[str] = []
+        seen: Set[str] = set()
+
+        def _add(raw_u: Optional[str]) -> None:
+            if not raw_u:
+                return
+            low = str(raw_u).strip().lower()
+            if "dragon" in low:
+                return
+            slug = unit_slug(low)
+            if not slug or slug in ("empty", "none", "unknown", "herodragon", "dragon"):
+                return
+            if slug not in seen:
+                seen.add(slug)
+                out.append(slug)
+
+        for hu in getattr(state, "hand_units", None) or []:
+            _add(hu)
+            if len(out) >= 5:
+                return out[:5]
+        for du in getattr(state, "deck_units", None) or []:
+            _add(du)
+            if len(out) >= 5:
+                return out[:5]
+        board = getattr(state, "board", None)
+        if board and getattr(board, "cells", None):
+            for c in board.cells:
+                if getattr(c, "is_empty", True):
+                    continue
+                _add(getattr(c, "unit_type", None))
+                if len(out) >= 5:
+                    return out[:5]
+        return out[:5]
+
+    def _score_unit(self, scores: dict, unit_type: Optional[str], weight: float) -> None:
+        u = self._norm(unit_type)
+        if not u:
+            return
+        if "cultist" in u:
+            scores[DeckArchetype.CULTIST] += weight
+        elif "dancer" in u or "bladedancer" in u:
+            scores[DeckArchetype.BLADE_DANCER] += weight
+        elif "inquisitor" in u or "inq" in u:
+            scores[DeckArchetype.INQUISITOR] += weight
+        elif "monk" in u:
+            scores[DeckArchetype.MONK] += weight
+        elif "demonhunter" in u or u == "dh":
+            scores[DeckArchetype.DEMON_HUNTER] += weight
+
+    def detect_archetype(self, state: Optional[GameState], override: Optional[str] = None) -> DeckArchetype:
         if override:
             clean = override.strip().upper()
             if clean and clean != "AUTO":
@@ -49,6 +105,9 @@ class ArchetypeEngine:
                     return DeckArchetype[clean]
                 except KeyError:
                     pass
+
+        if state is None:
+            return DeckArchetype.GENERAL
 
         scores = {
             DeckArchetype.CULTIST: 0.0,
@@ -58,27 +117,18 @@ class ArchetypeEngine:
             DeckArchetype.DEMON_HUNTER: 0.0,
         }
 
+        for hu in getattr(state, "hand_units", None) or []:
+            self._score_unit(scores, hu, 4.0)
+        for du in getattr(state, "deck_units", None) or []:
+            self._score_unit(scores, du, 3.0)
+
         board = getattr(state, "board", None)
-        if not board or not getattr(board, "cells", None):
-            return DeckArchetype.GENERAL
-
-        for c in board.cells:
-            if getattr(c, "is_empty", True):
-                continue
-            u = self._norm(getattr(c, "unit_type", ""))
-            r = getattr(c, "rank", 1) or 1
-            weight = float(r)
-
-            if "cultist" in u:
-                scores[DeckArchetype.CULTIST] += weight * 3.0
-            elif "dancer" in u or "bladedancer" in u:
-                scores[DeckArchetype.BLADE_DANCER] += weight * 3.0
-            elif "inquisitor" in u or "inq" in u:
-                scores[DeckArchetype.INQUISITOR] += weight * 3.0
-            elif "monk" in u:
-                scores[DeckArchetype.MONK] += weight * 3.0
-            elif "demonhunter" in u or u == "dh":
-                scores[DeckArchetype.DEMON_HUNTER] += weight * 3.0
+        if board and getattr(board, "cells", None):
+            for c in board.cells:
+                if getattr(c, "is_empty", True):
+                    continue
+                r = getattr(c, "rank", 1) or 1
+                self._score_unit(scores, getattr(c, "unit_type", ""), float(r) * 3.0)
 
         best_arch, best_score = max(scores.items(), key=lambda item: item[1])
         if best_score >= 1.0:

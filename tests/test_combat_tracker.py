@@ -158,3 +158,160 @@ def test_combat_tracker_armor_shred():
     # Boss total shred should be combined (primary 56% + secondary 30*0.25 = 63.5%)
     assert state.boss_armor_broken_pct == 63.5
 
+
+def test_boss_strike_detector_and_emergency_dodge_moves():
+    import numpy as np
+    from app.config import BoardCalibration
+    from game.combat_tracker import find_emergency_dodge_move
+    from vision.dodge_detector import BossStrikeDetector
+
+    calib = BoardCalibration()
+    board = Board(rows=3, cols=5)
+    board.set_cell(0, "Cultist", rank=2, confidence=0.98)       # A1
+    board.set_cell(4, "Cultist", rank=2, confidence=0.98)       # A5
+    board.set_cell(7, "HeroDragon", rank=1, confidence=0.98)    # B3 (Flicker Dragon)
+    board.set_cell(12, "PortalKeeper", rank=2, confidence=0.98) # C3
+
+    state = GameState(game_screen_state="IN_MATCH", board=board, mana=200)
+    detector = BossStrikeDetector()
+
+    # Calm portrait viewport (600x1000) with natural red/purple Cultist background must NOT trigger
+    calm = np.full((1000, 600, 3), (45, 35, 65), dtype=np.uint8)
+    vp = (0, 0, 600, 1000)
+    for step in range(3):
+        res_calm = detector.detect_targeted_cells(calm, state, calib=calib, viewport_offset=vp, now=10.0 + step * 0.1)
+        assert res_calm == {}
+
+    # Compute pixel bbox of A1 using default board ROI (0.178, 0.588, 0.651, 0.230)
+    ax1, ay1 = int(0.178 * 600), int(0.588 * 1000)
+    ax2, ay2 = int((0.178 + 0.651 / 5.0) * 600), int((0.588 + 0.230 / 3.0) * 1000)
+
+    # Simulate Warlock meteor bright orange-red ring (BGR) on A1 across 2 frames
+    warlock_frame = calm.copy()
+    warlock_frame[ay1:ay2, ax1:ax2] = (15, 95, 250)  # Bright orange-red BGR
+    detector.detect_targeted_cells(warlock_frame, state, calib=calib, viewport_offset=vp, now=11.0)
+    res_warlock = detector.detect_targeted_cells(warlock_frame, state, calib=calib, viewport_offset=vp, now=11.1)
+    assert res_warlock.get("A1") == "warlock"
+
+    # Simulate Assassin magenta/purple strike on A5 on a fresh detector
+    det2 = BossStrikeDetector()
+    for step in range(2):
+        assert det2.detect_targeted_cells(calm, state, calib=calib, viewport_offset=vp, now=20.0 + step * 0.1) == {}
+    a5_x1 = int((0.178 + 4 * 0.651 / 5.0) * 600)
+    a5_x2 = int((0.178 + 5 * 0.651 / 5.0) * 600)
+    assassin_frame = calm.copy()
+    assassin_frame[ay1:ay2, a5_x1:a5_x2] = (210, 40, 235)  # Intense magenta-violet BGR
+    det2.detect_targeted_cells(assassin_frame, state, calib=calib, viewport_offset=vp, now=21.0)
+    res_assassin = det2.detect_targeted_cells(assassin_frame, state, calib=calib, viewport_offset=vp, now=21.1)
+    assert res_assassin.get("A5") == "assassin"
+
+    # Test find_emergency_dodge_move priorities:
+    # 1. Portal Keeper swap saves targeted A1 Rank 2 -> C3 PortalKeeper Rank 2
+    state.targeted_cells = {"A1": "warlock"}
+    mv_pk = find_emergency_dodge_move(state)
+    assert mv_pk is not None and mv_pk[0] == "C3" and mv_pk[1] == "A1" and mv_pk[2] == "portal_swap"
+
+    # 2. Standard merge saves A1 when no PortalKeeper exists
+    board.cells[12].unit_type = ""
+    board.cells[12].occupied = False
+    board.cells[12].rank = 0
+    mv_std = find_emergency_dodge_move(state)
+    assert mv_std is not None and mv_std[0] == "A1" and mv_std[1] == "A5" and mv_std[2] == "standard"
+
+    # 3. Dragon consume saves A1 when neither PortalKeeper nor duplicate pair exists
+    board.cells[4].unit_type = ""
+    board.cells[4].occupied = False
+    board.cells[4].rank = 0
+    mv_drg = find_emergency_dodge_move(state)
+    assert mv_drg is not None and mv_drg[0] == "A1" and mv_drg[1] == "B3" and mv_drg[2] == "dragon_consume"
+
+
+def test_boss_strike_detector_matches_real_target_ring_template():
+    import cv2
+    import numpy as np
+    from pathlib import Path
+    from app.config import BoardCalibration
+    from vision.dodge_detector import BossStrikeDetector
+
+    tmpl_path = Path("assets/ui/dodge_templates/boss_target_ring.png")
+    assert tmpl_path.is_file(), "Extracted boss_target_ring.png template must exist"
+    ring = cv2.imread(str(tmpl_path), cv2.IMREAD_UNCHANGED)
+    assert ring is not None and ring.shape[2] == 4
+
+    calib = BoardCalibration()
+    board = Board(rows=3, cols=5)
+    board.set_cell(0, "Cultist", rank=2, confidence=0.98)
+    state = GameState(game_screen_state="IN_MATCH", board=board, mana=200)
+
+    detector = BossStrikeDetector()
+    calm = np.full((1000, 600, 3), (45, 50, 55), dtype=np.uint8)
+    vp = (0, 0, 600, 1000)
+    assert detector.detect_targeted_cells(calm, state, calib=calib, viewport_offset=vp, now=1.0) == {}
+
+    # Composite real target reticle onto cell A1
+    cw = int(0.651 * 600 / 5.0)
+    ch = int(0.230 * 1000 / 3.0)
+    ax1, ay1 = int(0.178 * 600), int(0.588 * 1000)
+    ts = int(min(cw, ch) * 0.85)
+    scaled_ring = cv2.resize(ring, (ts, ts), interpolation=cv2.INTER_AREA)
+    rx = ax1 + (cw - ts) // 2
+    ry = ay1 + (ch - ts) // 2
+    strike_frame = calm.copy()
+    alpha = scaled_ring[:, :, 3:4].astype(np.float32) / 255.0
+    roi = strike_frame[ry : ry + ts, rx : rx + ts].astype(np.float32)
+    strike_frame[ry : ry + ts, rx : rx + ts] = (
+        scaled_ring[:, :, :3].astype(np.float32) * alpha + roi * (1.0 - alpha)
+    ).astype(np.uint8)
+
+    hits = detector.detect_targeted_cells(strike_frame, state, calib=calib, viewport_offset=vp, now=1.2)
+    assert "A1" in hits
+
+
+def test_boss_strike_detector_ignores_tribunal_caster_flicker_and_high_ping_upgrade():
+    import numpy as np
+    from app.config import BoardCalibration
+    from game.combat_helpers import DeckUpgradeTracker, choose_deck_upgrade_slot
+    from vision.dodge_detector import BossStrikeDetector
+
+    calib = BoardCalibration()
+    board = Board(rows=3, cols=5)
+    board.set_cell(5, "Shaman", rank=1, confidence=0.98)  # B1
+    state = GameState(game_screen_state="IN_MATCH", board=board, mana=600, upcoming_boss="TRIBUNAL")
+
+    detector = BossStrikeDetector()
+    calm = np.full((1000, 600, 3), (45, 35, 65), dtype=np.uint8)
+    vp = (0, 0, 600, 1000)
+    assert detector.detect_targeted_cells(calm, state, calib=calib, viewport_offset=vp, now=1.0) == {}
+
+    # Purple Shaman flicker while boss is Tribunal must NOT false-trigger Assassin dodge
+    bx1, by1 = int(0.178 * 600), int((0.588 + 0.230 / 3.0) * 1000)
+    bx2, by2 = int((0.178 + 0.651 / 5.0) * 600), int((0.588 + 2 * 0.230 / 3.0) * 1000)
+    shaman_flicker = calm.copy()
+    shaman_flicker[by1:by2, bx1:bx2] = (175, 50, 165)
+    assert detector.detect_targeted_cells(shaman_flicker, state, calib=calib, viewport_offset=vp, now=1.1) == {}
+    assert detector.detect_targeted_cells(shaman_flicker, state, calib=calib, viewport_offset=vp, now=1.2) == {}
+
+    # High-ping DeckUpgradeTracker: pending click locks slot for >1.5s until mana drops or 2.8s expires
+    tracker = DeckUpgradeTracker()
+    st_up = GameState(
+        game_screen_state="IN_MATCH",
+        board=board,
+        hand_units=["Cultist", "Dryad", "Harlequin", "Sword", "Scrapper"],
+        mana=600,
+        summon_cost=100,
+    )
+    st_up.board.set_cell(0, "Cultist", rank=2)
+    tracker.observe(st_up, now=10.0)
+    tracker.record_click(0, mana_before=600, expected_cost=100, now=10.0)
+    tracker.observe(st_up, now=11.5)  # 1.5s later mana still 600 due to lag -> must stay locked
+    pick = choose_deck_upgrade_slot(
+        st_up,
+        slot_cooldowns=tracker.slot_cooldowns,
+        known_levels=tracker.slot_levels,
+        locked_until=tracker.locked_until,
+        priority="dps_only",
+        now=11.5,
+    )
+    assert pick is None
+
+

@@ -238,7 +238,7 @@ def damage_signature(state: Any) -> Tuple[Any, ...]:
     return ("damage", "known", shares_tuple)
 
 
-KNOWN_KINDS = frozenset({"standard", "dryad_upgrade", "harlequin_copy", "scrapper_consume", "dragon_consume", "mime_merge"})
+KNOWN_KINDS = frozenset({"standard", "dryad_upgrade", "harlequin_copy", "scrapper_consume", "dragon_consume", "mime_merge", "portal_swap"})
 
 
 def check_merge(
@@ -341,6 +341,15 @@ def check_merge(
         if src_rank != tgt_rank:
             return Verdict(False, f"same merge rank required ({src_rank} vs {tgt_rank})")
         return Verdict(True, "harlequin copy")
+
+    # Portal Keeper swap (any matching rank 1..7)
+    if kind == "portal_swap":
+        is_pk = src_unit in ("portalkeeper", "portal_keeper") or tgt_unit in ("portalkeeper", "portal_keeper")
+        if not is_pk:
+            return Verdict(False, "portal_swap requires Portal Keeper")
+        if src_rank != tgt_rank or not (1 <= src_rank <= 7):
+            return Verdict(False, f"same rank required for portal_swap ({src_rank} vs {tgt_rank})")
+        return Verdict(True, "portal keeper swap")
 
     # Mime wildcard merge
     if kind == "mime_merge" or src_unit == "mime" or tgt_unit == "mime":

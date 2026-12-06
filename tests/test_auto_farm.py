@@ -535,3 +535,48 @@ def test_auto_farm_visual_dungeon_skips_dummy_chapter_click(mock_controller):
     farm.tick(state, target_hwnd=1234, calib=calib, frame=_make_lobby_test_frame("PARTNER_SCREEN"))
     assert farm.state == FarmState.CONFIRMING_PARTNER
     assert mock_controller.execute_roi_click_async.call_args[1]["action_name"] == "coop_random_partner"
+
+
+def test_auto_farm_tracks_waves_wins_and_endless_time(mock_controller):
+    from game.board import Board
+
+    farm = AutoFarmController(mock_controller)
+    farm.set_mode(FarmMode.COOP_ENDLESS)
+    farm.lobby_delay_sec = 0.0
+    farm.match_exit_debounce_sec = 0.0
+    farm.start()
+
+    calib = BoardCalibration()
+    board = Board()
+    board.set_cell(0, "Cultist", rank=2, confidence=0.95)
+    in_match_state = GameState(
+        game_screen_state="IN_MATCH",
+        board=board,
+        mana=300,
+        wave=18,
+        danger_level=0.2,
+    )
+    setattr(in_match_state, "player_lives", 3)
+
+    farm.tick(in_match_state, target_hwnd=1234, calib=calib)
+    farm._in_match_streak_start = time.monotonic() - 2.0
+    farm.tick(in_match_state, target_hwnd=1234, calib=calib)
+    assert farm.state == FarmState.IN_MATCH
+
+    time.sleep(0.05)
+    farm.tick(in_match_state, target_hwnd=1234, calib=calib)
+    assert farm.endless_time_sec > 0.0
+
+    lobby_state = GameState(game_screen_state="UNKNOWN", mana=None)
+    farm._last_in_match_seen = time.monotonic() - 1.0
+    farm.tick(lobby_state, target_hwnd=1234, calib=calib)
+
+    assert farm.state == FarmState.MATCH_ENDED
+    assert farm.matches_played == 1
+    assert farm.matches_won == 1
+    assert farm.total_waves_cleared == 18
+    stats = farm.get_stats()
+    assert stats["battles"] == 1
+    assert stats["wins"] == 1
+    assert stats["wavesCleared"] == 18
+    assert stats["avgWave"] == pytest.approx(18.0)

@@ -742,12 +742,20 @@ class MatchRecorder:
                 # Direct Memory is the sole source of truth for the board, units, ranks,
                 # mana, and HUD.  Heavy CV cell classification, pip detection, and OCR
                 # are completely disabled in the live capture loop to maximize FPS and CPU headroom.
+                bs_mode = str(
+                    getattr(
+                        self.board_source,
+                        "mode",
+                        getattr(self.config, "board_source", "MEMORY"),
+                    )
+                    or "MEMORY"
+                ).strip().upper()
                 mem_active = bool(self.board_source and self.board_source.is_active())
                 mem_ready = bool(
                     self.board_source
                     and getattr(self.board_source, "is_memory_ready", lambda: False)()
                 )
-                use_memory = mem_active or mem_ready
+                use_memory = (bs_mode != "CV") or mem_active or mem_ready
                 try:
                     state, _ = self.detector.process_frame(
                         frame, frame_id=current_frame_id, skip_cells=use_memory
@@ -883,7 +891,13 @@ class MatchRecorder:
 
         # Feed to DiffTracker (stabilization ownership)
         action = self.diff_tracker.process_state(state, frame_id=self.frame_count)
-        self.combat_tracker.update(state, action)
+        self.combat_tracker.update(
+            state,
+            action,
+            frame=frame,
+            calib=getattr(self.detector, "calib", None),
+            viewport_offset=getattr(self.detector, "last_viewport", None),
+        )
         candidate = self.diff_tracker.pending_candidate_state
         if action is None and candidate is None:
             self.training_logger.observe_stable_state(state)

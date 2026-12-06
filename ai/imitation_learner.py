@@ -337,7 +337,18 @@ def generate_candidate_options(state: GameState) -> List[CandidateOption]:
     if mana is not None and mana >= cost and getattr(state, "free_cells_count", 0) > 0:
         options.append(CandidateOption(action_type="SUMMON"))
     if mana is not None and mana >= 100:
-        options.append(CandidateOption(action_type="UPGRADE"))
+        upg_slot = None
+        upg_unit = ""
+        try:
+            from game.combat_helpers import choose_deck_upgrade_slot
+
+            pick = choose_deck_upgrade_slot(state, priority="dps_only")
+            if pick is not None:
+                upg_slot = int(pick[0])
+                upg_unit = str(pick[1] or "")
+        except Exception:
+            pass
+        options.append(CandidateOption(action_type="UPGRADE", unit_type=upg_unit, slot_index=upg_slot))
     if getattr(state, "hero_ability_ready", None) is True or getattr(state, "hero_ability", "") == "READY":
         options.append(CandidateOption(action_type="HERO_ABILITY", merge_kind="hero_ability"))
     if getattr(state, "battle_spell_ready", None) is True:

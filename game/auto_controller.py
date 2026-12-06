@@ -624,8 +624,11 @@ class AutoMergeController:
         # Preserves corrected (src, tgt) direction when can_merge flips a
         # dragon_consume / scrapper_consume pair so execute_merge_async uses it.
         self._pending_merge_direction_override: Optional[Tuple[str, str]] = None
-        # How long an unchanged pair stays blocked (covers ~2-3 s memory reader lag).
-        self.repeat_guard_seconds: float = 3.0
+        # How long an unchanged pair stays blocked (covers >500ms ping + memory reader lag).
+        self.repeat_guard_seconds: float = 3.5
+        self._recent_merge_cells: Dict[str, Tuple[str, float]] = {}
+        self._pending_merge_cells: Optional[Tuple[str, str, str, str]] = None
+        self.cell_lock_seconds: float = 2.5
 
         self.summon_cooldown_seconds: float = 1.0
         self.last_summon_time: float = 0.0
@@ -844,7 +847,7 @@ class AutoMergeController:
                 consecutive = cls._panic_consecutive_errors
             if consecutive <= 3 or consecutive % 50 == 0:
                 logger.warning("Error checking panic key (consecutive=%d): %s", consecutive, e)
-            if consecutive >= 5:
+            if consecutive >= 25:
                 logger.critical("Repeated errors querying panic key; triggering fail-safe panic!")
                 return True
             return False
@@ -1090,6 +1093,19 @@ class AutoMergeController:
         return (a, b) if a <= b else (b, a)
 
     @staticmethod
+    def _cell_signature(state: Any, label: str) -> str:
+        board = getattr(state, "board", None)
+        if board is None:
+            return ""
+        cell = board.get_cell_by_label(label)
+        if cell is None:
+            return f"{label}:missing"
+        return (
+            f"{label}:{getattr(cell, 'unit_type', '')}:"
+            f"{getattr(cell, 'rank', 0)}:{int(bool(getattr(cell, 'occupied', False)))}"
+        )
+
+    @staticmethod
     def pair_signature(state: Any, src: str, tgt: str) -> str:
         """Signature of the TWO cells a merge touches, emitted in pair_key order."""
         board = getattr(state, "board", None)
@@ -1129,6 +1145,8 @@ class AutoMergeController:
         target_hwnd: int,
         ignore_enabled: bool = False,
         check_foreground: bool = True,
+        ignore_cooldown: bool = False,
+        ignore_stability: bool = False,
     ) -> Tuple[bool, str]:
         """
         Validates all prerequisites before executing an auto-merge.
@@ -1208,7 +1226,7 @@ class AutoMergeController:
         if screen_state != "IN_MATCH":
             return False, f"Not in active match ({screen_state})"
 
-        if not getattr(state, "is_stable", True):
+        if not ignore_stability and not getattr(state, "is_stable", True):
             return False, "Board state is stabilizing"
 
         legal, why = self._merge_legality(state, src, tgt, merge_kind)
@@ -1216,6 +1234,8 @@ class AutoMergeController:
             return False, why
 
         signature = self.pair_signature(state, src, tgt)
+        src_cell_sig = self._cell_signature(state, src)
+        tgt_cell_sig = self._cell_signature(state, tgt)
         now_mono = time.monotonic()
         pair = self.pair_key(src, tgt)
         if (
@@ -1226,7 +1246,16 @@ class AutoMergeController:
         ):
             return False, "Waiting for the board to confirm the previous merge"
 
-        if (now_mono - last_merge_time) < self.cooldown_seconds:
+        with self._lock:
+            for lbl, cur_sig in ((src, src_cell_sig), (tgt, tgt_cell_sig)):
+                entry = self._recent_merge_cells.get(lbl)
+                if entry is not None:
+                    cached_sig, stamp = entry
+                    if (now_mono - stamp) < self.cell_lock_seconds and cached_sig == cur_sig:
+                        return False, f"Waiting for cell {lbl} confirmation"
+                    self._recent_merge_cells.pop(lbl, None)
+
+        if not ignore_cooldown and (now_mono - last_merge_time) < self.cooldown_seconds:
             return False, "Cooldown in progress"
 
         try:
@@ -1240,6 +1269,7 @@ class AutoMergeController:
         with self._lock:
             self._pending_merge_signature = (src, tgt, signature, now_mono)
             self._pending_merge_direction_override = direction_override
+            self._pending_merge_cells = (src, src_cell_sig, tgt, tgt_cell_sig)
         return True, "READY"
 
     def execute_merge_async(
@@ -1277,6 +1307,8 @@ class AutoMergeController:
             self._pending_merge_signature = None
             override = self._pending_merge_direction_override
             self._pending_merge_direction_override = None
+            pending_cells = self._pending_merge_cells
+            self._pending_merge_cells = None
 
             if pending is not None and self.pair_key(pending[0], pending[1]) != pair:
                 pending = None
@@ -1324,6 +1356,11 @@ class AutoMergeController:
         if pending is not None:
             with self._lock:
                 self._last_merge_signature = pending
+                if pending_cells is not None:
+                    now_lock = time.monotonic()
+                    s_lbl, s_sig, t_lbl, t_sig = pending_cells
+                    self._recent_merge_cells[s_lbl] = (s_sig, now_lock)
+                    self._recent_merge_cells[t_lbl] = (t_sig, now_lock)
 
         stop_check = self._make_stop_check(target_hwnd, generation)
 
@@ -1363,27 +1400,38 @@ class AutoMergeController:
 
                 if success:
                     with self._lock:
+                        now_done = time.monotonic()
                         self.total_merges_executed += 1
-                        self.last_merge_time = time.monotonic()
+                        self.last_merge_time = now_done
                         self.last_status = f"MERGED {source_cell}->{target_cell}"
                         if self._last_merge_signature is not None:
                             self._last_merge_signature = (
                                 self._last_merge_signature[0],
                                 self._last_merge_signature[1],
                                 self._last_merge_signature[2],
-                                time.monotonic(),
+                                now_done,
                             )
+                        for lbl_k in (source_cell, target_cell):
+                            if lbl_k in self._recent_merge_cells:
+                                self._recent_merge_cells[lbl_k] = (
+                                    self._recent_merge_cells[lbl_k][0],
+                                    now_done,
+                                )
                     logger.info("Auto-merge succeeded: %s -> %s", source_cell, target_cell)
                 else:
                     with self._lock:
                         self.last_status = "ABORTED"
                         self._last_merge_signature = None
+                        self._recent_merge_cells.pop(source_cell, None)
+                        self._recent_merge_cells.pop(target_cell, None)
                     logger.warning("Auto-merge drag aborted")
 
             except Exception as e:
                 with self._lock:
                     self.last_status = f"ERROR: {e}"
                     self._last_merge_signature = None
+                    self._recent_merge_cells.pop(source_cell, None)
+                    self._recent_merge_cells.pop(target_cell, None)
                 logger.error("Error during auto-merge: %s", e, exc_info=True)
             finally:
                 self._finish_worker()

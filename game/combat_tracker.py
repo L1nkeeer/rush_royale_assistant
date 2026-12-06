@@ -16,6 +16,7 @@ from game.action import ActionRecord
 from game.cell import Cell
 from game.game_state import GameState
 from game.units import unit_slug
+from vision.dodge_detector import BossStrikeDetector
 
 logger = logging.getLogger("CombatTracker")
 
@@ -75,6 +76,7 @@ class CombatTracker:
         self.pawn_shred_output: Dict[str, float] = {}   # cell_label -> positive %
         self._dodged_cells: Set[str] = set()
         self._threat_start_time: float = 0.0
+        self._strike_detector = BossStrikeDetector()
 
     def reset(self) -> None:
         """Resets tracking state on new match start."""
@@ -86,8 +88,16 @@ class CombatTracker:
         self.pawn_shred_output.clear()
         self._dodged_cells.clear()
         self._threat_start_time = 0.0
+        self._strike_detector.reset()
 
-    def update(self, state: GameState, action: Optional[ActionRecord] = None) -> None:
+    def update(
+        self,
+        state: GameState,
+        action: Optional[ActionRecord] = None,
+        frame: Optional[object] = None,
+        calib: Optional[object] = None,
+        viewport_offset: Optional[tuple] = None,
+    ) -> None:
         """Updates combat counters based on current board state and recent actions."""
         if state is None or state.board is None:
             return
@@ -178,7 +188,25 @@ class CombatTracker:
                     self.sword_stacks[target_dps] = min(10, cur_orbs + 1)
                     logger.info(f"Sword buff applied to {target_dps}: {self.sword_stacks[target_dps]}/10 orbs")
 
-        # 3. Process Boss Threat & Dodge Detection
+        # 3. Process Boss Threat & Dodge Detection (Visual HSV strike detector + timer fallback)
+        visual_targets: Dict[str, str] = {}
+        if frame is not None:
+            try:
+                visual_targets = self._strike_detector.detect_targeted_cells(
+                    frame,
+                    state,
+                    calib=calib,
+                    viewport_offset=viewport_offset,
+                )
+            except Exception:
+                logger.debug("Visual dodge detection failed", exc_info=True)
+
+        if visual_targets:
+            for lbl, threat in visual_targets.items():
+                if lbl not in self._dodged_cells:
+                    self.targeted_cells[lbl] = threat
+            self._threat_start_time = time.monotonic()
+
         upcoming = str(getattr(state, "upcoming_boss", "") or "").upper()
         boss_timer = getattr(state, "boss_timer_sec", None)
         threat_type = None
@@ -197,7 +225,8 @@ class CombatTracker:
             elif not boss_timer or boss_timer <= 0:
                 is_threat_active = True
 
-        if is_threat_active and threat_type:
+        # Fallback heuristic only when no live camera frame or no visual strike active
+        if frame is None and is_threat_active and threat_type:
             if not self.targeted_cells:
                 # Target the highest priority vulnerable unit (highest rank or DPS)
                 best_target: Optional[Cell] = None
@@ -227,10 +256,10 @@ class CombatTracker:
                     self._threat_start_time = time.monotonic()
                     logger.info(f"Boss threat ({threat_type}) targeted on cell {best_target.label}!")
 
-        # Clear expired threats after 8s regardless of countdown state
-        if self.targeted_cells and (time.monotonic() - self._threat_start_time > 8.0):
+        # Clear expired threats after 8s (or 3s once visual detector stops seeing it)
+        if self.targeted_cells and not visual_targets and (time.monotonic() - self._threat_start_time > (3.0 if frame is not None else 8.0)):
             self.targeted_cells.clear()
-        if not is_threat_active:
+        if not is_threat_active and not visual_targets:
             self._dodged_cells.clear()
 
         # 4. Calculate Armor Shred on Boss / Enemies and Debuffs on Pawns
@@ -311,3 +340,124 @@ class CombatTracker:
                     cell.armor_shred = self.pawn_armor_debuff[lbl]
                 else:
                     cell.armor_shred = 0.0
+
+
+def find_emergency_dodge_move(
+    state: Optional[GameState],
+    targeted_cells: Optional[Dict[str, str]] = None,
+) -> Optional[tuple[str, str, str, str]]:
+    """Finds an emergency escape move for a boss-targeted cell.
+
+    Returns `(source_cell, target_cell, merge_kind, reason)` or `None`.
+    Supports Portal Keeper swaps, standard / Mime merges, and Dragon / Scrapper consumes.
+    """
+    if state is None or getattr(state, "board", None) is None:
+        return None
+    board = state.board
+    cells = getattr(board, "cells", []) or []
+    t_map: Dict[str, str] = dict(targeted_cells if targeted_cells is not None else (getattr(state, "targeted_cells", None) or {}))
+    for c in cells:
+        if getattr(c, "is_targeted", False) and c.label not in t_map:
+            t_map[c.label] = str(getattr(c, "debuff_type", "") or "boss")
+    if not t_map:
+        return None
+
+    targeted_occupied = [
+        c for c in cells
+        if not getattr(c, "is_empty", True)
+        and getattr(c, "occupied", True)
+        and (c.label in t_map or getattr(c, "is_targeted", False))
+    ]
+    if not targeted_occupied:
+        return None
+
+    targeted_labels = {c.label for c in targeted_occupied}
+
+    def _prio(cell: Cell) -> tuple[int, int]:
+        u = unit_slug(cell.unit_type).lower().replace("_", "")
+        is_carry = 1 if u in KEYSTONE_DPS_SLUGS else 0
+        return (int(cell.rank or 1), is_carry)
+
+    targeted_occupied.sort(key=_prio, reverse=True)
+    others = [c for c in cells if not getattr(c, "is_empty", True) and getattr(c, "occupied", True)]
+
+    for cell in targeted_occupied:
+        u_clean = unit_slug(cell.unit_type).lower().replace("_", "")
+        rank = max(1, int(cell.rank or 1))
+        threat = t_map.get(cell.label, "boss")
+
+        # 1. Portal Keeper swap (preserves unit & rank; safe destination preferred)
+        pk_candidates = [
+            p for p in others
+            if p.label != cell.label
+            and int(p.rank or 1) == rank
+            and unit_slug(p.unit_type).lower().replace("_", "") == "portalkeeper"
+        ]
+        if pk_candidates:
+            pk_candidates.sort(key=lambda p: p.label in targeted_labels)
+            p = pk_candidates[0]
+            return (
+                p.label,
+                cell.label,
+                "portal_swap",
+                f"Dodge {threat}: Portal Keeper swap {p.label} <-> {cell.label}",
+            )
+
+        # 2. Standard / Mime merge away from the targeted tile
+        if rank < 7:
+            merge_candidates = [
+                p for p in others
+                if p.label != cell.label
+                and int(p.rank or 1) == rank
+                and (
+                    unit_slug(p.unit_type).lower().replace("_", "") == u_clean
+                    or unit_slug(p.unit_type).lower().replace("_", "") == "mime"
+                    or u_clean == "mime"
+                )
+            ]
+            if merge_candidates:
+                merge_candidates.sort(key=lambda p: p.label in targeted_labels)
+                p = merge_candidates[0]
+                p_u = unit_slug(p.unit_type).lower().replace("_", "")
+                mkind = "mime_merge" if (p_u == "mime" or u_clean == "mime") else "standard"
+                return (
+                    cell.label,
+                    p.label,
+                    mkind,
+                    f"Dodge {threat}: merge {cell.label} -> {p.label}",
+                )
+
+        # 3. Feed targeted pawn into Flicker Dragon or Scrapper (if legal)
+        consumers = [
+            p for p in others
+            if p.label != cell.label
+            and unit_slug(p.unit_type).lower().replace("_", "") in SCRAPPER_SLUGS
+        ]
+        if consumers and u_clean not in ("dryad", "harlequin"):
+            consumers.sort(
+                key=lambda p: (
+                    p.label in targeted_labels,
+                    0 if "dragon" in unit_slug(p.unit_type).lower() else 1,
+                    -int(p.rank or 1),
+                )
+            )
+            for p in consumers:
+                p_clean = unit_slug(p.unit_type).lower().replace("_", "")
+                p_raw = str(getattr(p, "unit_type", "") or "").lower()
+                is_dragon = "dragon" in p_clean or "dragon" in p_raw
+                if is_dragon:
+                    return (
+                        cell.label,
+                        p.label,
+                        "dragon_consume",
+                        f"Dodge {threat}: feed {cell.label} -> Dragon {p.label}",
+                    )
+                if int(p.rank or 1) >= rank and int(p.rank or 1) < 7:
+                    return (
+                        cell.label,
+                        p.label,
+                        "scrapper_consume",
+                        f"Dodge {threat}: feed {cell.label} -> Scrapper {p.label}",
+                    )
+
+    return None

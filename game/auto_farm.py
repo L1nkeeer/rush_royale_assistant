@@ -265,7 +265,16 @@ class AutoFarmController:
         # Statistics
         self.matches_started: int = 0
         self.matches_completed: int = 0
+        self.matches_won: int = 0
         self.total_farm_time_sec: float = 0.0
+        self.endless_time_sec: float = 0.0
+        self.total_waves_cleared: int = 0
+        self.wave_history: List[int] = []
+        self._current_match_peak_wave: int = 0
+        self._current_match_last_lives: Optional[int] = None
+        self._current_match_opp_lives: Optional[int] = None
+        self._current_match_was_coop_endless: bool = False
+        self._last_tick_time: float = 0.0
 
         # Internal state tracking
         self._lock = threading.RLock()
@@ -286,6 +295,37 @@ class AutoFarmController:
         """Returns True if auto farm is active and running."""
         with self._lock:
             return self.enabled
+
+    @property
+    def matches_played(self) -> int:
+        with self._lock:
+            return self.matches_completed
+
+    def get_stats(self, current_wave: int = 0) -> Dict[str, Any]:
+        """Returns aggregated auto-farm statistics for GUI / bridge consumers."""
+        with self._lock:
+            battles = int(self.matches_completed)
+            wins = int(self.matches_won)
+            active_wave = int(self._current_match_peak_wave) if self.state == FarmState.IN_MATCH else 0
+            waves_cleared = int(self.total_waves_cleared) + active_wave
+            if self.wave_history:
+                avg_wave = round(sum(self.wave_history) / len(self.wave_history), 1)
+            elif active_wave > 0:
+                avg_wave = float(active_wave)
+            elif self.state == FarmState.IN_MATCH and current_wave > 0:
+                avg_wave = float(current_wave)
+            else:
+                avg_wave = 0.0
+            elapsed_sec = self.elapsed_farm_time_sec
+            return {
+                "battles": battles,
+                "wins": wins,
+                "gold": 0,
+                "avgWave": float(avg_wave),
+                "wavesCleared": waves_cleared,
+                "endlessMin": round(self.endless_time_sec / 60.0, 1),
+                "elapsedMin": int(elapsed_sec // 60),
+            }
 
     @property
     def elapsed_farm_time_sec(self) -> float:
@@ -468,6 +508,11 @@ class AutoFarmController:
         self._last_in_match_seen = now
         self._results_clicks_done = 0
         self._no_maps_confirmed = False
+        self._current_match_peak_wave = 0
+        self._current_match_last_lives = None
+        self._current_match_opp_lives = None
+        self._current_match_was_coop_endless = self.farm_mode == FarmMode.COOP_ENDLESS
+        self._last_tick_time = now
         self._action_generation += 1
         self._action_in_flight = False
         self._action_started_time = 0.0
@@ -527,10 +572,36 @@ class AutoFarmController:
                 return
 
             now = time.monotonic()
+            dt_sec = max(0.0, min(5.0, now - self._last_tick_time)) if self._last_tick_time > 0.0 else 0.0
+            self._last_tick_time = now
             if in_match:
                 self._last_in_match_seen = now
                 if self._in_match_streak_start <= 0.0:
                     self._in_match_streak_start = now
+                if self.state == FarmState.IN_MATCH:
+                    if self._current_match_was_coop_endless or self.farm_mode == FarmMode.COOP_ENDLESS:
+                        self.endless_time_sec += dt_sec
+                    if state is not None:
+                        w = getattr(state, "wave", None)
+                        if w is not None:
+                            try:
+                                wi = int(w)
+                                if wi > self._current_match_peak_wave:
+                                    self._current_match_peak_wave = wi
+                            except (TypeError, ValueError):
+                                pass
+                        pl = getattr(state, "lives", getattr(state, "player_lives", None))
+                        if pl is not None:
+                            try:
+                                self._current_match_last_lives = int(pl)
+                            except (TypeError, ValueError):
+                                pass
+                        ol = getattr(state, "opponent_lives", None)
+                        if ol is not None:
+                            try:
+                                self._current_match_opp_lives = int(ol)
+                            except (TypeError, ValueError):
+                                pass
             else:
                 self._in_match_streak_start = 0.0
 
@@ -685,6 +756,29 @@ class AutoFarmController:
                         duration = max(0.0, now - self._match_start_time)
                         self.matches_completed += 1
                         self.total_farm_time_sec += duration
+                        waves = max(0, int(self._current_match_peak_wave))
+                        if waves > 0:
+                            self.total_waves_cleared += waves
+                            self.wave_history.append(waves)
+                        if self.farm_mode == FarmMode.PVP:
+                            if (
+                                self._current_match_opp_lives is not None
+                                and self._current_match_opp_lives <= 0
+                            ) or (
+                                self._current_match_last_lives is not None
+                                and self._current_match_last_lives > 0
+                                and (
+                                    self._current_match_opp_lives is None
+                                    or self._current_match_last_lives > self._current_match_opp_lives
+                                )
+                            ):
+                                self.matches_won += 1
+                        elif (
+                            self._current_match_last_lives is not None
+                            and self._current_match_last_lives > 0
+                            and waves >= 1
+                        ) or (self.farm_mode == FarmMode.COOP_CHAPTER_6 and waves >= 25):
+                            self.matches_won += 1
                         self._results_clicks_done = 0
                         logger.info(
                             "Match #%d finished (duration: %.1f s)",

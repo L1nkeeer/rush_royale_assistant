@@ -765,6 +765,42 @@ def test_execute_summon_async_without_mana_keeps_working(monkeypatch):
     assert controller._summon_mana_attempts == 0
 
 
+def test_emergency_dodge_ignores_cooldown_and_allows_portal_swap(monkeypatch):
+    from types import SimpleNamespace
+
+    controller = AutoMergeController(cooldown_seconds=5.0)
+    controller.enable()
+    state, rec = _merge_ready(monkeypatch, controller)
+    controller.last_merge_time = time.monotonic()
+    state.is_stable = False
+
+    # Normal merge must stay blocked during stabilization / cooldown
+    ok_normal, _ = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok_normal is False
+
+    # Emergency dodge bypasses cooldown and stabilization
+    ok_dodge, _ = controller.can_merge(
+        state, rec, target_hwnd=12345, ignore_cooldown=True, ignore_stability=True
+    )
+    assert ok_dodge is True
+
+    # Portal Keeper swap at matching rank is legal
+    state.board.set_cell(0, "PortalKeeper", rank=3)
+    state.board.set_cell(1, "Cultist", rank=3)
+    swap_rec = SimpleNamespace(
+        action_type="MERGE",
+        source_cell="A1",
+        target_cell="A2",
+        unit_type="portalkeeper",
+        confidence_pct=99,
+        merge_kind="portal_swap",
+    )
+    ok_swap, reason_swap = controller.can_merge(
+        state, swap_rec, target_hwnd=12345, ignore_cooldown=True, ignore_stability=True
+    )
+    assert ok_swap is True, reason_swap
+
+
 # --------------------------------------------------------------------------- #
 # Regression tests for the 2026-11-04 review
 # --------------------------------------------------------------------------- #
@@ -1005,3 +1041,94 @@ def test_aborted_summon_click_does_not_touch_the_mana_guard(monkeypatch):
 
     assert controller._summon_mana_probe is None
     assert controller._summon_mana_attempts == 0
+
+
+def test_emergency_dodge_ignores_cooldown_and_allows_portal_swap(monkeypatch):
+    from types import SimpleNamespace
+
+    controller = AutoMergeController(cooldown_seconds=5.0)
+    controller.enable()
+    state, rec = _merge_ready(monkeypatch, controller)
+    controller.last_merge_time = time.monotonic()
+    state.is_stable = False
+
+    # Normal merge must stay blocked during stabilization / cooldown
+    ok_normal, _ = controller.can_merge(state, rec, target_hwnd=12345)
+    assert ok_normal is False
+
+    # Emergency dodge bypasses cooldown and stabilization
+    ok_dodge, _ = controller.can_merge(
+        state, rec, target_hwnd=12345, ignore_cooldown=True, ignore_stability=True
+    )
+    assert ok_dodge is True
+
+    # Portal Keeper swap at matching rank is legal
+    state.board.set_cell(0, "PortalKeeper", rank=3)
+    state.board.set_cell(1, "Cultist", rank=3)
+    swap_rec = SimpleNamespace(
+        action_type="MERGE",
+        source_cell="A1",
+        target_cell="A2",
+        unit_type="portalkeeper",
+        confidence_pct=99,
+        merge_kind="portal_swap",
+    )
+    ok_swap, reason_swap = controller.can_merge(
+        state, swap_rec, target_hwnd=12345, ignore_cooldown=True, ignore_stability=True
+    )
+    assert ok_swap is True, reason_swap
+
+
+def test_high_ping_blocks_duplicate_dodge_and_unchanged_cell_remerge(monkeypatch):
+    controller = AutoMergeController(cooldown_seconds=0.5)
+    controller.enable()
+    state, rec = _merge_ready(monkeypatch, controller)
+
+    # Simulate already-sent dodge drag A1 -> B1 waiting for memory confirmation
+    sig = controller.pair_signature(state, "A1", "B1")
+    now_t = time.monotonic()
+    controller._last_merge_signature = ("A1", "B1", sig, now_t)
+    controller._recent_merge_cells["A1"] = (controller._cell_signature(state, "A1"), now_t)
+    controller._recent_merge_cells["B1"] = (controller._cell_signature(state, "B1"), now_t)
+
+    # Even with ignore_cooldown=True, exact same unchanged pair must be blocked
+    ok_dup, reason_dup = controller.can_merge(
+        state, rec, target_hwnd=12345, ignore_cooldown=True, ignore_stability=True
+    )
+    assert ok_dup is False
+    assert "confirm" in reason_dup.lower()
+
+    # Dragging A1 into a DIFFERENT cell C1 while A1 is still unchanged must also be blocked
+    state.board.set_cell(10, "shaman", rank=2)  # C1
+    rec_alt = ActionRecommendation(
+        rank_order=1,
+        action_type=PlayerActionType.MERGE,
+        source_cell="A1",
+        target_cell="C1",
+        unit_type="shaman",
+        rank=2,
+        confidence_pct=95,
+    )
+    ok_cell, reason_cell = controller.can_merge(
+        state, rec_alt, target_hwnd=12345, ignore_cooldown=True, ignore_stability=True
+    )
+    assert ok_cell is False
+    assert "confirm" in reason_cell.lower()
+
+    # Once A1 changes in memory (server confirmed merge), lock clears immediately
+    state.board.set_cell(0, "shaman", rank=3)
+    state.board.set_cell(10, "shaman", rank=3)
+    rec_new = ActionRecommendation(
+        rank_order=1,
+        action_type=PlayerActionType.MERGE,
+        source_cell="A1",
+        target_cell="C1",
+        unit_type="shaman",
+        rank=3,
+        confidence_pct=95,
+    )
+    ok_after, _ = controller.can_merge(
+        state, rec_new, target_hwnd=12345, ignore_cooldown=True, ignore_stability=True
+    )
+    assert ok_after is True
+

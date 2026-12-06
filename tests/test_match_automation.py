@@ -381,3 +381,36 @@ def test_hero_cooldown_ring_detector_and_tracker():
     ok_high, _ = tracker.can_trigger(st_ready, trigger_mode="danger_55", now=132.0, min_cooldown_sec=15.0)
     assert ok_always is True
     assert ok_high is False
+
+
+def test_upgrade_dps_only_and_allowed_slots():
+    board = Board(rows=3, cols=5)
+    board.set_cell(0, "Cultist", rank=3, confidence=1.0, upgrade_level=3)
+    board.set_cell(1, "Shaman", rank=2, confidence=1.0, upgrade_level=1)
+    board.set_cell(2, "Stasis", rank=2, confidence=1.0, upgrade_level=1)
+    board.set_cell(3, "Demonologist", rank=1, confidence=1.0, upgrade_level=1)
+    board.set_cell(4, "Dryad", rank=1, confidence=1.0, upgrade_level=1)
+
+    state = GameState(
+        game_screen_state="IN_MATCH",
+        board=board,
+        mana=750,
+        summon_cost=100,
+        hand_units=["cultist", "shaman", "stasis", "demonologist", "dryad"],
+    )
+
+    # Default dps_only must skip cheap L1 supports and upgrade carry Cultist (slot 0)
+    pick_dps = choose_deck_upgrade_slot(state, priority="dps_only", now=50.0)
+    assert pick_dps is not None and pick_dps[0] == 0 and pick_dps[1] == "cultist"
+
+    # Even if Cultist is already max level, dps_only does not burn mana on Shaman/Stasis/Dryad
+    assert choose_deck_upgrade_slot(state, known_levels={0: 5}, priority="dps_only", now=51.0) is None
+
+    # Explicit slot filter overrides auto filter and picks only from allowed_slots
+    pick_slot = choose_deck_upgrade_slot(
+        state,
+        priority="selected_slots",
+        allowed_slots=[2],
+        now=52.0,
+    )
+    assert pick_slot is not None and pick_slot[0] == 2 and pick_slot[1] == "stasis"
