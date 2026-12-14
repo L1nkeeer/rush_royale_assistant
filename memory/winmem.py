@@ -104,6 +104,13 @@ class ProcessError(RuntimeError):
     pass
 
 
+def proc_handle(proc_or_ic) -> int:
+    """Return raw Windows HANDLE as a positive int if backed by a live Process, else 0."""
+    p = getattr(proc_or_ic, "p", proc_or_ic)
+    h = getattr(p, "handle", None)
+    return h if type(h) is int and h > 0 else 0
+
+
 class Process:
     """Read-only view of another process' address space.
 

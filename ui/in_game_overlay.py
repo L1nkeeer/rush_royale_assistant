@@ -32,6 +32,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import QWidget
 
 from ai.archetypes import ArchetypeEngine
+from ui.native_overlay import NativeOverlayProxy, _HAVE_NATIVE_OVERLAY
 
 try:
     from game.combat_tracker import find_emergency_dodge_move as _find_emergency_dodge_move
@@ -238,6 +239,15 @@ class InGameTacticalOverlay(QWidget):
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(34)
         self._anim_timer.timeout.connect(self._on_anim_tick)
+
+        self._native_proxy: Optional[NativeOverlayProxy] = None
+        if (
+            _HAVE_NATIVE_OVERLAY
+            and IS_WINDOWS
+            and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
+            and bool(getattr(config, "use_native_overlay", True))
+        ):
+            self._native_proxy = NativeOverlayProxy(config)
 
     @staticmethod
     def _select_mono_font_family() -> str:
@@ -853,6 +863,8 @@ class InGameTacticalOverlay(QWidget):
                 self._anim_timer.stop()
 
     def closeEvent(self, event) -> None:
+        if self._native_proxy is not None:
+            self._native_proxy.close()
         if hasattr(self, "_geom_timer") and self._geom_timer.isActive():
             self._geom_timer.stop()
         if hasattr(self, "_anim_timer") and self._anim_timer.isActive():
@@ -876,6 +888,8 @@ class InGameTacticalOverlay(QWidget):
         """Sets the WinRR.exe target window handle."""
         if hwnd and int(hwnd) == int(self.winId()):
             return
+        if self._native_proxy is not None:
+            self._native_proxy.set_target_hwnd(int(hwnd or 0))
         if self._target_hwnd != hwnd:
             self._target_hwnd = hwnd
             self._last_target_geom = None
@@ -884,6 +898,8 @@ class InGameTacticalOverlay(QWidget):
     def set_session_active(self, active: bool) -> None:
         """Controls whether an assistant monitoring/recording session is active."""
         self._session_active = bool(active)
+        if self._native_proxy is not None:
+            self._native_proxy.set_session_active(self._session_active)
         if not self._session_active:
             self._recommendation = None
             self._recommendations = []
@@ -893,8 +909,17 @@ class InGameTacticalOverlay(QWidget):
             if self.isVisible():
                 self.hide()
         else:
-            self._sync_geometry()
-            self._sync_anim_timer()
+            if not self._native_owns_live_hwnd():
+                self._sync_geometry()
+                self._sync_anim_timer()
+
+    def _native_owns_live_hwnd(self) -> bool:
+        return bool(
+            self._native_proxy is not None
+            and IS_WINDOWS
+            and self._target_hwnd
+            and _user32.IsWindow(self._target_hwnd)
+        )
 
     def update_tactical(
         self,
@@ -935,6 +960,19 @@ class InGameTacticalOverlay(QWidget):
             if self._viewport_offset != viewport_offset:
                 self._viewport_offset = viewport_offset
                 self._geom_cache_key = None
+        if self._native_proxy is not None:
+            self._native_proxy.update_tactical(
+                recommendation=recommendation,
+                state=state,
+                calib=calib,
+                target_hwnd=target_hwnd,
+                viewport_offset=viewport_offset,
+                recommendations=recommendations,
+            )
+            if self._native_owns_live_hwnd():
+                if self.isVisible():
+                    self.hide()
+                return
         self._sync_anim_timer()
         if self.isVisible():
             self.update()
@@ -1042,6 +1080,11 @@ class InGameTacticalOverlay(QWidget):
             return
 
         if not self._session_active or not bool(getattr(self.config, "in_game_overlay_enabled", True)):
+            if self.isVisible():
+                self.hide()
+            return
+
+        if self._native_owns_live_hwnd():
             if self.isVisible():
                 self.hide()
             return

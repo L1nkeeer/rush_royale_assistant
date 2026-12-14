@@ -27,6 +27,17 @@ from game.board import Board
 from memory.board_source import display_name
 from memory.signals import MatchSignals, SignalReader
 
+try:
+    import rr_core as _rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core as _rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _rr_core = None
+        _HAVE_RR_CORE = False
+
 logger = logging.getLogger(__name__)
 
 MODES = ("CV", "MEMORY", "AUTO")
@@ -123,6 +134,9 @@ class MemoryBoardSource:
         self._hand = None
         self._hand_snapshot = None
         self._match_hint_live: bool = False
+        self._hub = _rr_core.TelemetryHub() if (_HAVE_RR_CORE and hasattr(_rr_core, "TelemetryHub")) else None
+        self._det_cache_board_id: Optional[int] = None
+        self._det_cache_rows: tuple = ()
 
         self.set_mode(mode)
 
@@ -411,6 +425,41 @@ class MemoryBoardSource:
                                     self._enemy_hp_damage = 0.0
                                 if hand is not None:
                                     self._hand_snapshot = hand
+                            if self._hub is not None:
+                                try:
+                                    snap_sig = signals
+                                    snap_hand = hand
+                                    cells_pack = [
+                                        (
+                                            c.unit_type if c.occupied else "",
+                                            int(c.rank),
+                                            int(c.upgrade_level),
+                                            float(c.confidence),
+                                            bool(getattr(c, "rank_known", True)),
+                                            bool(c.occupied),
+                                        )
+                                        for c in board.cells
+                                    ]
+                                    self._hub.publish_snapshot(
+                                        self.mode,
+                                        "ready",
+                                        "",
+                                        "memory" if units else "cv",
+                                        board.rows,
+                                        board.cols,
+                                        float(elapsed),
+                                        int(self._reads),
+                                        float(self._stamp),
+                                        cells_pack,
+                                        snap_sig.mana if snap_sig is not None else None,
+                                        snap_sig.wave if snap_sig is not None else None,
+                                        snap_sig.boss if snap_sig is not None else None,
+                                        list(snap_hand.unit_slugs()) if snap_hand is not None else None,
+                                        snap_hand.can_spawn if snap_hand is not None else None,
+                                        snap_hand.spawn_cost if snap_hand is not None else None,
+                                    )
+                                except Exception:
+                                    pass
                         except Exception as exc:  # process died mid-match
                             logger.debug("memory board read failed: %s", exc)
                             if stop_evt.is_set():
@@ -750,6 +799,12 @@ class MemoryBoardSource:
                 return False
             return (time.monotonic() - self._stamp) <= STALE_AFTER_SEC
 
+    def read_fast_slice(self):
+        """Wait-free atomic telemetry slice from Rust TelemetryHub (sub-0.1ms)."""
+        if self._hub is not None:
+            return self._hub.read_board_slice()
+        return None
+
     def latest(self) -> Optional[Board]:
         """Fresh board copy, or None when memory cannot be trusted right now."""
         with self._lock:
@@ -763,19 +818,20 @@ class MemoryBoardSource:
                 return None
             board = self._board
         clone = Board(rows=board.rows, cols=board.cols)
-        for idx, cell in enumerate(board.cells):
-            if idx >= len(clone.cells):
+        src_cells = board.cells
+        dst_cells = clone.cells
+        for idx, cell in enumerate(src_cells):
+            if idx >= len(dst_cells):
                 break
             if cell.occupied:
-                clone.set_cell(
-                    idx,
-                    cell.unit_type,
-                    rank=cell.rank,
-                    confidence=cell.confidence,
-                    upgrade_level=cell.upgrade_level,
-                )
-                clone.cells[idx].match_method = cell.match_method
-                clone.cells[idx].rank_known = bool(getattr(cell, "rank_known", True))
+                d = dst_cells[idx]
+                d.unit_type = cell.unit_type
+                d.rank = cell.rank
+                d.confidence = cell.confidence
+                d.upgrade_level = cell.upgrade_level
+                d.occupied = True
+                d.match_method = cell.match_method
+                d.rank_known = bool(getattr(cell, "rank_known", True))
         return clone
 
     def apply_to(self, state) -> bool:
@@ -792,15 +848,11 @@ class MemoryBoardSource:
         if board is not None:
             state.board = board
             state.game_screen_state = "IN_MATCH"
-            # The DEBUG panel and the preview overlay are fed from
-            # `unit_detections`, which the vision pipeline fills with CV guesses.
-            # Once memory is in charge, showing CV values there looks like the
-            # memory reader is wrong, so the table is rebuilt from the board the
-            # assistant actually uses.
-            detections = self._detections(board)
-            # Assign unconditionally: keeping the previous frame's CV rows on an
-            # empty memory board made the DEBUG panel describe pawns that are gone.
-            state.unit_detections = detections
+            src_board_id = id(self._board)
+            if self._det_cache_board_id != src_board_id or not self._det_cache_rows:
+                self._det_cache_rows = tuple(self._detections(board))
+                self._det_cache_board_id = src_board_id
+            state.unit_detections = list(self._det_cache_rows)
             applied_board = True
         else:
             with self._lock:

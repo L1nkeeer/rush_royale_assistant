@@ -1,0 +1,9 @@
+{
+  "deck_key": "dryad_harlequin_kobold_trapper_twins",
+  "matches_count": 1,
+  "samples_count": 665,
+  "top1_acc": 0.765,
+  "top3_acc": 0.971,
+  "trained_at": "2026-12-06 02:41:24",
+  "backend": "torch_mlp"
+}

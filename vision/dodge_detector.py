@@ -10,6 +10,17 @@ from ai.modifier_advisor import extract_viewport
 from game.units import unit_slug
 
 try:
+    import rr_core as _rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core as _rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _rr_core = None
+        _HAVE_RR_CORE = False
+
+try:
     import cv2  # type: ignore
     import numpy as np  # type: ignore
 
@@ -86,6 +97,11 @@ class BossStrikeDetector:
         self._template_dir = Path(template_dir) if template_dir is not None else _DEFAULT_TEMPLATE_DIR
         self._raw_templates: Dict[str, Tuple[str, Any, Any]] = {}
         self._scaled_templates: Dict[Tuple[str, int], Tuple[Any, Any]] = {}
+        self._rust = (
+            _rr_core.RustStrikeDetector(hold_sec=self.hold_sec)
+            if (_HAVE_RR_CORE and hasattr(_rr_core, "RustStrikeDetector"))
+            else None
+        )
         self._load_templates()
 
     def _load_templates(self) -> None:
@@ -98,7 +114,7 @@ class BossStrikeDetector:
             img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
             if img is None or img.ndim != 3:
                 continue
-            bgr = img[:, :, :3].copy()
+            bgr = np.ascontiguousarray(img[:, :, :3].copy())
             if img.shape[2] >= 4:
                 mask = (img[:, :, 3] > 32).astype(np.uint8) * 255
             else:
@@ -106,6 +122,15 @@ class BossStrikeDetector:
             if int(np.count_nonzero(mask)) < 16:
                 continue
             self._raw_templates[key] = (default_threat, bgr, mask)
+            if self._rust is not None:
+                self._rust.add_template(
+                    key,
+                    default_threat,
+                    int(bgr.shape[1]),
+                    int(bgr.shape[0]),
+                    bgr.tobytes(),
+                    np.ascontiguousarray(mask).tobytes(),
+                )
 
     def _match_reticle_templates(
         self,
@@ -178,6 +203,8 @@ class BossStrikeDetector:
         self._cell_changed_at.clear()
         self._streaks.clear()
         self._active_targets.clear()
+        if self._rust is not None:
+            self._rust.reset()
 
     def detect_targeted_cells(
         self,
@@ -227,6 +254,57 @@ class BossStrikeDetector:
             and not prefer_assassin
             and not prefer_warlock
         )
+
+        if (
+            self._rust is not None
+            and hasattr(vp, "dtype")
+            and vp.dtype == np.uint8
+            and vp.ndim == 3
+            and vp.shape[2] == 3
+        ):
+            rust_cells = []
+            for cell in cells:
+                lbl = str(getattr(cell, "label", "") or "").upper()
+                if not lbl:
+                    continue
+                occ = not getattr(cell, "is_empty", True) and bool(getattr(cell, "occupied", True))
+                if not occ:
+                    rust_cells.append((lbl, "", 0, False, 0, 0, 0, 0))
+                    continue
+                u_slug = unit_slug(getattr(cell, "unit_type", ""))
+                rank = max(1, int(getattr(cell, "rank", 1) or 1))
+                r_idx = int(getattr(cell, "row", 0) or 0)
+                c_idx = int(getattr(cell, "column", 0) or 0)
+                x1 = max(0, int(bx + c_idx * cw - pad_x))
+                y1 = max(0, int(by + r_idx * ch - pad_y))
+                x2 = min(vw, int(bx + (c_idx + 1) * cw + pad_x))
+                y2 = min(vh, int(by + (r_idx + 1) * ch + pad_y))
+                rust_cells.append((lbl, u_slug, rank, True, x1, y1, x2, y2))
+
+            if vp.strides[1] == 3 and vp.strides[2] == 1:
+                return self._rust.detect_ptr(
+                    int(vp.ctypes.data),
+                    int(vw),
+                    int(vh),
+                    int(vp.strides[0]),
+                    rust_cells,
+                    prefer_assassin,
+                    prefer_warlock,
+                    known_non_strike_boss,
+                    now_ts,
+                )
+            vp_c = np.ascontiguousarray(vp)
+            return self._rust.detect_ptr(
+                int(vp_c.ctypes.data),
+                int(vw),
+                int(vh),
+                int(vp_c.strides[0]),
+                rust_cells,
+                prefer_assassin,
+                prefer_warlock,
+                known_non_strike_boss,
+                now_ts,
+            )
 
         occupied_labels = set()
         for cell in cells:

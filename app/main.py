@@ -21,11 +21,7 @@ APPLICATION_ROOT = (
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from PyQt6.QtWidgets import QApplication
-
 from app.config import AssistantConfig, CaptureSource
-from ui.main_window import MainWindow
-from ui.theme import DARK_STYLESHEET
 
 _fault_log_handle = None
 
@@ -201,6 +197,17 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Use legacy PyQt6 widgets instead of Hybrid Rushcode UI",
     )
+    parser.add_argument(
+        "--lightweight",
+        "--webview2",
+        action="store_true",
+        help="Launch Qt-free WebView2/Edge shell + Rust Direct2D ESP overlay",
+    )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="Run headless Rust WebUI server + Direct2D ESP without browser/Qt",
+    )
     return parser.parse_args()
 
 
@@ -215,6 +222,20 @@ def main() -> int:
 
     logger = logging.getLogger("Main")
     logger.info("Initializing Rushcode...")
+
+    use_lightweight = (
+        bool(getattr(args, "lightweight", False))
+        or bool(getattr(args, "headless", False))
+        or os.environ.get("RUSHCODE_LIGHTWEIGHT", "").strip().lower() in ("1", "true", "yes")
+    )
+    if use_lightweight:
+        from ui.lightweight_shell import run_lightweight
+
+        return run_lightweight(args)
+
+    from PyQt6.QtWidgets import QApplication
+    from ui.main_window import MainWindow
+    from ui.theme import DARK_STYLESHEET
 
     config = AssistantConfig.load()
     if args.mock:

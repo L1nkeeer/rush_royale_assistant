@@ -12,6 +12,23 @@ from typing import List, Optional, Set
 
 from game.game_state import GameState
 
+try:
+    import rr_core as _rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core as _rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _rr_core = None
+        _HAVE_RR_CORE = False
+
+_CELL_LABELS = (
+    "A1", "A2", "A3", "A4", "A5",
+    "B1", "B2", "B3", "B4", "B5",
+    "C1", "C2", "C3", "C4", "C5",
+)
+
 
 class DeckArchetype(str, Enum):
     CULTIST = "CULTIST"
@@ -109,6 +126,26 @@ class ArchetypeEngine:
         if state is None:
             return DeckArchetype.GENERAL
 
+        board = getattr(state, "board", None)
+        cells = getattr(board, "cells", None) if board else None
+        if (
+            _HAVE_RR_CORE
+            and hasattr(_rr_core, "evaluate_archetype_state_py")
+            and cells is not None
+            and len(cells) == 15
+        ):
+            board_units = [
+                (
+                    str(getattr(c, "unit_type", "") or "") if not getattr(c, "is_empty", True) else "",
+                    int(getattr(c, "rank", 0) or 0) if not getattr(c, "is_empty", True) else 0,
+                )
+                for c in cells
+            ]
+            hand_u = [str(u) for u in (getattr(state, "hand_units", None) or []) if u]
+            deck_u = [str(u) for u in (getattr(state, "deck_units", None) or []) if u]
+            arch_str, _mask = _rr_core.evaluate_archetype_state_py(hand_u, deck_u, board_units, override)
+            return DeckArchetype[arch_str]
+
         scores = {
             DeckArchetype.CULTIST: 0.0,
             DeckArchetype.BLADE_DANCER: 0.0,
@@ -139,6 +176,26 @@ class ArchetypeEngine:
         protected: Set[str] = set()
         board = getattr(state, "board", None)
         if not board or not getattr(board, "cells", None):
+            return protected
+
+        if (
+            _HAVE_RR_CORE
+            and hasattr(_rr_core, "evaluate_archetype_state_py")
+            and len(board.cells) == 15
+            and archetype != DeckArchetype.AUTO
+        ):
+            board_units = [
+                (
+                    str(getattr(c, "unit_type", "") or "") if not getattr(c, "is_empty", True) else "",
+                    int(getattr(c, "rank", 0) or 0) if not getattr(c, "is_empty", True) else 0,
+                )
+                for c in board.cells
+            ]
+            _arch_str, mask = _rr_core.evaluate_archetype_state_py([], [], board_units, archetype.value)
+            if mask:
+                for i in range(15):
+                    if mask & (1 << i):
+                        protected.add(board.cells[i].label)
             return protected
 
         if archetype == DeckArchetype.CULTIST:
@@ -233,8 +290,28 @@ class ArchetypeEngine:
         override_archetype: Optional[str] = None,
     ) -> ArchetypeEvaluation:
         board = getattr(state, "board", None)
-        archetype = self.detect_archetype(state, override=override_archetype)
-        protected = self.find_protected_cells(state, archetype)
+        if (
+            _HAVE_RR_CORE
+            and hasattr(_rr_core, "evaluate_archetype_state_py")
+            and board is not None
+            and getattr(board, "cells", None) is not None
+            and len(board.cells) == 15
+        ):
+            board_units = [
+                (
+                    str(getattr(c, "unit_type", "") or "") if not getattr(c, "is_empty", True) else "",
+                    int(getattr(c, "rank", 0) or 0) if not getattr(c, "is_empty", True) else 0,
+                )
+                for c in board.cells
+            ]
+            hand_u = [str(u) for u in (getattr(state, "hand_units", None) or []) if u]
+            deck_u = [str(u) for u in (getattr(state, "deck_units", None) or []) if u]
+            arch_str, mask = _rr_core.evaluate_archetype_state_py(hand_u, deck_u, board_units, override_archetype)
+            archetype = DeckArchetype[arch_str]
+            protected = {board.cells[i].label for i in range(15) if mask & (1 << i)}
+        else:
+            archetype = self.detect_archetype(state, override=override_archetype)
+            protected = self.find_protected_cells(state, archetype)
 
         c_tgt = board.get_cell_by_label(tgt_label) if (board and tgt_label) else None
 

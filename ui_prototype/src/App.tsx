@@ -23,6 +23,7 @@ import { ModuleListPane } from "@/components/deadcode/ModuleListPane";
 import { OnboardingTour } from "@/components/deadcode/OnboardingTour";
 import { StartupIntroOverlay } from "@/components/deadcode/StartupIntroOverlay";
 import { StatusFooter } from "@/components/deadcode/StatusFooter";
+import { SystemNoticeModal } from "@/components/deadcode/SystemNoticeModal";
 import { MiniHud } from "@/components/overlays/MiniHud";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { cn } from "@/lib/utils";
@@ -231,6 +232,7 @@ export function App() {
         (e.key === "Escape" &&
           !paletteOpen &&
           !store.settingsOpen &&
+          !store.activeNotice &&
           store.mergeMode === "autopilot")
       ) {
         e.preventDefault();
@@ -238,7 +240,7 @@ export function App() {
         return;
       }
 
-      if (inInput || paletteOpen || store.settingsOpen) return;
+      if (inInput || paletteOpen || store.settingsOpen || store.activeNotice) return;
 
       if (e.key === "F6") {
         e.preventDefault();
@@ -350,6 +352,7 @@ export function App() {
 
       {!store.isDesktop ? <MiniHud store={store} /> : null}
       <SettingsModal store={store} />
+      <SystemNoticeModal store={store} />
       <OnboardingTour store={store} />
       <StartupIntroOverlay
         key={store.introRunId}

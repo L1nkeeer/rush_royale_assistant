@@ -94,6 +94,7 @@ class CalibrationDialogManager:
             logger.exception(f"Critical error initializing calibration dialog: {e}")
             if parent is not None:
                 msg_box = QMessageBox(parent)
+                install_dark_titlebar(msg_box)
                 msg_box.setIcon(QMessageBox.Icon.Critical)
                 msg_box.setWindowTitle("CALIBRATION ERROR")
                 msg_box.setText("CALIBRATION ERROR")
@@ -636,6 +637,7 @@ class CalibrationDialog(QDialog):
             # rewrote the label with the same numbers and changed nothing.
             # Say what actually happens instead of showing a fake choice.
             msg_box = QMessageBox(self)
+            install_dark_titlebar(msg_box)
             msg_box.setIcon(QMessageBox.Icon.Information)
             msg_box.setWindowTitle("Viewport Auto-Detection")
             msg_box.setText("Viewport is detected from each frame automatically.")
@@ -1010,6 +1012,7 @@ class CalibrationDialog(QDialog):
         logger.error(f"Calibration error during [{operation}]: {err}", exc_info=True)
         try:
             msg_box = QMessageBox(self)
+            install_dark_titlebar(msg_box)
             msg_box.setIcon(QMessageBox.Icon.Critical)
             msg_box.setWindowTitle("CALIBRATION ERROR")
             msg_box.setText("CALIBRATION ERROR")

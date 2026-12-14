@@ -635,3 +635,77 @@ def test_bridge_dedup_arrows_clock_dragon_labels_and_auto_deck_detection(tmp_pat
     assert mw.config.deck_archetype == "AUTO"
     assert mw.config.deck_units == ["cultist", "dryad", "harlequin", "clock", "witch"]
 
+
+def test_hybrid_notices_replace_legacy_qmessagebox(tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+    from ui.main_window import MainWindow
+
+    mw = _make_stub_main_window(tmp_path)
+    bridge = HybridBridge(mw)  # type: ignore[arg-type]
+    mw.hybrid_shell = SimpleNamespace(bridge=bridge)
+    mw._is_hybrid_ui_active = lambda: MainWindow._is_hybrid_ui_active(mw)
+    mw._show_hybrid_notice = lambda **kw: MainWindow._show_hybrid_notice(mw, **kw)
+    mw._shutdown_thread = None
+    mw.isVisible = lambda: True
+
+    received_notices: list[dict] = []
+    received_toasts: list[str] = []
+    bridge.noticeRequested.connect(lambda raw: received_notices.append(json.loads(raw)))
+    bridge.toastMessage.connect(received_toasts.append)
+
+    popups: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: popups.append("warning"))
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: popups.append("information"))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: popups.append("critical"))
+    monkeypatch.setattr(QMessageBox, "exec", lambda self, *a, **k: popups.append("exec"))
+
+    # 1. Unbound window on _start_recording emits CAPTURE_UNBOUND modal notice instead of QMessageBox
+    mw.recorder.capture.get_diagnostics = lambda: {"target_process": "None"}
+    MainWindow._start_recording(mw)
+    assert popups == []
+    assert len(received_notices) == 1
+    assert received_notices[0]["code"] == "CAPTURE_UNBOUND"
+    assert received_notices[0]["level"] == "warning"
+    assert [a["id"] for a in received_notices[0]["actions"]] == [
+        "open_window_capture",
+        "auto_bind_and_start",
+        "dismiss",
+    ]
+    snap = bridge.build_snapshot(include_config=False)
+    assert snap["errorsCount"] == 1
+    assert snap["lastNotice"]["code"] == "CAPTURE_UNBOUND"
+
+    # 2. _show_recording_error emits RECORDING_ERROR notice with retry action
+    MainWindow._show_recording_error(mw, "Match Start", "boom", "STOPPED")
+    assert popups == []
+    assert received_notices[-1]["code"] == "RECORDING_ERROR"
+    assert received_notices[-1]["actions"][0]["id"] == "retry_start_recording"
+    assert bridge.build_snapshot(include_config=False)["errorsCount"] == 2
+
+    # 3. clear_errors resets errorsCount
+    bridge.dispatchCommand("clear_errors", "{}")
+    assert bridge.build_snapshot(include_config=False)["errorsCount"] == 0
+
+    # 4. _on_stop_finished in hybrid mode emits toast + feed event (no QMessageBox)
+    mw._stop_thread = None
+    mw.latest_game_state = None
+    mw.latest_raw_frame = None
+    mw._last_recommendations = []
+    mw.btn_start = SimpleNamespace(setEnabled=lambda *a: None)
+    mw.btn_pause = SimpleNamespace(setEnabled=lambda *a: None, setText=lambda *a: None)
+    mw.btn_stop = SimpleNamespace(setEnabled=lambda *a: None, setText=lambda *a: None)
+    mw.btn_gv_pause = SimpleNamespace(setEnabled=lambda *a: None, setText=lambda *a: None)
+    mw.btn_gv_stop = SimpleNamespace(setEnabled=lambda *a: None, setText=lambda *a: None)
+    mw.preview_widget = SimpleNamespace(
+        set_active_recommendation=lambda *a: None,
+        clear_frame=lambda: None,
+        set_recording_status=lambda **kw: None,
+    )
+    mw._update_real_game_pipeline_state = lambda: None
+    mw._sync_preview_timer = lambda: None
+    mw.video_bg = None
+    MainWindow._on_stop_finished(mw, True, {"actions": 12, "duration": "01:23", "states": 45}, None)
+    assert popups == []
+    assert any("Запись завершена: 12 действ., 01:23" in t for t in received_toasts)
+
+

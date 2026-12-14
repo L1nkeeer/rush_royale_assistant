@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from memory.il2cpp import Field, Il2Cpp, Klass
-from memory.winmem import Process, ProcessError
+from memory.winmem import Process, ProcessError, proc_handle
 from game.units import slug_from_animation
 
 try:
@@ -268,6 +268,45 @@ class BoardMemory:
         groups: Dict[Tuple[str, int], BoardGroup] = {}
         slot_field = self._board_fields["index"]
         group_f = self._board_fields.get("group")
+        slot_ptr_f = self._board_fields.get("slot")
+        link_f = self._board_fields.get("link")
+
+        if _HAVE_RR_CORE and objects:
+            h_val = proc_handle(self.proc)
+            if h_val:
+                try:
+                    raw = rr_core.batch_read_board_groups_py(
+                        h_val,
+                        objects,
+                        self._board_klass.address if self._board_klass else 0,
+                        self._board_klass.name if self._board_klass else "",
+                        slot_field.offset,
+                        group_f.offset if group_f else 0,
+                        slot_ptr_f.offset if slot_ptr_f else 0,
+                        link_f.offset if link_f else 0,
+                    )
+                    for obj, debug, gid, slot, link, slot_valid in raw:
+                        m = _INDEX_RE.search(debug)
+                        if not m:
+                            continue
+                        eff = _EFFECT_RE.search(debug)
+                        if eff and eff.group(1).lower() == "true":
+                            continue
+                        pm = _PLAYER_RE.search(debug)
+                        player = pm.group(1) if pm else ""
+                        key = (player, int(gid or 0))
+                        group = groups.get(key)
+                        if group is None:
+                            group = groups[key] = BoardGroup(player, int(gid or 0))
+                        group.objects.append(obj)
+                        group.slots += 1
+                        if link_f and link:
+                            group.linked = True
+                        if slot_ptr_f and slot and slot_valid:
+                            group.cells.setdefault(int(m.group(1)), slot)
+                    return list(groups.values())
+                except Exception as exc:
+                    logger.debug("batch_read_board_groups_py failed: %s", exc)
 
         for obj in objects:
             klass = self.ic.class_of(obj)
@@ -305,6 +344,37 @@ class BoardMemory:
         group.cells = {}
         group.linked = False
         group.slots = 0
+
+        if _HAVE_RR_CORE and group.objects:
+            h_val = proc_handle(self.proc)
+            if h_val:
+                try:
+                    raw = rr_core.batch_read_board_groups_py(
+                        h_val,
+                        group.objects,
+                        self._board_klass.address if self._board_klass else 0,
+                        self._board_klass.name if self._board_klass else "",
+                        slot_field.offset,
+                        0,
+                        slot_ptr_f.offset if slot_ptr_f else 0,
+                        link_f.offset if link_f else 0,
+                    )
+                    for _obj, debug, _gid, slot, link, slot_valid in raw:
+                        m = _INDEX_RE.search(debug)
+                        if not m:
+                            continue
+                        eff = _EFFECT_RE.search(debug)
+                        if eff and eff.group(1).lower() == "true":
+                            continue
+                        group.slots += 1
+                        if link_f and link:
+                            group.linked = True
+                        if slot_ptr_f and slot and slot_valid:
+                            group.cells.setdefault(int(m.group(1)), slot)
+                    return
+                except Exception as exc:
+                    logger.debug("batch_read_board_groups_py (_fill_group) failed: %s", exc)
+
         for obj in group.objects:
             klass = self.ic.class_of(obj)
             if klass is None or klass.name != self._board_klass.name:
@@ -438,8 +508,39 @@ class BoardMemory:
             return False
         return _plausible_ptr(self.ic.p.u64(pawn + 0x10))
 
+    def _ensure_slot_fields(self, slot: int) -> None:
+        if not slot or self.ic is None:
+            return
+        if self._pawn_field is None:
+            self._pawn_of_slot(slot)
+        if self._rank_field is None or self._rank_member is None:
+            self._rank_of(slot)
+
     def _live_cells(self, group: BoardGroup) -> int:
         """Cells whose pawn is still a real live view in the engine."""
+        if _HAVE_RR_CORE and group.cells:
+            h_val = proc_handle(self.proc)
+            if h_val:
+                slots = [s for s in group.cells.values() if s]
+                if slots:
+                    self._ensure_slot_fields(slots[0])
+                    if self._pawn_field is not None:
+                        try:
+                            cells = rr_core.batch_read_board_cells_py(
+                                h_val,
+                                slots,
+                                0,
+                                0,
+                                self._pawn_field.offset,
+                                self._unit_klass.address if self._unit_klass else 0,
+                                self._unit_klass.name if self._unit_klass else "",
+                                0x20,
+                                0x50,
+                                "",
+                            )
+                            return sum(1 for _r, pawn, alive, _p in cells if pawn and alive)
+                        except Exception:
+                            pass
         live = 0
         for slot in group.cells.values():
             pawn = self._pawn_of_slot(slot)
@@ -604,43 +705,67 @@ class BoardMemory:
         # the board for seconds without adding anything.
         sweep = self._pawn_index(force=True) if exhaustive else None
 
-        ranks_by_slot: Dict[int, Optional[int]] = {}
-        if _HAVE_RR_CORE and self.proc and getattr(self.proc, "handle", None) and self._rank_field and self._rank_member:
-            try:
-                h_val = int(self.proc.handle)
-                valid_slots = [s for idx, s in sorted(group.cells.items()) if (0 <= idx < rows * cols) and s]
+        sorted_items = [(idx, s) for idx, s in sorted(group.cells.items()) if (0 <= idx < rows * cols)]
+        batch_by_slot: Dict[int, Tuple[Optional[int], int, bool, Optional[str]]] = {}
+        if _HAVE_RR_CORE and sorted_items:
+            h_val = proc_handle(self.proc)
+            if h_val:
+                valid_slots = [s for _idx, s in sorted_items if s]
                 if valid_slots:
-                    b_ranks = rr_core.batch_read_ranks_py(
-                        h_val, valid_slots, self._rank_field.offset, self._rank_member.offset
-                    )
-                    for s, r in zip(valid_slots, b_ranks):
-                        ranks_by_slot[s] = r
-            except Exception as e:
-                logger.debug("batch_read_ranks_py failed: %s", e)
+                    self._ensure_slot_fields(valid_slots[0])
+                    spec = self.cfg.get("prefab_name") or {}
+                    go_off = int(str(spec.get("gameobject_offset", "0x20")), 0)
+                    name_off = int(str(spec.get("name_offset", "0x50")), 0)
+                    prefix = str(spec.get("prefix", "Pawn"))
+                    try:
+                        b_cells = rr_core.batch_read_board_cells_py(
+                            h_val,
+                            valid_slots,
+                            self._rank_field.offset if self._rank_field else 0,
+                            self._rank_member.offset if self._rank_member else 0,
+                            self._pawn_field.offset if self._pawn_field else 0,
+                            self._unit_klass.address if self._unit_klass else 0,
+                            self._unit_klass.name if self._unit_klass else "",
+                            go_off,
+                            name_off,
+                            prefix,
+                        )
+                        for s, row_tuple in zip(valid_slots, b_cells):
+                            batch_by_slot[s] = row_tuple
+                    except Exception as e:
+                        logger.debug("batch_read_board_cells_py failed: %s", e)
 
-        for index, slot in sorted(group.cells.items()):
-            if not (0 <= index < rows * cols):
-                continue
-            rank = ranks_by_slot.get(slot) if slot in ranks_by_slot else self._rank_of(slot)
-            # `read_field_ptr` returns 0 for an empty field; a bare `is None`
-            # test then treated every empty cell as a live pawn ("UNKNOWN").
-            pawn = self._pawn_of_slot(slot) or None
-            if pawn:
-                klass = self.ic.class_of(pawn)
-                if klass is None or klass.name != self._unit_klass.name:
-                    pawn = None
-                elif not self._pawn_alive(pawn):
-                    # Merged away / sold: the managed PawnController survives for
-                    # a while with its native object destroyed. Treating it as a
-                    # unit made the pawn stay on the board until something new
-                    # spawned in that cell.
-                    pawn = None
-            if pawn is None and sweep is not None:
-                for candidate in sweep.get(slot) or []:
-                    if self._prefab_name(candidate):
-                        pawn = candidate
-                        break
-            prefab = self._prefab_name(pawn) if pawn else None
+        for index, slot in sorted_items:
+            if slot in batch_by_slot:
+                rank, b_pawn, b_alive, prefab = batch_by_slot[slot]
+                pawn = b_pawn if (b_pawn and b_alive) else None
+                if pawn is None and sweep is not None:
+                    for candidate in sweep.get(slot) or []:
+                        if self._prefab_name(candidate):
+                            pawn = candidate
+                            prefab = self._prefab_name(pawn)
+                            break
+            else:
+                rank = self._rank_of(slot)
+                # `read_field_ptr` returns 0 for an empty field; a bare `is None`
+                # test then treated every empty cell as a live pawn ("UNKNOWN").
+                pawn = self._pawn_of_slot(slot) or None
+                if pawn:
+                    klass = self.ic.class_of(pawn)
+                    if klass is None or klass.name != self._unit_klass.name:
+                        pawn = None
+                    elif not self._pawn_alive(pawn):
+                        # Merged away / sold: the managed PawnController survives for
+                        # a while with its native object destroyed. Treating it as a
+                        # unit made the pawn stay on the board until something new
+                        # spawned in that cell.
+                        pawn = None
+                if pawn is None and sweep is not None:
+                    for candidate in sweep.get(slot) or []:
+                        if self._prefab_name(candidate):
+                            pawn = candidate
+                            break
+                prefab = self._prefab_name(pawn) if pawn else None
             # "MageCold" / "PawnMageCold(Clone)" -> "coldmage", i.e. the slug the
             # deck, the CV pipeline and DISPLAY_NAMES already agree on.
             label = slug_from_animation(prefab) if prefab else ""

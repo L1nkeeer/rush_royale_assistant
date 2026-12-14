@@ -696,6 +696,8 @@ class ImitationPolicyManager:
         self.data_dir = Path(data_dir) if data_dir else Path("data")
         self.models_dir = self.data_dir / "models"
         self._cache: Dict[str, LinearOrMLPPolicy] = {}
+        self._state_cache_key: Optional[Any] = None
+        self._state_cache_val: Optional[Tuple[Optional[LinearOrMLPPolicy], np.ndarray]] = None
         self.reload()
 
     def reload(self) -> int:
@@ -728,16 +730,88 @@ class ImitationPolicyManager:
             "global": global_meta,
         }
 
-    def score_candidate(self, candidate: Any, state: GameState, match_elapsed_sec: float = 0.0) -> Tuple[float, str]:
+    def _cached_policy_and_prefix(
+        self, state: GameState, match_elapsed_sec: float = 0.0
+    ) -> Tuple[Optional[LinearOrMLPPolicy], Optional[np.ndarray]]:
+        if not self._cache:
+            return None, None
+        board = getattr(state, "board", None)
+        cells = getattr(board, "cells", None) if board is not None else None
+        if cells is not None:
+            board_sig = tuple(
+                (
+                    getattr(c, "unit_type", "") if not getattr(c, "is_empty", True) else "",
+                    int(getattr(c, "rank", 0) or 0) if not getattr(c, "is_empty", True) else 0,
+                    int(getattr(c, "stacks", 0) or 0) if not getattr(c, "is_empty", True) else 0,
+                )
+                for c in cells
+            )
+        else:
+            board_sig = ()
+        hand_u = tuple(getattr(state, "hand_units", None) or ())
+        deck_u = tuple(getattr(state, "deck_units", None) or ())
+        stacks_sig = tuple(sorted((getattr(state, "pawn_stacks", None) or {}).items()))
+        key = (
+            board_sig,
+            hand_u,
+            deck_u,
+            stacks_sig,
+            getattr(state, "mana", 0),
+            getattr(state, "summon_cost", 100),
+            getattr(state, "wave", 1),
+            getattr(state, "boss_timer_sec", 30.0),
+            getattr(state, "danger_level", 0.0),
+            getattr(state, "damage_rate", 0.0),
+            getattr(state, "hero_ability_ready", None),
+            getattr(state, "hero_ability", ""),
+            getattr(state, "battle_spell_ready", None),
+            round(float(match_elapsed_sec), 2),
+        )
+        if self._state_cache_key == key and self._state_cache_val is not None:
+            return self._state_cache_val
         policy = self.get_policy(state)
         if policy is None:
+            self._state_cache_key = key
+            self._state_cache_val = (None, None)
+            return None, None
+        prefix = _extract_state_prefix(state, match_elapsed_sec)
+        self._state_cache_key = key
+        self._state_cache_val = (policy, prefix)
+        return policy, prefix
+
+    def score_candidate(self, candidate: Any, state: GameState, match_elapsed_sec: float = 0.0) -> Tuple[float, str]:
+        policy, prefix = self._cached_policy_and_prefix(state, match_elapsed_sec)
+        if policy is None or prefix is None:
             return 0.0, ""
-        feat = extract_decision_features(state, candidate, match_elapsed_sec).reshape(1, -1)
+        board = getattr(state, "board", None)
+        suffix = _extract_option_suffix(board, candidate)
+        feat = np.concatenate((prefix, suffix), axis=0).reshape(1, -1)
         raw_logit = float(policy.score_batch(feat)[0])
         # Bounded preference adjustment in [-5.0, +5.0]
         bonus = round(5.0 * math.tanh(raw_logit / 2.5), 2)
         deck_lbl = policy.meta.get("deck_key", "learned")
         return bonus, f"learned policy ({deck_lbl}: {bonus:+.1f})"
+
+    def score_candidates_batch(
+        self, candidates: List[Any], state: GameState, match_elapsed_sec: float = 0.0
+    ) -> List[Tuple[float, str]]:
+        if not candidates:
+            return []
+        policy, prefix = self._cached_policy_and_prefix(state, match_elapsed_sec)
+        if policy is None or prefix is None:
+            return [(0.0, "") for _ in candidates]
+        board = getattr(state, "board", None)
+        mat = np.empty((len(candidates), FEATURE_DIM), dtype=np.float32)
+        mat[:, :22] = prefix
+        for idx, cand in enumerate(candidates):
+            mat[idx, 22:] = _extract_option_suffix(board, cand)
+        logits = policy.score_batch(mat)
+        deck_lbl = policy.meta.get("deck_key", "learned")
+        out: List[Tuple[float, str]] = []
+        for raw_logit in logits:
+            bonus = round(5.0 * math.tanh(float(raw_logit) / 2.5), 2)
+            out.append((bonus, f"learned policy ({deck_lbl}: {bonus:+.1f})"))
+        return out
 
     def rank_all_actions(self, state: GameState, match_elapsed_sec: float = 0.0) -> List[Tuple[CandidateOption, float]]:
         policy = self.get_policy(state)

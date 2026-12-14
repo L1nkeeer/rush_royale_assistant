@@ -1,0 +1,9 @@
+{
+  "deck_key": "dryad_genie_harlequin_mysticalsword_scrapper",
+  "matches_count": 2,
+  "samples_count": 25,
+  "top1_acc": 1.0,
+  "top3_acc": 1.0,
+  "trained_at": "2026-12-06 02:40:04",
+  "backend": "torch_mlp"
+}

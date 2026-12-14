@@ -1,8 +1,18 @@
 use pyo3::prelude::*;
-use rayon::prelude::*;
-use std::collections::{HashMap, HashSet};
-use std::ffi::c_void;
+use std::collections::HashMap;
 use std::f64::consts::PI;
+
+mod ai;
+#[cfg(windows)]
+mod il2cpp;
+#[cfg(windows)]
+mod overlay;
+#[cfg(windows)]
+mod readers;
+mod scanner;
+mod telemetry;
+mod vision;
+mod web_shell;
 
 // ============================================================================
 // 1. Fast PRNG
@@ -129,354 +139,57 @@ pub struct CandidateMove {
     pub reason: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum UnitRole {
-    Dps,
-    Support,
-    Control,
-    Economy,
-    Special,
-}
-
-struct FastPolicy {
-    role: UnitRole,
-    guard_rank: Option<i64>,
-    guard_veto: bool,
-    dryad_priority: i32,
-}
-
-fn fast_norm_unit(name: &str) -> String {
-    let mut clean = String::with_capacity(name.len());
-    for c in name.chars() {
-        if !c.is_whitespace() && c != '_' && c != '-' {
-            for lc in c.to_lowercase() {
-                clean.push(lc);
-            }
-        }
-    }
-
-    match clean.as_str() {
-        "clockofpower" => "clock".to_string(),
-        "witchdoctor" => "shaman".to_string(),
-        "magecold" => "coldmage".to_string(),
-        "herodragon" | "dragon" | "pawnherodragon" | "дракончик" | "дракон" | "утильщик" | "скраппер" => "scrapper".to_string(),
-        "dance" | "blade_dancer" | "танцовщица" | "танец" => "bladedancer".to_string(),
-        "культист" => "cultist".to_string(),
-        "монах" => "monk".to_string(),
-        "инквизитор" | "инк" => "inquisitor".to_string(),
-        "дх" | "охотник" | "охотникнадемонов" | "demon_hunter" => "demonhunter".to_string(),
-        "дриада" => "dryad".to_string(),
-        "арлекин" => "harlequin".to_string(),
-        "мим" => "mime".to_string(),
-        "джин" | "джинн" => "genie".to_string(),
-        "призыватель" | "суммонер" => "summoner".to_string(),
-        "статуя" => "knightstatue".to_string(),
-        "химик" => "chemist".to_string(),
-        "траппер" => "trapper".to_string(),
-        _ => clean,
-    }
-}
-
-fn fast_get_policy(unit: &str) -> FastPolicy {
-    match unit {
-        "witch" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 1 },
-        "clock" => FastPolicy { role: UnitRole::Support, guard_rank: Some(2), guard_veto: false, dryad_priority: 0 },
-        "knightstatue" => FastPolicy { role: UnitRole::Support, guard_rank: Some(4), guard_veto: false, dryad_priority: 0 },
-        "coldmage" | "trapper" | "bombardier" => FastPolicy { role: UnitRole::Control, guard_rank: None, guard_veto: false, dryad_priority: 0 },
-        "priestess" | "vampire" => FastPolicy { role: UnitRole::Economy, guard_rank: None, guard_veto: false, dryad_priority: 0 },
-        "shaman" | "summoner" | "chemist" | "portalkeeper" | "grindstone" | "sharpshooter" => {
-            FastPolicy { role: UnitRole::Support, guard_rank: None, guard_veto: false, dryad_priority: 0 }
-        }
-        "dryad" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 1 },
-        "harlequin" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 0 },
-        "mime" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 0 },
-        "scrapper" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 0 },
-        "sword" | "mysticalsword" => FastPolicy { role: UnitRole::Special, guard_rank: None, guard_veto: false, dryad_priority: 0 },
-        "demonhunter" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
-        "inquisitor" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
-        "cultist" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
-        "monk" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
-        "bladedancer" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
-        "genie" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(3), guard_veto: true, dryad_priority: 1 },
-        "boreas" | "bruiser" | "engineer" => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
-        _ => FastPolicy { role: UnitRole::Dps, guard_rank: Some(5), guard_veto: true, dryad_priority: 0 },
-    }
+fn to_candidate_moves(raw: Vec<(String, String, String, f64, bool, String)>) -> Vec<CandidateMove> {
+    raw.into_iter()
+        .map(|(source, target, merge_kind, score, allowed, reason)| CandidateMove {
+            source,
+            target,
+            merge_kind,
+            score,
+            allowed,
+            reason,
+        })
+        .collect()
 }
 
 #[pyfunction]
 #[pyo3(signature = (cells, danger = None, damage_shares = None))]
 fn evaluate_board_moves(
+    py: Python<'_>,
     cells: Vec<(String, String, i64)>,
     danger: Option<f64>,
     damage_shares: Option<HashMap<String, f64>>,
 ) -> Vec<CandidateMove> {
-    let mut valid_cells = Vec::new();
-    for (label, unit_raw, rank) in cells {
-        let norm = fast_norm_unit(&unit_raw);
-        if !norm.is_empty() && norm != "empty" && norm != "unknown" && rank > 0 && rank < 7 {
-            valid_cells.push((label, norm, rank));
-        }
-    }
-
-    let shares = damage_shares.unwrap_or_default();
-    let d_val = danger.unwrap_or(0.0);
-    let mut candidates = Vec::new();
-
-    for i in 0..valid_cells.len() {
-        for j in 0..valid_cells.len() {
-            if i == j {
-                continue;
-            }
-            let (src_lbl, src_unit, src_rank) = &valid_cells[i];
-            let (tgt_lbl, tgt_unit, tgt_rank) = &valid_cells[j];
-
-            // 1. Dryad upgrade
-            if src_unit == "dryad" && tgt_unit != "dryad" {
-                if src_rank == tgt_rank {
-                    let tgt_pol = fast_get_policy(tgt_unit);
-                    let mut score = 50.0 + (*tgt_rank as f64) * 10.0;
-                    if tgt_pol.role == UnitRole::Dps || tgt_pol.dryad_priority > 0 {
-                        score += 30.0;
-                    }
-                    if let Some(&sh) = shares.get(tgt_lbl) {
-                        if sh >= 0.20 {
-                            score += 25.0;
-                        }
-                    }
-                    candidates.push(CandidateMove {
-                        source: src_lbl.clone(),
-                        target: tgt_lbl.clone(),
-                        merge_kind: "dryad_upgrade".to_string(),
-                        score,
-                        allowed: true,
-                        reason: "dryad upgrade".to_string(),
-                    });
-                }
-                continue;
-            }
-
-            // 2. Harlequin copy
-            if src_unit == "harlequin" && tgt_unit != "harlequin" {
-                if src_rank == tgt_rank {
-                    let tgt_pol = fast_get_policy(tgt_unit);
-                    let mut score = 45.0 + (*tgt_rank as f64) * 8.0;
-                    if tgt_pol.role == UnitRole::Dps {
-                        score += 20.0;
-                    }
-                    candidates.push(CandidateMove {
-                        source: src_lbl.clone(),
-                        target: tgt_lbl.clone(),
-                        merge_kind: "harlequin_copy".to_string(),
-                        score,
-                        allowed: true,
-                        reason: "harlequin copy".to_string(),
-                    });
-                }
-                continue;
-            }
-
-            // 3. Scrapper consume
-            let s_is_scrapper = src_unit == "scrapper";
-            let t_is_scrapper = tgt_unit == "scrapper";
-            if s_is_scrapper || t_is_scrapper {
-                let (scrapper_rank, food_rank, food_lbl, food_unit) = if s_is_scrapper && t_is_scrapper {
-                    if src_rank == tgt_rank {
-                        continue;
-                    } else if src_rank > tgt_rank {
-                        (*src_rank, *tgt_rank, tgt_lbl, tgt_unit)
-                    } else {
-                        (*tgt_rank, *src_rank, src_lbl, src_unit)
-                    }
-                } else if s_is_scrapper {
-                    (*src_rank, *tgt_rank, tgt_lbl, tgt_unit)
-                } else {
-                    (*tgt_rank, *src_rank, src_lbl, src_unit)
-                };
-
-                if food_rank <= scrapper_rank && food_unit != "dryad" && food_unit != "harlequin" {
-                    let food_pol = fast_get_policy(food_unit);
-                    let mut allowed = true;
-                    let mut reason = "scrapper consume".to_string();
-
-                    if food_pol.guard_veto && food_pol.guard_rank.is_some() && food_rank >= food_pol.guard_rank.unwrap() {
-                        allowed = false;
-                        reason = format!("cannot consume guarded {} at rank {}", food_unit, food_rank);
-                    }
-                    if let Some(&sh) = shares.get(food_lbl) {
-                        if sh >= 0.50 {
-                            allowed = false;
-                            reason = format!("attacking {} deals {:.0}% damage", food_lbl, sh * 100.0);
-                        }
-                    }
-
-                    if allowed {
-                        let score = 40.0 + (scrapper_rank - food_rank) as f64 * 5.0;
-                        candidates.push(CandidateMove {
-                            source: src_lbl.clone(),
-                            target: tgt_lbl.clone(),
-                            merge_kind: "scrapper_consume".to_string(),
-                            score,
-                            allowed: true,
-                            reason,
-                        });
-                    }
-                }
-                continue;
-            }
-
-            // 4. Mime wildcard
-            if (src_unit == "mime" || tgt_unit == "mime") && src_rank == tgt_rank {
-                candidates.push(CandidateMove {
-                    source: src_lbl.clone(),
-                    target: tgt_lbl.clone(),
-                    merge_kind: "mime_merge".to_string(),
-                    score: 35.0 + (*src_rank as f64) * 5.0,
-                    allowed: true,
-                    reason: "mime merge".to_string(),
-                });
-                continue;
-            }
-
-            // 5. Standard merge
-            if src_unit == tgt_unit && src_rank == tgt_rank {
-                let pol = fast_get_policy(src_unit);
-                let mut allowed = true;
-                let mut reason = "standard merge".to_string();
-
-                if pol.guard_veto && pol.guard_rank.is_some() && *src_rank >= pol.guard_rank.unwrap() {
-                    allowed = false;
-                    reason = format!("guard rank {} reached for {}", pol.guard_rank.unwrap(), src_unit);
-                }
-
-                if allowed && d_val >= 0.80 && (pol.role == UnitRole::Dps || pol.role == UnitRole::Control) {
-                    allowed = false;
-                    reason = format!("danger too high ({:.2}) to merge DPS", d_val);
-                }
-
-                if allowed {
-                    let mut score = 30.0 + (*src_rank as f64) * 6.0;
-                    if pol.role == UnitRole::Economy || pol.role == UnitRole::Support {
-                        score += 15.0;
-                    }
-                    candidates.push(CandidateMove {
-                        source: src_lbl.clone(),
-                        target: tgt_lbl.clone(),
-                        merge_kind: "standard".to_string(),
-                        score,
-                        allowed: true,
-                        reason,
-                    });
-                }
-            }
-        }
-    }
-
-    candidates.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
-    candidates
+    py.detach(move || {
+        to_candidate_moves(ai::expectimax_tree_search_native(
+            &cells,
+            &[],
+            1,
+            danger,
+            damage_shares.as_ref(),
+        ))
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (cells, deck, depth = 2, danger = None, damage_shares = None))]
 fn expectimax_tree_search(
+    py: Python<'_>,
     cells: Vec<(String, String, i64)>,
     deck: Vec<String>,
     depth: usize,
     danger: Option<f64>,
     damage_shares: Option<HashMap<String, f64>>,
 ) -> Vec<CandidateMove> {
-    let mut initial_moves = evaluate_board_moves(cells.clone(), danger, damage_shares.clone());
-    if depth <= 1 || initial_moves.is_empty() || deck.is_empty() {
-        return initial_moves;
-    }
-
-    let norm_deck: Vec<String> = deck.iter().map(|u| fast_norm_unit(u)).collect();
-    let deck_prob = 1.0 / norm_deck.len() as f64;
-
-    for mv in initial_moves.iter_mut() {
-        if !mv.allowed {
-            continue;
-        }
-
-        let mut src_unit = String::new();
-        let mut src_rank: i64 = 0;
-        let mut tgt_unit = String::new();
-        let mut tgt_rank: i64 = 0;
-        for (lbl, u, r) in &cells {
-            if lbl == &mv.source {
-                src_unit = u.clone();
-                src_rank = *r;
-            } else if lbl == &mv.target {
-                tgt_unit = u.clone();
-                tgt_rank = *r;
-            }
-        }
-        let scrapper_food_lbl: &str = if mv.merge_kind == "scrapper_consume" {
-            let s_scr = fast_norm_unit(&src_unit) == "scrapper";
-            let t_scr = fast_norm_unit(&tgt_unit) == "scrapper";
-            if s_scr && t_scr {
-                if src_rank > tgt_rank { &mv.target } else { &mv.source }
-            } else if s_scr {
-                &mv.target
-            } else {
-                &mv.source
-            }
-        } else {
-            ""
-        };
-
-        let mut expected_future_score = 0.0;
-
-        for spawned_unit in &norm_deck {
-            let mut next_cells = Vec::with_capacity(cells.len());
-            for (lbl, u, r) in &cells {
-                match mv.merge_kind.as_str() {
-                    "harlequin_copy" => {
-                        if lbl == &mv.source {
-                            next_cells.push((lbl.clone(), tgt_unit.clone(), tgt_rank));
-                        } else {
-                            next_cells.push((lbl.clone(), u.clone(), *r));
-                        }
-                    }
-                    "scrapper_consume" => {
-                        if lbl != scrapper_food_lbl {
-                            next_cells.push((lbl.clone(), u.clone(), *r));
-                        }
-                    }
-                    "dryad_upgrade" => {
-                        if lbl == &mv.source {
-                            continue;
-                        }
-                        if lbl == &mv.target {
-                            next_cells.push((lbl.clone(), u.clone(), r + 1));
-                        } else {
-                            next_cells.push((lbl.clone(), u.clone(), *r));
-                        }
-                    }
-                    _ => {
-                        // "standard" and "mime_merge"
-                        if lbl == &mv.source {
-                            continue;
-                        }
-                        if lbl == &mv.target {
-                            next_cells.push((lbl.clone(), spawned_unit.clone(), r + 1));
-                        } else {
-                            next_cells.push((lbl.clone(), u.clone(), *r));
-                        }
-                    }
-                }
-            }
-
-            let next_moves = evaluate_board_moves(next_cells, danger, damage_shares.clone());
-            let best_next = next_moves.iter().filter(|m| m.allowed).map(|m| m.score).fold(0.0, f64::max);
-            expected_future_score += deck_prob * best_next;
-        }
-
-        // EV = current move score + 0.5 * expected future best move score
-        mv.score += 0.5 * expected_future_score;
-    }
-
-    initial_moves.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
-    initial_moves
+    py.detach(move || {
+        to_candidate_moves(ai::expectimax_tree_search_native(
+            &cells,
+            &deck,
+            depth,
+            danger,
+            damage_shares.as_ref(),
+        ))
+    })
 }
 
 // ============================================================================
@@ -534,337 +247,22 @@ fn fast_cell_stats(center_bgr: &[u8]) -> (f32, f32, f32) {
 }
 
 // ============================================================================
-// 5. Fast Windows Process Memory Scanner & Batched Pointer Reader
+// 5. Fast Windows Process Memory Scanner, IL2CPP Reflection & Batched Readers
 // ============================================================================
-#[inline(always)]
-fn is_id_char(b: u8) -> bool {
-    matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'<' | b'>' | b'`' | b'$' | b'[' | b']')
-}
-
 #[pyfunction]
 fn scan_buffer_strings(base: u64, buf: &[u8], keywords: Vec<String>) -> Vec<(u64, String)> {
-    let mut results = Vec::new();
-    if buf.is_empty() || keywords.is_empty() {
-        return results;
-    }
-
-    let kw_bytes: Vec<Vec<u8>> = keywords.iter().map(|k| k.to_ascii_lowercase().into_bytes()).collect();
-
-    let mut low = vec![0u8; buf.len()];
-    for (i, &b) in buf.iter().enumerate() {
-        low[i] = b.to_ascii_lowercase();
-    }
-
-    for (k_idx, kw) in kw_bytes.iter().enumerate() {
-        if kw.is_empty() || kw.len() > buf.len() {
-            continue;
-        }
-
-        let kw_len = kw.len();
-        let limit = buf.len() - kw_len;
-        let mut i = 0;
-
-        while i <= limit {
-            if &low[i..i + kw_len] == kw.as_slice() {
-                if i > 0 && is_id_char(buf[i - 1]) {
-                    i += 1;
-                    continue;
-                }
-
-                let tail_end = std::cmp::min(i + 96, buf.len());
-                let tail = &buf[i..tail_end];
-                let null_pos = tail.iter().position(|&c| c == 0).unwrap_or(tail.len());
-                let s_bytes = &tail[..null_pos];
-
-                if !s_bytes.is_empty() && s_bytes.len() <= 64 && s_bytes.iter().all(|&c| is_id_char(c)) {
-                    if let Ok(s) = std::str::from_utf8(s_bytes) {
-                        let s_low = s.to_ascii_lowercase();
-                        if s_low.contains(&keywords[k_idx].to_ascii_lowercase()) {
-                            results.push((base + i as u64, s.to_string()));
-                        }
-                    }
-                }
-                i += 1;
-            } else {
-                i += 1;
-            }
-        }
-    }
-
-    results
+    let matcher = scanner::StringMatcher::new(&keywords, true, false);
+    let mut out = Vec::new();
+    matcher.scan_slice(base, buf, &mut out);
+    out
 }
 
 #[pyfunction]
 fn scan_buffer_pointers(base: u64, buf: &[u8], targets: Vec<u64>) -> Vec<(u64, u64)> {
-    let mut hits = Vec::new();
-    let usable = (buf.len() / 8) * 8;
-    if usable < 8 || targets.is_empty() {
-        return hits;
-    }
-
-    let target_set: HashSet<u64> = targets.iter().copied().collect();
-
-    for i in (0..usable).step_by(8) {
-        let val = u64::from_le_bytes(buf[i..i + 8].try_into().unwrap());
-        if target_set.contains(&val) {
-            hits.push((base + i as u64, val));
-        }
-    }
-
-    hits
-}
-
-#[cfg(windows)]
-mod win_scanner {
-    use super::*;
-    use windows_sys::Win32::Foundation::HANDLE;
-    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-    use windows_sys::Win32::System::Memory::{
-        VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_EXECUTE_READ,
-        PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_READONLY,
-        PAGE_READWRITE, PAGE_WRITECOPY,
-    };
-
-    #[derive(Clone, Copy)]
-    struct SendHandle(usize);
-    unsafe impl Send for SendHandle {}
-    unsafe impl Sync for SendHandle {}
-
-    const READABLE: u32 = PAGE_READONLY
-        | PAGE_READWRITE
-        | PAGE_WRITECOPY
-        | PAGE_EXECUTE_READ
-        | PAGE_EXECUTE_READWRITE
-        | PAGE_EXECUTE_WRITECOPY;
-
-    const WRITABLE: u32 =
-        PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-
-    struct MemRegion {
-        base: u64,
-        size: usize,
-    }
-
-    #[inline(always)]
-    pub unsafe fn raw_read(handle: HANDLE, addr: u64, buf: &mut [u8]) -> bool {
-        if addr == 0 || buf.is_empty() {
-            return false;
-        }
-        let mut read = 0;
-        unsafe {
-            ReadProcessMemory(
-                handle,
-                addr as *const c_void,
-                buf.as_mut_ptr() as *mut c_void,
-                buf.len(),
-                &mut read,
-            ) != 0
-                && read == buf.len()
-        }
-    }
-
-    #[inline(always)]
-    pub unsafe fn read_u64(handle: HANDLE, addr: u64) -> Option<u64> {
-        let mut buf = [0u8; 8];
-        if unsafe { raw_read(handle, addr, &mut buf) } {
-            Some(u64::from_le_bytes(buf))
-        } else {
-            None
-        }
-    }
-
-    #[inline(always)]
-    pub unsafe fn read_i32(handle: HANDLE, addr: u64) -> Option<i32> {
-        let mut buf = [0u8; 4];
-        if unsafe { raw_read(handle, addr, &mut buf) } {
-            Some(i32::from_le_bytes(buf))
-        } else {
-            None
-        }
-    }
-
-    pub fn read_il2cpp_string(handle_val: usize, str_ptr: u64) -> Option<String> {
-        if str_ptr == 0 {
-            return None;
-        }
-        let handle = handle_val as HANDLE;
-        let len = unsafe { read_i32(handle, str_ptr + 0x10)? };
-        if len < 0 || len > 256 {
-            return None;
-        }
-        if len == 0 {
-            return Some(String::new());
-        }
-        let byte_len = (len as usize) * 2;
-        let mut buf = vec![0u8; byte_len];
-        if unsafe { raw_read(handle, str_ptr + 0x14, &mut buf) } {
-            let u16s: Vec<u16> = buf
-                .chunks_exact(2)
-                .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
-                .collect();
-            String::from_utf16(&u16s).ok()
-        } else {
-            None
-        }
-    }
-
-    pub fn batch_read_ranks(
-        handle_val: usize,
-        slot_addrs: Vec<u64>,
-        rank_field_off: u64,
-        text_member_off: u64,
-    ) -> Vec<Option<i64>> {
-        let handle = handle_val as HANDLE;
-        slot_addrs
-            .iter()
-            .map(|&slot| {
-                if slot == 0 {
-                    return None;
-                }
-                let text_obj = unsafe { read_u64(handle, slot + rank_field_off)? };
-                if text_obj == 0 {
-                    return None;
-                }
-                let str_ptr = unsafe { read_u64(handle, text_obj + text_member_off)? };
-                if str_ptr == 0 {
-                    return None;
-                }
-                let s = read_il2cpp_string(handle_val, str_ptr)?;
-                let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
-                digits.parse::<i64>().ok()
-            })
-            .collect()
-    }
-
-    fn collect_regions(handle: HANDLE, writable_only: bool) -> Vec<MemRegion> {
-        let mut regions = Vec::new();
-        let mut addr: u64 = 0;
-        let limit: u64 = 0x7FFF_FFFF_FFFF;
-        let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
-        let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
-
-        while addr < limit {
-            let res = unsafe {
-                VirtualQueryEx(
-                    handle,
-                    addr as *const c_void,
-                    &mut mbi,
-                    mbi_size,
-                )
-            };
-            if res == 0 {
-                break;
-            }
-
-            let base = mbi.BaseAddress as u64;
-            let size = mbi.RegionSize;
-            if size == 0 {
-                break;
-            }
-
-            if mbi.State == MEM_COMMIT {
-                let prot = mbi.Protect & 0xFF;
-                let guard = (mbi.Protect & PAGE_GUARD) != 0;
-                let ok = if writable_only {
-                    (prot & WRITABLE) != 0 && !guard
-                } else {
-                    (prot & READABLE) != 0 && !guard
-                };
-
-                if ok && size >= 0x1000 && size <= (1 << 31) {
-                    regions.push(MemRegion { base, size });
-                }
-            }
-
-            addr = base.saturating_add(size as u64);
-        }
-
-        regions
-    }
-
-    pub fn scan_process_strings(handle_val: usize, keywords: Vec<String>) -> Vec<(u64, String)> {
-        let handle = handle_val as HANDLE;
-        let send_handle = SendHandle(handle_val);
-        let regions = collect_regions(handle, false);
-        const CHUNK_SIZE: usize = 4 * 1024 * 1024;
-
-        let mut spans = Vec::new();
-        for r in &regions {
-            let mut off = 0;
-            while off < r.size {
-                let n = std::cmp::min(CHUNK_SIZE, r.size - off);
-                spans.push((r.base + off as u64, n));
-                off += n;
-            }
-        }
-
-        spans
-            .par_iter()
-            .map(|&(addr, size)| {
-                let mut buf = vec![0u8; size];
-                let mut read = 0;
-                let ok = unsafe {
-                    ReadProcessMemory(
-                        send_handle.0 as HANDLE,
-                        addr as *const c_void,
-                        buf.as_mut_ptr() as *mut c_void,
-                        size,
-                        &mut read,
-                    )
-                };
-                if ok != 0 && read > 0 {
-                    scan_buffer_strings(addr, &buf[..read], keywords.clone())
-                } else {
-                    Vec::new()
-                }
-            })
-            .flatten()
-            .collect()
-    }
-
-    pub fn scan_process_pointers(
-        handle_val: usize,
-        targets: Vec<u64>,
-        writable_only: bool,
-    ) -> Vec<(u64, u64)> {
-        let handle = handle_val as HANDLE;
-        let send_handle = SendHandle(handle_val);
-        let regions = collect_regions(handle, writable_only);
-        const CHUNK_SIZE: usize = 4 * 1024 * 1024;
-
-        let mut spans = Vec::new();
-        for r in &regions {
-            let mut off = 0;
-            while off < r.size {
-                let n = std::cmp::min(CHUNK_SIZE, r.size - off);
-                spans.push((r.base + off as u64, n));
-                off += n;
-            }
-        }
-
-        spans
-            .par_iter()
-            .map(|&(addr, size)| {
-                let mut buf = vec![0u8; size];
-                let mut read = 0;
-                let ok = unsafe {
-                    ReadProcessMemory(
-                        send_handle.0 as HANDLE,
-                        addr as *const c_void,
-                        buf.as_mut_ptr() as *mut c_void,
-                        size,
-                        &mut read,
-                    )
-                };
-                if ok != 0 && read > 0 {
-                    scan_buffer_pointers(addr, &buf[..read], targets.clone())
-                } else {
-                    Vec::new()
-                }
-            })
-            .flatten()
-            .collect()
-    }
+    let matcher = scanner::PointerMatcher::new(&targets);
+    let mut out = Vec::new();
+    matcher.scan_slice(base, buf, &mut out);
+    out
 }
 
 #[pyfunction]
@@ -877,9 +275,7 @@ fn batch_read_ranks_py(
 ) -> Vec<Option<i64>> {
     #[cfg(windows)]
     {
-        py.detach(move || {
-            win_scanner::batch_read_ranks(handle, slot_addrs, rank_field_off, text_member_off)
-        })
+        py.detach(move || readers::batch_read_ranks(handle, &slot_addrs, rank_field_off, text_member_off))
     }
     #[cfg(not(windows))]
     {
@@ -892,7 +288,7 @@ fn batch_read_ranks_py(
 fn read_il2cpp_string_py(py: Python<'_>, handle: usize, str_ptr: u64) -> Option<String> {
     #[cfg(windows)]
     {
-        py.detach(move || win_scanner::read_il2cpp_string(handle, str_ptr))
+        py.detach(move || scanner::win::read_il2cpp_string(handle, str_ptr))
     }
     #[cfg(not(windows))]
     {
@@ -909,7 +305,7 @@ fn scan_process_strings_py(
 ) -> Vec<(u64, String)> {
     #[cfg(windows)]
     {
-        py.detach(move || win_scanner::scan_process_strings(handle, keywords))
+        py.detach(move || scanner::win::scan_process_strings(handle, keywords))
     }
     #[cfg(not(windows))]
     {
@@ -927,7 +323,7 @@ fn scan_process_pointers_py(
 ) -> Vec<(u64, u64)> {
     #[cfg(windows)]
     {
-        py.detach(move || win_scanner::scan_process_pointers(handle, targets, writable_only))
+        py.detach(move || scanner::win::scan_process_pointers(handle, targets, writable_only))
     }
     #[cfg(not(windows))]
     {
@@ -936,12 +332,478 @@ fn scan_process_pointers_py(
     }
 }
 
+#[pyfunction]
+#[pyo3(signature = (handle, klass_addr, limit = 256, require_zero_monitor = false, min_addr = 0))]
+fn scan_instances_py(
+    py: Python<'_>,
+    handle: usize,
+    klass_addr: u64,
+    limit: usize,
+    require_zero_monitor: bool,
+    min_addr: u64,
+) -> Vec<u64> {
+    #[cfg(windows)]
+    {
+        py.detach(move || {
+            scanner::win::scan_instances(handle, klass_addr, limit, require_zero_monitor, min_addr)
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (py, handle, klass_addr, limit, require_zero_monitor, min_addr);
+        Vec::new()
+    }
+}
+
+#[pyfunction]
+fn read_il2cpp_klass_py(py: Python<'_>, handle: usize, klass_addr: u64) -> Option<(u64, String, String, u64, u64)> {
+    #[cfg(windows)]
+    {
+        py.detach(move || {
+            il2cpp::read_klass_header(handle as windows_sys::Win32::Foundation::HANDLE, klass_addr)
+                .map(|k| (k.address, k.name, k.namespace, k.byval_arg, k.parent))
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (py, handle, klass_addr);
+        None
+    }
+}
+
+#[pyfunction]
+fn read_il2cpp_fields_py(
+    py: Python<'_>,
+    handle: usize,
+    klass_addr: u64,
+) -> Option<(u64, Vec<(String, i32, u64)>)> {
+    #[cfg(windows)]
+    {
+        py.detach(move || {
+            il2cpp::read_klass_fields(handle as windows_sys::Win32::Foundation::HANDLE, klass_addr)
+                .map(|(off, fs)| {
+                    (
+                        off,
+                        fs.into_iter()
+                            .map(|f| (f.name, f.offset, f.type_ptr))
+                            .collect(),
+                    )
+                })
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (py, handle, klass_addr);
+        None
+    }
+}
+
+type ExactClassPy = (
+    String,
+    Option<String>,
+    u64,
+    String,
+    String,
+    u64,
+    Vec<(String, i32, u64)>,
+);
+
+#[pyfunction]
+fn find_il2cpp_classes_exact_py(
+    py: Python<'_>,
+    handle: usize,
+    wanted: Vec<(String, Option<String>)>,
+) -> Vec<ExactClassPy> {
+    #[cfg(windows)]
+    {
+        py.detach(move || {
+            il2cpp::find_classes_exact(handle, &wanted)
+                .into_iter()
+                .map(|(rn, rns, k, moff, fs)| {
+                    (
+                        rn,
+                        rns,
+                        k.address,
+                        k.name,
+                        k.namespace,
+                        moff,
+                        fs.into_iter()
+                            .map(|f| (f.name, f.offset, f.type_ptr))
+                            .collect(),
+                    )
+                })
+                .collect()
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (py, handle, wanted);
+        Vec::new()
+    }
+}
+
+type KeywordClassPy = (u64, String, String, u64, Vec<(String, i32, u64)>);
+
+#[pyfunction]
+#[pyo3(signature = (handle, keywords, limit = 400))]
+fn find_il2cpp_classes_py(
+    py: Python<'_>,
+    handle: usize,
+    keywords: Vec<String>,
+    limit: usize,
+) -> Vec<KeywordClassPy> {
+    #[cfg(windows)]
+    {
+        py.detach(move || {
+            il2cpp::find_classes_by_keywords(handle, &keywords, limit)
+                .into_iter()
+                .map(|(k, moff, fs)| {
+                    (
+                        k.address,
+                        k.name,
+                        k.namespace,
+                        moff,
+                        fs.into_iter()
+                            .map(|f| (f.name, f.offset, f.type_ptr))
+                            .collect(),
+                    )
+                })
+                .collect()
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (py, handle, keywords, limit);
+        Vec::new()
+    }
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn batch_read_board_groups_py(
+    py: Python<'_>,
+    handle: usize,
+    objs: Vec<u64>,
+    board_klass_addr: u64,
+    board_klass_name: String,
+    index_off: u64,
+    group_off: u64,
+    slot_off: u64,
+    link_off: u64,
+) -> Vec<(u64, String, i32, u64, u64, bool)> {
+    #[cfg(windows)]
+    {
+        py.detach(move || {
+            readers::batch_read_board_groups(
+                handle,
+                &objs,
+                board_klass_addr,
+                &board_klass_name,
+                index_off,
+                group_off,
+                slot_off,
+                link_off,
+            )
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            py,
+            handle,
+            objs,
+            board_klass_addr,
+            board_klass_name,
+            index_off,
+            group_off,
+            slot_off,
+            link_off,
+        );
+        Vec::new()
+    }
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn batch_read_board_cells_py(
+    py: Python<'_>,
+    handle: usize,
+    slot_addrs: Vec<u64>,
+    rank_field_off: u64,
+    text_member_off: u64,
+    pawn_field_off: u64,
+    expected_unit_klass_addr: u64,
+    expected_unit_klass_name: String,
+    go_off: u64,
+    name_off: u64,
+    prefix: String,
+) -> Vec<(Option<i64>, u64, bool, Option<String>)> {
+    #[cfg(windows)]
+    {
+        py.detach(move || {
+            readers::batch_read_board_cells(
+                handle,
+                &slot_addrs,
+                rank_field_off,
+                text_member_off,
+                pawn_field_off,
+                expected_unit_klass_addr,
+                &expected_unit_klass_name,
+                go_off,
+                name_off,
+                &prefix,
+            )
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            py,
+            handle,
+            slot_addrs,
+            rank_field_off,
+            text_member_off,
+            pawn_field_off,
+            expected_unit_klass_addr,
+            expected_unit_klass_name,
+            go_off,
+            name_off,
+            prefix,
+        );
+        Vec::new()
+    }
+}
+
+#[pyfunction]
+fn batch_read_pawn_configs_py(
+    py: Python<'_>,
+    handle: usize,
+    addrs: Vec<u64>,
+    klass_name: String,
+    field_offsets: Vec<u64>,
+    wanted_ids: Vec<u32>,
+    max_reads: usize,
+) -> Vec<(u32, String)> {
+    #[cfg(windows)]
+    {
+        py.detach(move || {
+            readers::batch_read_pawn_configs(
+                handle,
+                &addrs,
+                &klass_name,
+                &field_offsets,
+                &wanted_ids,
+                max_reads,
+            )
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (py, handle, addrs, klass_name, field_offsets, wanted_ids, max_reads);
+        Vec::new()
+    }
+}
+
+#[pyfunction]
+fn batch_read_dict_entries_py(
+    py: Python<'_>,
+    handle: usize,
+    table: u64,
+    limit: usize,
+) -> Vec<(usize, u32, i64, u64, u64)> {
+    #[cfg(windows)]
+    {
+        py.detach(move || readers::batch_read_dict_entries(handle, table, limit))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (py, handle, table, limit);
+        Vec::new()
+    }
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn batch_read_pawn_stats_py(
+    py: Python<'_>,
+    handle: usize,
+    table: u64,
+    limit: usize,
+    pawn_name: String,
+    stats_name: String,
+    lvl_name: String,
+    amt_name: String,
+    sum_name: String,
+    include_models: bool,
+) -> Vec<readers::PawnStatsRowRaw> {
+    #[cfg(windows)]
+    {
+        py.detach(move || {
+            readers::batch_read_pawn_stats(
+                handle,
+                table,
+                limit,
+                &pawn_name,
+                &stats_name,
+                &lvl_name,
+                &amt_name,
+                &sum_name,
+                include_models,
+            )
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            py,
+            handle,
+            table,
+            limit,
+            pawn_name,
+            stats_name,
+            lvl_name,
+            amt_name,
+            sum_name,
+            include_models,
+        );
+        Vec::new()
+    }
+}
+
+#[pyfunction]
+fn batch_read_pawn_fields_py(
+    py: Python<'_>,
+    handle: usize,
+    addrs: Vec<u64>,
+    offsets: Vec<u64>,
+    width: usize,
+) -> Vec<Vec<Option<i64>>> {
+    #[cfg(windows)]
+    {
+        py.detach(move || readers::batch_read_pawn_fields(handle, &addrs, &offsets, width))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (py, handle, addrs, offsets, width);
+        Vec::new()
+    }
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (handle, items, text_off, tick_off, native_off, go_off, active_off, shown_only = true, str_limit = 32))]
+fn batch_sample_labels_py(
+    py: Python<'_>,
+    handle: usize,
+    items: Vec<(u64, u64, u64, u64)>,
+    text_off: u64,
+    tick_off: Option<u64>,
+    native_off: u64,
+    go_off: u64,
+    active_off: u64,
+    shown_only: bool,
+    str_limit: usize,
+) -> Vec<(u64, String, Option<i32>, u64)> {
+    #[cfg(windows)]
+    {
+        py.detach(move || {
+            readers::batch_sample_labels(
+                handle,
+                &items,
+                text_off,
+                tick_off,
+                native_off,
+                go_off,
+                active_off,
+                shown_only,
+                str_limit,
+            )
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            py, handle, items, text_off, tick_off, native_off, go_off, active_off, shown_only,
+            str_limit,
+        );
+        Vec::new()
+    }
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (handle, addrs, ref_off, text_off, text_klass_name, native_off, go_off, active_off, live_only = true))]
+fn batch_collect_label_items_py(
+    py: Python<'_>,
+    handle: usize,
+    addrs: Vec<u64>,
+    ref_off: u64,
+    text_off: u64,
+    text_klass_name: String,
+    native_off: u64,
+    go_off: u64,
+    active_off: u64,
+    live_only: bool,
+) -> Vec<(u64, u64, u64)> {
+    #[cfg(windows)]
+    {
+        py.detach(move || {
+            readers::batch_collect_label_items(
+                handle,
+                &addrs,
+                ref_off,
+                text_off,
+                &text_klass_name,
+                native_off,
+                go_off,
+                active_off,
+                live_only,
+            )
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            py,
+            handle,
+            addrs,
+            ref_off,
+            text_off,
+            text_klass_name,
+            native_off,
+            go_off,
+            active_off,
+            live_only,
+        );
+        Vec::new()
+    }
+}
+
 #[pymodule]
 fn rr_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<CandidateMove>()?;
+    m.add_class::<ai::BoardEvalContext>()?;
+    m.add_class::<telemetry::TelemetryHub>()?;
+    m.add_class::<vision::RustStrikeDetector>()?;
+    m.add_class::<web_shell::NativeWebShellServer>()?;
+    #[cfg(windows)]
+    {
+        m.add_class::<overlay::NativeOverlayEngine>()?;
+        m.add_class::<readers::SignalsSession>()?;
+        m.add_class::<readers::HandSession>()?;
+    }
     m.add_function(wrap_pyfunction!(generate_human_path, m)?)?;
     m.add_function(wrap_pyfunction!(evaluate_board_moves, m)?)?;
     m.add_function(wrap_pyfunction!(expectimax_tree_search, m)?)?;
+    m.add_function(wrap_pyfunction!(ai::fast_norm_unit_py, m)?)?;
+    m.add_function(wrap_pyfunction!(ai::fast_get_policy_py, m)?)?;
+    m.add_function(wrap_pyfunction!(ai::check_merge_fast_py, m)?)?;
+    m.add_function(wrap_pyfunction!(ai::evaluate_archetype_state_py, m)?)?;
+    m.add_function(wrap_pyfunction!(ai::eval_candidates_batch_py, m)?)?;
+    m.add_function(wrap_pyfunction!(telemetry::compute_combat_step_py, m)?)?;
+    m.add_function(wrap_pyfunction!(telemetry::find_emergency_dodge_move_py, m)?)?;
+    m.add_function(wrap_pyfunction!(vision::bgra_roi_to_bgr_bytes_py, m)?)?;
+    m.add_function(wrap_pyfunction!(vision::bgra_ptr_to_bgr_roi_into_py, m)?)?;
     m.add_function(wrap_pyfunction!(fast_thumbnail_l1_diff, m)?)?;
     m.add_function(wrap_pyfunction!(fast_cell_stats, m)?)?;
     m.add_function(wrap_pyfunction!(batch_read_ranks_py, m)?)?;
@@ -950,5 +812,18 @@ fn rr_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(scan_buffer_pointers, m)?)?;
     m.add_function(wrap_pyfunction!(scan_process_strings_py, m)?)?;
     m.add_function(wrap_pyfunction!(scan_process_pointers_py, m)?)?;
+    m.add_function(wrap_pyfunction!(scan_instances_py, m)?)?;
+    m.add_function(wrap_pyfunction!(read_il2cpp_klass_py, m)?)?;
+    m.add_function(wrap_pyfunction!(read_il2cpp_fields_py, m)?)?;
+    m.add_function(wrap_pyfunction!(find_il2cpp_classes_exact_py, m)?)?;
+    m.add_function(wrap_pyfunction!(find_il2cpp_classes_py, m)?)?;
+    m.add_function(wrap_pyfunction!(batch_read_board_groups_py, m)?)?;
+    m.add_function(wrap_pyfunction!(batch_read_board_cells_py, m)?)?;
+    m.add_function(wrap_pyfunction!(batch_read_pawn_configs_py, m)?)?;
+    m.add_function(wrap_pyfunction!(batch_read_dict_entries_py, m)?)?;
+    m.add_function(wrap_pyfunction!(batch_read_pawn_stats_py, m)?)?;
+    m.add_function(wrap_pyfunction!(batch_read_pawn_fields_py, m)?)?;
+    m.add_function(wrap_pyfunction!(batch_sample_labels_py, m)?)?;
+    m.add_function(wrap_pyfunction!(batch_collect_label_items_py, m)?)?;
     Ok(())
 }

@@ -18,6 +18,17 @@ from game.game_state import GameState
 from game.units import unit_slug
 from vision.dodge_detector import BossStrikeDetector
 
+try:
+    import rr_core as _rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core as _rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _rr_core = None
+        _HAVE_RR_CORE = False
+
 logger = logging.getLogger("CombatTracker")
 
 SCRAPPER_SLUGS = frozenset(("scrapper", "dragon", "herodragon", "pawnherodragon", "дракон", "утильщик", "скраппер"))
@@ -103,90 +114,159 @@ class CombatTracker:
             return
 
         board = state.board
-        live_labels: Set[str] = set()
+        if _HAVE_RR_CORE and hasattr(_rr_core, "compute_combat_step_py"):
+            cells_payload = []
+            for cell in board.cells:
+                is_empty = bool(cell.is_empty)
+                u_clean = "" if is_empty else unit_slug(cell.unit_type).lower().replace("_", "")
+                cells_payload.append((
+                    cell.label,
+                    u_clean,
+                    int(cell.rank or 0),
+                    int(getattr(cell, "upgrade_level", 1) or 1),
+                    is_empty,
+                ))
+            upgrades_raw = getattr(state, "upgrade_levels", None) or {}
+            upgrades_int = {}
+            for uk, uv in upgrades_raw.items():
+                try:
+                    upgrades_int[str(uk)] = int(uv or 1)
+                except (TypeError, ValueError):
+                    pass
 
-        # 1. Update Scrapper stacks
-        for cell in board.cells:
-            if cell.is_empty:
-                continue
-            lbl = cell.label
-            live_labels.add(lbl)
-            u_clean = unit_slug(cell.unit_type).lower().replace("_", "")
+            act_tuple = None
+            if action is not None and getattr(action, "is_player_action", True):
+                act_raw = getattr(action, "action_type", getattr(action, "action", None))
+                act_val = str(getattr(act_raw, "value", act_raw) or "").upper()
+                mkind = str(getattr(action, "merge_kind", "") or "").lower()
+                act_unit = unit_slug(getattr(action, "unit_type", "")).lower().replace("_", "")
+                act_tuple = (
+                    True,
+                    act_val,
+                    str(getattr(action, "source_cell", None) or ""),
+                    str(getattr(action, "target_cell", None) or ""),
+                    mkind,
+                    act_unit,
+                )
 
-            # Ensure any living Scrapper on the board has a tracker entry
-            if u_clean in SCRAPPER_SLUGS:
-                if lbl not in self.scrapper_stacks:
+            (
+                self.scrapper_stacks,
+                self.sword_stacks,
+                self.targeted_cells,
+                dodged,
+                self.pawn_shred_output,
+                self.pawn_armor_debuff,
+                self.boss_armor_broken_pct,
+            ) = _rr_core.compute_combat_step_py(
+                cells_payload,
+                upgrades_int,
+                self.scrapper_stacks,
+                self.sword_stacks,
+                self.targeted_cells,
+                act_tuple,
+            )
+            if dodged:
+                self._dodged_cells.add(dodged)
+                logger.info(f"Targeted cell {dodged} successfully dodged threat via merge!")
+        else:
+            live_labels: Set[str] = set()
+
+            # 1. Update Scrapper stacks
+            for cell in board.cells:
+                if cell.is_empty:
+                    continue
+                lbl = cell.label
+                live_labels.add(lbl)
+                u_clean = unit_slug(cell.unit_type).lower().replace("_", "")
+                if u_clean in SCRAPPER_SLUGS and lbl not in self.scrapper_stacks:
                     self.scrapper_stacks[lbl] = 0
 
-        # Remove dead cells from stacks
-        for lbl in list(self.scrapper_stacks.keys()):
-            if lbl not in live_labels:
-                self.scrapper_stacks.pop(lbl, None)
-        for lbl in list(self.sword_stacks.keys()):
-            if lbl not in live_labels:
-                self.sword_stacks.pop(lbl, None)
+            for lbl in list(self.scrapper_stacks.keys()):
+                if lbl not in live_labels:
+                    self.scrapper_stacks.pop(lbl, None)
+            for lbl in list(self.sword_stacks.keys()):
+                if lbl not in live_labels:
+                    self.sword_stacks.pop(lbl, None)
 
-        # 2. Process action events (Scrapper consumes, Sword merges)
-        if action is not None and getattr(action, "is_player_action", True):
-            src_lbl = getattr(action, "source_cell", None)
-            tgt_lbl = getattr(action, "target_cell", None)
+            if action is not None and getattr(action, "is_player_action", True):
+                src_lbl = getattr(action, "source_cell", None)
+                tgt_lbl = getattr(action, "target_cell", None)
+                if src_lbl in self.targeted_cells:
+                    self.targeted_cells.pop(src_lbl, None)
+                    self._dodged_cells.add(src_lbl)
+                    logger.info(f"Targeted cell {src_lbl} successfully dodged threat via merge!")
 
-            # Check if this action freed a targeted cell (Dodge successful!)
-            if src_lbl in self.targeted_cells:
-                self.targeted_cells.pop(src_lbl, None)
-                self._dodged_cells.add(src_lbl)
-                logger.info(f"Targeted cell {src_lbl} successfully dodged threat via merge!")
-
-            act_raw = getattr(action, "action_type", getattr(action, "action", None))
-            act_val = str(getattr(act_raw, "value", act_raw) or "").upper()
-            mkind = str(getattr(action, "merge_kind", "") or "").lower()
-            both_scrappers = bool(src_lbl in self.scrapper_stacks and tgt_lbl in self.scrapper_stacks)
-            is_consume_act = (
-                act_val == "CONSUME"
-                or mkind in ("scrapper_consume", "dragon_consume")
-                or (
-                    act_val == "MERGE"
-                    and mkind in ("", "standard")
-                    and bool(src_lbl and tgt_lbl)
-                    and not both_scrappers
-                    and (tgt_lbl in self.scrapper_stacks or src_lbl in self.scrapper_stacks)
+                act_raw = getattr(action, "action_type", getattr(action, "action", None))
+                act_val = str(getattr(act_raw, "value", act_raw) or "").upper()
+                mkind = str(getattr(action, "merge_kind", "") or "").lower()
+                both_scrappers = bool(src_lbl in self.scrapper_stacks and tgt_lbl in self.scrapper_stacks)
+                is_consume_act = (
+                    act_val == "CONSUME"
+                    or mkind in ("scrapper_consume", "dragon_consume")
+                    or (
+                        act_val == "MERGE"
+                        and mkind in ("", "standard")
+                        and bool(src_lbl and tgt_lbl)
+                        and not both_scrappers
+                        and (tgt_lbl in self.scrapper_stacks or src_lbl in self.scrapper_stacks)
+                    )
                 )
-            )
-            is_sword_merge = act_val == "MERGE" and mkind not in ("dryad_upgrade", "harlequin_copy", "scrapper_consume", "dragon_consume")
+                is_sword_merge = act_val == "MERGE" and mkind not in ("dryad_upgrade", "harlequin_copy", "scrapper_consume", "dragon_consume")
 
-            # If action was a Scrapper feed: increment absorb count
-            if is_consume_act:
-                if tgt_lbl and tgt_lbl in self.scrapper_stacks:
-                    curr = self.scrapper_stacks.get(tgt_lbl, 0)
-                    next_st = (curr + 1) % 4
-                    self.scrapper_stacks[tgt_lbl] = next_st
-                    logger.info(f"Scrapper on {tgt_lbl} absorbed pawn: {next_st}/4 stacks")
-                elif src_lbl and src_lbl in self.scrapper_stacks:
-                    curr = self.scrapper_stacks.pop(src_lbl, 0)
-                    next_st = (curr + 1) % 4
-                    if tgt_lbl:
-                        self.scrapper_stacks[tgt_lbl] = next_st
-                    logger.info(f"Scrapper on {src_lbl} absorbed pawn into {tgt_lbl}: {next_st}/4 stacks")
+                if is_consume_act:
+                    if tgt_lbl and tgt_lbl in self.scrapper_stacks:
+                        curr = self.scrapper_stacks.get(tgt_lbl, 0)
+                        self.scrapper_stacks[tgt_lbl] = (curr + 1) % 4
+                    elif src_lbl and src_lbl in self.scrapper_stacks:
+                        curr = self.scrapper_stacks.pop(src_lbl, 0)
+                        if tgt_lbl:
+                            self.scrapper_stacks[tgt_lbl] = (curr + 1) % 4
 
-            # If action was a Sword merge: distribute orbs to combat units
-            act_unit = unit_slug(getattr(action, "unit_type", "")).lower().replace("_", "")
-            if is_sword_merge and act_unit in SWORD_SLUGS:
-                # Find best combat pawns to give a sword orb
-                dps_cells = []
-                for cell in board.cells:
-                    if cell.is_empty or cell.label in (src_lbl, tgt_lbl):
-                        continue
-                    c_clean = unit_slug(cell.unit_type).lower().replace("_", "")
-                    if c_clean in KEYSTONE_DPS_SLUGS or cell.rank >= 2:
-                        dps_cells.append(cell.label)
-                if not dps_cells:
-                    dps_cells = [c.label for c in board.cells if not c.is_empty and c.label not in (src_lbl, tgt_lbl)]
-                if dps_cells:
-                    # Upgrade the first suitable candidate
-                    target_dps = dps_cells[0]
-                    cur_orbs = self.sword_stacks.get(target_dps, 0)
-                    self.sword_stacks[target_dps] = min(10, cur_orbs + 1)
-                    logger.info(f"Sword buff applied to {target_dps}: {self.sword_stacks[target_dps]}/10 orbs")
+                act_unit = unit_slug(getattr(action, "unit_type", "")).lower().replace("_", "")
+                if is_sword_merge and act_unit in SWORD_SLUGS:
+                    dps_cells = []
+                    for cell in board.cells:
+                        if cell.is_empty or cell.label in (src_lbl, tgt_lbl):
+                            continue
+                        c_clean = unit_slug(cell.unit_type).lower().replace("_", "")
+                        if c_clean in KEYSTONE_DPS_SLUGS or cell.rank >= 2:
+                            dps_cells.append(cell.label)
+                    if not dps_cells:
+                        dps_cells = [c.label for c in board.cells if not c.is_empty and c.label not in (src_lbl, tgt_lbl)]
+                    if dps_cells:
+                        target_dps = dps_cells[0]
+                        cur_orbs = self.sword_stacks.get(target_dps, 0)
+                        self.sword_stacks[target_dps] = min(10, cur_orbs + 1)
+
+            self.pawn_shred_output.clear()
+            self.pawn_armor_debuff.clear()
+            shred_candidates: List[float] = []
+            upgrades = getattr(state, "upgrade_levels", {}) or {}
+            for cell in board.cells:
+                if cell.is_empty:
+                    continue
+                lbl = cell.label
+                u_clean = unit_slug(cell.unit_type).lower().replace("_", "")
+                r = max(1, int(cell.rank or 1))
+                upg = int(upgrades.get(u_clean, 1) or getattr(cell, "upgrade_level", 1) or 1)
+                if u_clean in CHEMIST_SLUGS:
+                    shred = min(77.0, 38.0 + (r - 1) * 6.5 + (upg - 1) * 2.5)
+                    self.pawn_shred_output[lbl] = round(shred, 1)
+                    shred_candidates.append(shred)
+                elif u_clean in TRAPPER_SLUGS:
+                    shred = min(55.0, 25.0 + (r - 1) * 5.0 + (upg - 1) * 2.0)
+                    self.pawn_shred_output[lbl] = round(shred, 1)
+                    shred_candidates.append(shred)
+                elif u_clean in SHARPSHOOTER_SLUGS:
+                    shred = min(40.0, 20.0 + (r - 1) * 3.0)
+                    self.pawn_shred_output[lbl] = round(shred, 1)
+                    shred_candidates.append(shred)
+            if shred_candidates:
+                primary_shred = max(shred_candidates)
+                secondary = [s for s in shred_candidates if s != primary_shred]
+                self.boss_armor_broken_pct = round(min(80.0, primary_shred + sum(s * 0.25 for s in secondary)), 1)
+            else:
+                self.boss_armor_broken_pct = 0.0
 
         # 3. Process Boss Threat & Dodge Detection (Visual HSV strike detector + timer fallback)
         visual_targets: Dict[str, str] = {}
@@ -262,52 +342,13 @@ class CombatTracker:
         if not is_threat_active and not visual_targets:
             self._dodged_cells.clear()
 
-        # 4. Calculate Armor Shred on Boss / Enemies and Debuffs on Pawns
-        self.pawn_shred_output.clear()
+        # 4. Sync debuffs for current targeted_cells (after visual/fallback boss update)
         self.pawn_armor_debuff.clear()
-        shred_candidates: List[float] = []
-        upgrades = getattr(state, "upgrade_levels", {}) or {}
-
-        for cell in board.cells:
-            if cell.is_empty:
-                continue
-            lbl = cell.label
-            u_clean = unit_slug(cell.unit_type).lower().replace("_", "")
-            r = max(1, int(cell.rank or 1))
-            upg = int(upgrades.get(u_clean, 1) or getattr(cell, "upgrade_level", 1) or 1)
-
-            # Chemist shred calculation: 38% base + 6.5% per rank + 2.5% per mana-up
-            if u_clean in CHEMIST_SLUGS:
-                shred = min(77.0, 38.0 + (r - 1) * 6.5 + (upg - 1) * 2.5)
-                self.pawn_shred_output[lbl] = round(shred, 1)
-                shred_candidates.append(shred)
-
-            # Trapper shred calculation: 25% base + 5.0% per rank + 2.0% per mana-up
-            elif u_clean in TRAPPER_SLUGS:
-                shred = min(55.0, 25.0 + (r - 1) * 5.0 + (upg - 1) * 2.0)
-                self.pawn_shred_output[lbl] = round(shred, 1)
-                shred_candidates.append(shred)
-
-            # Sharpshooter shred: 20%
-            elif u_clean in SHARPSHOOTER_SLUGS:
-                shred = min(40.0, 20.0 + (r - 1) * 3.0)
-                self.pawn_shred_output[lbl] = round(shred, 1)
-                shred_candidates.append(shred)
-
-            # Check if this pawn is targeted or suffering debuff
-            if lbl in self.targeted_cells:
-                t_threat = self.targeted_cells[lbl]
-                pen = DEBUFF_PENALTIES.get(t_threat.lower(), -40.0)
-                self.pawn_armor_debuff[lbl] = pen
-
-        # Total armor shred on boss / road enemies
-        if shred_candidates:
-            primary_shred = max(shred_candidates)
-            secondary = [s for s in shred_candidates if s != primary_shred]
-            total_boss_shred = min(80.0, primary_shred + sum(s * 0.25 for s in secondary))
-            self.boss_armor_broken_pct = round(total_boss_shred, 1)
-        else:
-            self.boss_armor_broken_pct = 0.0
+        if self.targeted_cells:
+            for cell in board.cells:
+                if not cell.is_empty and cell.label in self.targeted_cells:
+                    t_threat = self.targeted_cells[cell.label]
+                    self.pawn_armor_debuff[cell.label] = DEBUFF_PENALTIES.get(t_threat.lower(), -40.0)
 
         # 5. Apply tracked values into state
         self.apply_to(state)
@@ -361,6 +402,19 @@ def find_emergency_dodge_move(
             t_map[c.label] = str(getattr(c, "debuff_type", "") or "boss")
     if not t_map:
         return None
+
+    if _HAVE_RR_CORE and hasattr(_rr_core, "find_emergency_dodge_move_py"):
+        payload = [
+            (
+                c.label,
+                str(getattr(c, "unit_type", "") or ""),
+                int(getattr(c, "rank", 1) or 1),
+                not getattr(c, "is_empty", True) and bool(getattr(c, "occupied", True)),
+                c.label in t_map or bool(getattr(c, "is_targeted", False)),
+            )
+            for c in cells
+        ]
+        return _rr_core.find_emergency_dodge_move_py(payload, t_map)
 
     targeted_occupied = [
         c for c in cells

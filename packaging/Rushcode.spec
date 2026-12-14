@@ -6,6 +6,8 @@ from PyInstaller.utils.hooks import collect_all
 spec_dir = Path(SPECPATH).resolve()
 ROOT_DIR = spec_dir.parent if spec_dir.name.lower() == 'packaging' else spec_dir
 STAGE_DIR = Path(os.environ['RUSHCODE_STAGE_DIR']).resolve() if os.environ.get('RUSHCODE_STAGE_DIR') else ROOT_DIR
+_LIGHTWEIGHT_BUILD = os.environ.get('RR_LIGHTWEIGHT', '').strip().lower() in ('1', 'true', 'yes')
+_NO_CV2_BUILD = os.environ.get('RR_NO_CV2', '').strip().lower() in ('1', 'true', 'yes')
 
 
 def _staged_or_root(rel_path: str) -> Path:
@@ -58,11 +60,25 @@ hiddenimports = [
     'ui.debug_overlay', 'ui.game_preview_widget', 'ui.icons', 'ui.in_game_overlay',
     'ui.labeling_dialog', 'ui.main_window', 'ui.mini_hud_widget', 'ui.qt_image', 'ui.replay_view',
     'ui.settings_dialog', 'ui.theme', 'ui.video_background', 'ui.window_picker_dialog',
-    'ui.hybrid_bridge', 'ui.hybrid_shell',
-    'PyQt6.QtWebChannel', 'PyQt6.QtWebEngineCore', 'PyQt6.QtWebEngineWidgets',
+    'ui.hybrid_bridge', 'ui.hybrid_shell', 'ui.native_overlay', 'ui.lightweight_shell',
 ]
-tmp_ret = collect_all('bettercam')
-datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+if not _LIGHTWEIGHT_BUILD:
+    hiddenimports += ['PyQt6.QtWebChannel', 'PyQt6.QtWebEngineCore', 'PyQt6.QtWebEngineWidgets']
+    tmp_ret = collect_all('bettercam')
+    datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+elif not _NO_CV2_BUILD:
+    tmp_ret = collect_all('bettercam')
+    datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+
+_excludes = [
+    'pytest', 'torch', 'torchvision', 'torchaudio',
+    'IPython', 'jedi', 'matplotlib', 'scipy', 'pandas',
+    'tkinter', '_tkinter', 'notebook', 'onnxruntime',
+]
+if _LIGHTWEIGHT_BUILD:
+    _excludes += ['PyQt6', 'PyQt6.QtWebEngineCore', 'PyQt6.QtWebEngineWidgets', 'PyQt6.QtWebChannel']
+if _NO_CV2_BUILD:
+    _excludes += ['cv2']
 
 a = Analysis(
     [str(ROOT_DIR / 'main.py')],
@@ -72,12 +88,8 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[str(ROOT_DIR / 'packaging' / 'qt_runtime_hook.py')],
-    excludes=[
-        'pytest', 'torch', 'torchvision', 'torchaudio',
-        'IPython', 'jedi', 'matplotlib', 'scipy', 'pandas',
-        'tkinter', '_tkinter', 'notebook', 'onnxruntime',
-    ],
+    runtime_hooks=[] if _LIGHTWEIGHT_BUILD else [str(ROOT_DIR / 'packaging' / 'qt_runtime_hook.py')],
+    excludes=_excludes,
     noarchive=False,
     optimize=0,
 )

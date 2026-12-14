@@ -68,6 +68,7 @@ class ReplayWindowManager:
             logger.exception(f"Critical error initializing replay window: {e}")
             if parent is not None:
                 msg_box = QMessageBox(parent)
+                install_dark_titlebar(msg_box)
                 msg_box.setIcon(QMessageBox.Icon.Critical)
                 msg_box.setWindowTitle("REPLAY ERROR")
                 msg_box.setText("REPLAY ERROR")

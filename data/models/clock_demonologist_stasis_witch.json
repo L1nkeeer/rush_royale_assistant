@@ -1,0 +1,9 @@
+{
+  "deck_key": "clock_demonologist_stasis_witch",
+  "matches_count": 2,
+  "samples_count": 5,
+  "top1_acc": 0.6,
+  "top3_acc": 1.0,
+  "trained_at": "2026-12-06 02:40:57",
+  "backend": "numpy_linear"
+}

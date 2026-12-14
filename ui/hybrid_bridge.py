@@ -163,11 +163,14 @@ class HybridBridge(QObject):
 
     snapshotUpdated = pyqtSignal(str)
     toastMessage = pyqtSignal(str)
+    noticeRequested = pyqtSignal(str)
 
     def __init__(self, main_window: MainWindow, parent: Optional[QObject] = None):
         super().__init__(parent)
         self._mw = main_window
         self._feed: deque[Dict[str, Any]] = deque(maxlen=40)
+        self._recent_notices: deque[Dict[str, Any]] = deque(maxlen=20)
+        self._error_count: int = 0
         self._dps_history: deque[int] = deque([0] * 10, maxlen=10)
         self._threat_history: deque[int] = deque([0] * 10, maxlen=10)
         self._agreement_history: deque[int] = deque([0] * 10, maxlen=10)
@@ -275,6 +278,34 @@ class HybridBridge(QObject):
         except Exception:
             logger.debug("Failed to emit hybrid snapshot", exc_info=True)
 
+    def emit_notice(self, notice: Dict[str, Any]) -> None:
+        """Pushes a structured RUSHCODE modal notice to the React UI."""
+        try:
+            level = str(notice.get("level", "info") or "info").lower()
+            if level not in ("error", "warning", "info", "success"):
+                level = "info"
+            payload: Dict[str, Any] = {
+                "id": str(notice.get("id") or f"notice-{int(time.time() * 1000)}-{len(self._recent_notices)}"),
+                "code": str(notice.get("code") or "SYSTEM_NOTICE"),
+                "level": level,
+                "titleRu": str(notice.get("titleRu") or "Системное уведомление"),
+                "titleEn": str(notice.get("titleEn") or "System Notice"),
+                "messageRu": str(notice.get("messageRu") or ""),
+                "messageEn": str(notice.get("messageEn") or notice.get("messageRu") or ""),
+                "detail": str(notice.get("detail") or ""),
+                "actions": list(notice.get("actions") or [{"id": "dismiss", "labelRu": "Закрыть", "labelEn": "Close", "variant": "primary"}]),
+                "timestamp": time.strftime("%H:%M:%S"),
+            }
+            if level in ("error", "warning"):
+                self._error_count += 1
+            self._recent_notices.appendleft(payload)
+            feed_title = str(notice.get("feedTitle") or payload["titleRu"])
+            feed_detail = str(notice.get("messageRu") or payload["detail"])
+            self.push_feed_event(feed_title, feed_detail, "system")
+            self.noticeRequested.emit(json.dumps(payload, ensure_ascii=False))
+        except Exception:
+            logger.debug("Failed to emit hybrid notice", exc_info=True)
+
     @pyqtSlot(result=str)
     def getInitialState(self) -> str:
         payload = self.build_snapshot(include_config=True)
@@ -349,6 +380,33 @@ class HybridBridge(QObject):
                         f"Окно найдено: HWND {thwnd}" if ok else "Окно Rush Royale не найдено"
                     )
                 self.emit_snapshot(include_config=True)
+
+            elif action == "auto_bind_and_start":
+                cap = getattr(mw.recorder, "capture", None)
+                ok = False
+                if cap is not None and hasattr(cap, "auto_bind_game_window"):
+                    ok = cap.auto_bind_game_window()
+                    mw._update_real_game_pipeline_state()
+                    thwnd = int(getattr(cap, "target_hwnd", 0) or 0)
+                    if ok and thwnd and hasattr(mw, "in_game_overlay"):
+                        mw.in_game_overlay.set_target_hwnd(thwnd)
+                self.emit_snapshot(include_config=True)
+                if ok:
+                    mw._start_recording()
+                else:
+                    self.toastMessage.emit("Окно Rush Royale не найдено — запустите игру или выберите окно вручную")
+
+            elif action == "retry_start_recording":
+                mw._start_recording()
+                self.emit_snapshot(include_config=False)
+
+            elif action == "retry_stop_recording":
+                mw._stop_recording()
+                self.emit_snapshot(include_config=False)
+
+            elif action == "clear_errors":
+                self._error_count = 0
+                self.emit_snapshot(include_config=False)
 
             elif action == "execute_best_move":
                 mw._execute_single_merge_now()
@@ -1087,6 +1145,8 @@ class HybridBridge(QObject):
                 },
             },
             "feed": list(self._feed),
+            "errorsCount": int(self._error_count),
+            "lastNotice": self._recent_notices[0] if self._recent_notices else None,
             "dpsHistory": list(self._dps_history),
             "threatHistory": list(self._threat_history),
             "agreementHistory": list(self._agreement_history),

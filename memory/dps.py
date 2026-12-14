@@ -56,6 +56,17 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from memory.il2cpp import Field, Klass
+from memory.winmem import proc_handle
+
+try:
+    import rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _HAVE_RR_CORE = False
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +171,23 @@ def pawn_ids(ic, units, field: Field, width: int = 4) -> Dict[int, int]:
     keeps a readable object for a while, hence the None check.
     """
     out: Dict[int, int] = {}
+    if _HAVE_RR_CORE and units:
+        h_val = proc_handle(ic)
+        if h_val:
+            addrs = [int(getattr(u, "address", 0) or 0) for u in units]
+            valid_idx = [i for i, a in enumerate(addrs) if a]
+            if valid_idx:
+                try:
+                    mat = rr_core.batch_read_pawn_fields_py(
+                        h_val, [addrs[i] for i in valid_idx], [int(field.offset)], int(width)
+                    )
+                    if mat and mat[0]:
+                        for a, val in zip((addrs[i] for i in valid_idx), mat[0]):
+                            if val is not None:
+                                out[a] = int(val)
+                        return out
+                except Exception:
+                    out.clear()
     for unit in units:
         address = getattr(unit, "address", 0)
         if not address:
@@ -199,9 +227,31 @@ def probe_key_sources(ic, klass: Klass, units, keys, width: int = 4) -> List[Key
     if not units or not keys:
         return []
     found: List[KeySource] = []
-    for field in ic.fields(klass):
-        if field.offset < 0x10:  # object header, not a managed field
-            continue
+    fields_to_probe = [f for f in ic.fields(klass) if f.offset >= 0x10]
+    if _HAVE_RR_CORE and fields_to_probe:
+        h_val = proc_handle(ic)
+        if h_val:
+            addrs = [int(getattr(u, "address", 0) or 0) for u in units]
+            addrs = [a for a in addrs if a]
+            if addrs:
+                try:
+                    mat = rr_core.batch_read_pawn_fields_py(
+                        h_val, addrs, [int(f.offset) for f in fields_to_probe], int(width)
+                    )
+                    for field, row_vals in zip(fields_to_probe, mat):
+                        matched = 0
+                        uniq = set()
+                        for v in row_vals:
+                            if v is not None and int(v) in keys:
+                                matched += 1
+                                uniq.add(int(v))
+                        if matched:
+                            found.append(KeySource(field.name, field.offset, matched, len(uniq)))
+                    found.sort(key=lambda source: (-source.unique, -source.matched, source.offset))
+                    return found
+                except Exception:
+                    found.clear()
+    for field in fields_to_probe:
         values: List[int] = []
         for unit in units:
             address = getattr(unit, "address", 0)
@@ -360,6 +410,17 @@ def dict_entries(ic, table: int, limit: int = MAX_ROWS) -> List[DictEntry]:
     """
     if not _plausible(table):
         return []
+    if _HAVE_RR_CORE:
+        h_val = proc_handle(ic)
+        if h_val:
+            try:
+                raw_rows = rr_core.batch_read_dict_entries_py(h_val, int(table), max(1, int(limit)))
+                return [
+                    DictEntry(index=i, hash=h, key=k, value=v, key64=k64)
+                    for i, h, k, v, k64 in raw_rows
+                ]
+            except Exception:
+                pass
     count = _u32(ic, table + COUNT_OFF)
     entries = _u64(ic, table + ENTRIES_OFF)
     if not _plausible(entries) or count <= 0:
@@ -871,6 +932,97 @@ class DamageStats:
         if f is None or not addr:
             return []
         table = _u64(self.ic, addr + f.offset)
+        if _HAVE_RR_CORE and table:
+            h_val = proc_handle(self.ic)
+            if h_val:
+                try:
+                    raw_rows = rr_core.batch_read_pawn_stats_py(
+                        h_val,
+                        int(table),
+                        int(self.max_rows),
+                        self.pawn_name,
+                        self.stats_name,
+                        PAWN_FIELD_LEVEL,
+                        PAWN_FIELD_AMOUNT,
+                        PAWN_FIELD_SUMMON,
+                        True,
+                    )
+                    rows: List[PawnDamage] = []
+                    for key, stats_addr, lvl, amt, summ, raw_models in raw_rows:
+                        dumps: List[ModelDump] = []
+                        for role, m_addr, cname, cns, raw_fields in raw_models:
+                            m_fields = tuple(
+                                ModelField(
+                                    name=fn,
+                                    offset=foff,
+                                    size=fsize,
+                                    wide=fwide,
+                                    readable=fread,
+                                    raw=fraw,
+                                    int_value=fi64,
+                                    float_value=ff64,
+                                    int32_value=fi32,
+                                    float32_value=ff32,
+                                    ptr_class=fpcls,
+                                    text=ftxt,
+                                )
+                                for (
+                                    fn,
+                                    foff,
+                                    fsize,
+                                    fwide,
+                                    fread,
+                                    fraw,
+                                    fi64,
+                                    ff64,
+                                    fi32,
+                                    ff32,
+                                    fpcls,
+                                    ftxt,
+                                ) in raw_fields
+                            )
+                            dumps.append(
+                                ModelDump(
+                                    role=role,
+                                    address=int(m_addr),
+                                    class_name=cname,
+                                    namespace=cns,
+                                    fields=m_fields,
+                                )
+                            )
+                        dumps_t = tuple(dumps)
+                        by_role = {d.role: d for d in dumps_t}
+                        damage, damage_src = _pick_number(
+                            by_role.get("damage"), ("total", "damage", "amount", "value", "count")
+                        )
+                        critical, critical_src = _pick_number(
+                            by_role.get("critical"), ("total", "crit", "damage", "amount", "value", "count")
+                        )
+                        heal, heal_src = _pick_number(
+                            by_role.get("heal"), ("total", "heal", "amount", "value", "count")
+                        )
+                        rows.append(
+                            PawnDamage(
+                                key=int(key),
+                                stats=int(stats_addr),
+                                damage=damage,
+                                critical=critical,
+                                heal=heal,
+                                merge_level=int(lvl),
+                                merge_amount=int(amt),
+                                summon_amount=int(summ),
+                                models=dumps_t,
+                                sources=(
+                                    ("damage", damage_src),
+                                    ("critical", critical_src),
+                                    ("heal", heal_src),
+                                ),
+                            )
+                        )
+                    rows.sort(key=lambda r: (-r.total(), r.key))
+                    return rows
+                except Exception as exc:
+                    logger.debug("batch_read_pawn_stats_py failed, falling back: %s", exc)
         entries = dict_entries(self.ic, table, self.max_rows)
         rows: List[PawnDamage] = []
         for entry in entries:

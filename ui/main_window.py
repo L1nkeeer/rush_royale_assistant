@@ -242,17 +242,32 @@ class MainWindow(QMainWindow):
         self._restore_window_geometry()
 
         # Database, Storage, and Recorder
+        self._pending_hybrid_notices: list[dict] = []
         try:
             self.db = Database(self.config.db_path)
         except Exception as e:
             logger.critical(f"Fatal error initializing database at {self.config.db_path}: {e}")
             logger.warning("Falling back to in-memory SQLite database! Data will not persist across sessions.")
             self.db = Database(":memory:")
-            QMessageBox.warning(
-                self,
-                "Database Warning",
-                f"Failed to open database at {self.config.db_path}.\nUsing temporary in-memory database. Data will not be saved!",
-            )
+            if self._should_use_hybrid_ui():
+                self._pending_hybrid_notices.append(
+                    {
+                        "code": "DB_WARNING",
+                        "level": "warning",
+                        "titleRu": "Предупреждение базы данных",
+                        "titleEn": "Database Warning",
+                        "messageRu": "Не удалось открыть файл базы данных. Включена временная БД в памяти — данные сессии не сохранятся.",
+                        "messageEn": "Failed to open database file. Using temporary in-memory database — session data will not be saved.",
+                        "detail": f"db_path: {self.config.db_path}\nerror: {e}",
+                        "actions": [{"id": "dismiss", "labelRu": "Понятно", "labelEn": "OK", "variant": "primary"}],
+                    }
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    "Database Warning",
+                    f"Failed to open database at {self.config.db_path}.\nUsing temporary in-memory database. Data will not be saved!",
+                )
         self.storage = ScreenshotStorage(self.config.screenshots_dir)
         self.dataset_manager = DatasetManager(
             self.config.dataset_dir,
@@ -1307,6 +1322,46 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------
     # UI CONSTRUCTION
     # ----------------------------------------------------
+    def _is_hybrid_ui_active(self) -> bool:
+        """Returns True when the modern RUSHCODE WebEngine shell & bridge are active."""
+        shell = getattr(self, "hybrid_shell", None)
+        return shell is not None and hasattr(shell, "bridge")
+
+    def _show_hybrid_notice(
+        self,
+        *,
+        code: str,
+        level: str,
+        title_ru: str,
+        title_en: str,
+        message_ru: str,
+        message_en: str,
+        detail: str = "",
+        actions: Optional[list[dict]] = None,
+        feed_title: str = "",
+        include_config: bool = False,
+    ) -> bool:
+        """Dispatches a styled modal notice to the RUSHCODE UI when Hybrid UI is active."""
+        if not self._is_hybrid_ui_active():
+            return False
+        bridge = self.hybrid_shell.bridge
+        bridge.emit_notice(
+            {
+                "code": code,
+                "level": level,
+                "titleRu": title_ru,
+                "titleEn": title_en,
+                "messageRu": message_ru,
+                "messageEn": message_en,
+                "detail": detail,
+                "actions": actions
+                or [{"id": "dismiss", "labelRu": "Закрыть", "labelEn": "Close", "variant": "primary"}],
+                "feedTitle": feed_title or title_ru,
+            }
+        )
+        bridge.emit_snapshot(include_config=include_config)
+        return True
+
     def _should_use_hybrid_ui(self) -> bool:
         """Returns True when the PyQt6 WebEngine hybrid DeadCode UI should load."""
         if not bool(getattr(self.config, "use_hybrid_ui", True)):
@@ -1424,6 +1479,13 @@ class MainWindow(QMainWindow):
                 logger.exception("Failed to initialize Hybrid WebEngine UI, keeping legacy UI: %s", exc)
                 self.hybrid_shell = None
                 self._ui_stack.setCurrentWidget(main_widget)
+                for pending in getattr(self, "_pending_hybrid_notices", []):
+                    QMessageBox.warning(
+                        self,
+                        str(pending.get("titleEn") or "Warning"),
+                        f"{pending.get('messageEn', '')}\n\n{pending.get('detail', '')}".strip(),
+                    )
+                self._pending_hybrid_notices.clear()
 
     def _apply_ui_icons(self) -> None:
         """Adds the generated line icons to the dashboard buttons.
@@ -2705,12 +2767,43 @@ class MainWindow(QMainWindow):
                     if hasattr(self, "lbl_obs_last_event"):
                         self.lbl_obs_last_event.setText("Ждёт: окно WinRR.exe")
                 else:
-                    QMessageBox.warning(
-                        self,
-                        "RECORDING START FAILED",
-                        "No game window is bound. Select the game window first "
-                        f"(accepted processes: {', '.join(getattr(self.config, 'target_process_names', ['winrr']))}).",
-                    )
+                    accepted = ", ".join(getattr(self.config, "target_process_names", ["winrr"]))
+                    if not self._show_hybrid_notice(
+                        code="CAPTURE_UNBOUND",
+                        level="warning",
+                        title_ru="Захват не запущен",
+                        title_en="Recording Start Failed",
+                        message_ru="Окно игры не привязано. Запустите Rush Royale или выберите окно вручную.",
+                        message_en="No game window is bound. Launch Rush Royale or select the game window first.",
+                        detail=f"// accepted_processes: {accepted}",
+                        actions=[
+                            {
+                                "id": "open_window_capture",
+                                "labelRu": "Выбрать окно",
+                                "labelEn": "Select Window",
+                                "variant": "primary",
+                            },
+                            {
+                                "id": "auto_bind_and_start",
+                                "labelRu": "Автопоиск WinRR.exe",
+                                "labelEn": "Auto-Find WinRR.exe",
+                                "variant": "secondary",
+                            },
+                            {
+                                "id": "dismiss",
+                                "labelRu": "Закрыть",
+                                "labelEn": "Close",
+                                "variant": "ghost",
+                            },
+                        ],
+                        include_config=True,
+                    ):
+                        QMessageBox.warning(
+                            self,
+                            "RECORDING START FAILED",
+                            "No game window is bound. Select the game window first "
+                            f"(accepted processes: {accepted}).",
+                        )
                 return
 
             # Pre-flight check 2: Verify valid frame from buffer or live engine.
@@ -2769,13 +2862,42 @@ class MainWindow(QMainWindow):
                 self.last_event_text = "Ожидание кадра игры"
             else:
                 detail = f"\n\nBackend error:\n{error}" if error else ""
-                QMessageBox.warning(
-                    self,
-                    "RECORDING START FAILED",
-                    "RECORDING START FAILED\n\nReason:\n"
-                    "No valid game frame captured from the game window.\n"
-                    "Please ensure Rush Royale is running and not minimized." + detail,
-                )
+                if not self._show_hybrid_notice(
+                    code="CAPTURE_NO_FRAME",
+                    level="warning",
+                    title_ru="Не удалось захватить кадр",
+                    title_en="No Valid Game Frame",
+                    message_ru="Окно игры не отдаёт изображение. Убедитесь, что Rush Royale запущен и не свёрнут.",
+                    message_en="No valid game frame captured from the game window. Ensure Rush Royale is running and not minimized.",
+                    detail=f"// backend_error: {error}" if error else "// capture_backend: пустой кадр (при необходимости отключите DXGI)",
+                    actions=[
+                        {
+                            "id": "retry_start_recording",
+                            "labelRu": "Повторить старт",
+                            "labelEn": "Retry Start",
+                            "variant": "primary",
+                        },
+                        {
+                            "id": "open_window_capture",
+                            "labelRu": "Настройки захвата",
+                            "labelEn": "Capture Settings",
+                            "variant": "secondary",
+                        },
+                        {
+                            "id": "dismiss",
+                            "labelRu": "Закрыть",
+                            "labelEn": "Close",
+                            "variant": "ghost",
+                        },
+                    ],
+                ):
+                    QMessageBox.warning(
+                        self,
+                        "RECORDING START FAILED",
+                        "RECORDING START FAILED\n\nReason:\n"
+                        "No valid game frame captured from the game window.\n"
+                        "Please ensure Rush Royale is running and not minimized." + detail,
+                    )
             return
         self._begin_recording()
 
@@ -2789,11 +2911,20 @@ class MainWindow(QMainWindow):
                 probe = self.db._get_connection()
                 probe.close()
             except Exception as db_err:
-                QMessageBox.critical(
-                    self,
-                    "RECORDING START FAILED",
-                    f"RECORDING START FAILED\n\nReason:\nSQLite Database Error: {db_err}",
-                )
+                if not self._show_hybrid_notice(
+                    code="DB_ERROR",
+                    level="error",
+                    title_ru="Ошибка базы данных SQLite",
+                    title_en="SQLite Database Error",
+                    message_ru="Не удалось открыть соединение с базой данных перед стартом записи.",
+                    message_en="Failed to open SQLite database connection before starting recording.",
+                    detail=f"SQLite Database Error: {db_err}",
+                ):
+                    QMessageBox.critical(
+                        self,
+                        "RECORDING START FAILED",
+                        f"RECORDING START FAILED\n\nReason:\nSQLite Database Error: {db_err}",
+                    )
                 return
 
             mid = self.session_service.start_match()
@@ -2944,8 +3075,8 @@ class MainWindow(QMainWindow):
 
             # Requirement 17: Show RECORDING COMPLETE dialog only in legacy non-hybrid mode.
             # In Hybrid UI, push a non-blocking toast + feed entry so it never interrupts play.
-            bridge = getattr(self, "_hybrid_bridge", None)
-            if getattr(self, "_hybrid_shell", None) is not None and bridge is not None:
+            if self._is_hybrid_ui_active():
+                bridge = self.hybrid_shell.bridge
                 actions_n = int(summary.get("actions", 0) or 0)
                 dur_txt = str(summary.get("duration", "00:00"))
                 states_n = int(summary.get("states", 0) or 0)
@@ -2998,7 +3129,49 @@ class MainWindow(QMainWindow):
 
     def _show_recording_error(self, component: str, error_msg: str, recording_state: str) -> None:
         """Displays non-fatal RECORDING ERROR dialog."""
+        can_retry = self._shutdown_thread is None and self.isVisible()
+        if self._is_hybrid_ui_active():
+            actions: list[dict] = []
+            if can_retry and component == "Match Start":
+                actions.append(
+                    {
+                        "id": "retry_start_recording",
+                        "labelRu": "Повторить",
+                        "labelEn": "Retry",
+                        "variant": "primary",
+                    }
+                )
+            elif can_retry and component == "Match Stop":
+                actions.append(
+                    {
+                        "id": "retry_stop_recording",
+                        "labelRu": "Повторить",
+                        "labelEn": "Retry",
+                        "variant": "primary",
+                    }
+                )
+            actions.append(
+                {
+                    "id": "dismiss",
+                    "labelRu": "Закрыть",
+                    "labelEn": "Close",
+                    "variant": "secondary" if actions else "primary",
+                }
+            )
+            self._show_hybrid_notice(
+                code="RECORDING_ERROR",
+                level="error",
+                title_ru="Ошибка записи матча",
+                title_en="Recording Error",
+                message_ru=f"Сбой в компоненте «{component}». Состояние: {recording_state}.",
+                message_en=f"Failure in component «{component}». Recording state: {recording_state}.",
+                detail=str(error_msg),
+                actions=actions,
+            )
+            return
+
         msg_box = QMessageBox(self)
+        install_dark_titlebar(msg_box)
         msg_box.setIcon(QMessageBox.Icon.Warning)
         msg_box.setWindowTitle("RECORDING ERROR")
         msg_box.setText("RECORDING ERROR")
@@ -3008,7 +3181,7 @@ class MainWindow(QMainWindow):
             f"Recording state:\n{recording_state}"
         )
         btn_retry = msg_box.addButton("RETRY", QMessageBox.ButtonRole.ActionRole)
-        if self._shutdown_thread is not None or not self.isVisible():
+        if not can_retry:
             # Closing: a retry here would race the shutdown drain.
             btn_retry.setEnabled(False)
         msg_box.addButton("OK", QMessageBox.ButtonRole.AcceptRole)
@@ -3082,7 +3255,29 @@ class MainWindow(QMainWindow):
 
     def _capture_dataset_snapshot(self) -> None:
         if self.latest_raw_frame is None or self.latest_game_state is None:
-            QMessageBox.warning(self, "Dataset", "No live frame available.")
+            if not self._show_hybrid_notice(
+                code="DATASET_NO_FRAME",
+                level="warning",
+                title_ru="Нет активного кадра",
+                title_en="No Live Frame",
+                message_ru="Запустите захват окна игры, чтобы сохранить снимок клеток поля 3×5 в датасет.",
+                message_en="Start game capture first to save a 3×5 board snapshot to the dataset.",
+                actions=[
+                    {
+                        "id": "start_recording",
+                        "labelRu": "Запустить захват",
+                        "labelEn": "Start Capture",
+                        "variant": "primary",
+                    },
+                    {
+                        "id": "dismiss",
+                        "labelRu": "Закрыть",
+                        "labelEn": "Close",
+                        "variant": "ghost",
+                    },
+                ],
+            ):
+                QMessageBox.warning(self, "Dataset", "No live frame available.")
             return
         try:
             res = self.dataset_manager.capture_review_snapshot(
@@ -3092,15 +3287,35 @@ class MainWindow(QMainWindow):
             )
         except Exception as exc:
             logger.exception("Dataset capture failed")
-            QMessageBox.critical(self, "Dataset Capture Failed", str(exc))
+            if not self._show_hybrid_notice(
+                code="DATASET_CAPTURE_FAILED",
+                level="error",
+                title_ru="Ошибка захвата датасета",
+                title_en="Dataset Capture Failed",
+                message_ru="Не удалось сохранить кропы клеток поля для проверки.",
+                message_en="Failed to save board cell crops for review.",
+                detail=str(exc),
+            ):
+                QMessageBox.critical(self, "Dataset Capture Failed", str(exc))
             return
         self.snapshots_captured_count += res.get("cells_saved", 0)
         self.lbl_obs_snapshots.setText(str(self.snapshots_captured_count))
-        QMessageBox.information(
-            self, "Samples staged for review",
-            f"Saved {res.get('cells_saved', 0)} cell crops for review. "
-            "Nothing was added to the training templates."
-        )
+        cells_n = res.get("cells_saved", 0)
+        if self._is_hybrid_ui_active():
+            bridge = self.hybrid_shell.bridge
+            bridge.push_feed_event(
+                f"Снимок датасета: {cells_n} клеток",
+                "Отправлено на проверку (шаблоны обучения не изменены)",
+                "system",
+            )
+            bridge.toastMessage.emit(f"Сохранено клеток на проверку: {cells_n}")
+            bridge.emit_snapshot(include_config=False)
+        else:
+            QMessageBox.information(
+                self, "Samples staged for review",
+                f"Saved {cells_n} cell crops for review. "
+                "Nothing was added to the training templates."
+            )
 
     def _save_raw_frame(self) -> None:
         """Saves untouched raw frame from capture backend before any scaling or overlays."""
@@ -3108,15 +3323,53 @@ class MainWindow(QMainWindow):
         target_path = os.path.join(self.config.base_dir, "debug", "raw_capture.png")
         saved = self.recorder.capture.save_raw_frame(target_path)
         if saved:
-            QMessageBox.information(
-                self, "Raw Frame Saved",
-                f"Saved untouched backend frame to:\n{target_path}\n\n"
-                f"Target HWND: {self.recorder.capture.target_hwnd}\n"
-                f"Process: {self.recorder.capture.target_process_name}\n"
-                f"Backend: {self.recorder.capture.capture_backend}"
+            detail_text = (
+                f"path: {target_path}\n"
+                f"hwnd: {self.recorder.capture.target_hwnd} · "
+                f"process: {self.recorder.capture.target_process_name} · "
+                f"backend: {self.recorder.capture.capture_backend}"
             )
+            if not self._show_hybrid_notice(
+                code="RAW_FRAME_SAVED",
+                level="success",
+                title_ru="Сырой кадр сохранён",
+                title_en="Raw Frame Saved",
+                message_ru="Нетронутый кадр бэкенда захвата успешно сохранён в PNG.",
+                message_en="Untouched capture backend frame saved successfully.",
+                detail=detail_text,
+                actions=[{"id": "dismiss", "labelRu": "Отлично", "labelEn": "OK", "variant": "primary"}],
+            ):
+                QMessageBox.information(
+                    self, "Raw Frame Saved",
+                    f"Saved untouched backend frame to:\n{target_path}\n\n"
+                    f"Target HWND: {self.recorder.capture.target_hwnd}\n"
+                    f"Process: {self.recorder.capture.target_process_name}\n"
+                    f"Backend: {self.recorder.capture.capture_backend}"
+                )
         else:
-            QMessageBox.warning(self, "Save Raw Frame", "No captured frame available to save.")
+            if not self._show_hybrid_notice(
+                code="RAW_FRAME_EMPTY",
+                level="warning",
+                title_ru="Нет захваченного кадра",
+                title_en="No Captured Frame",
+                message_ru="Сначала запустите захват окна игры, чтобы экспортировать сырой кадр.",
+                message_en="No captured frame available to save. Start game capture first.",
+                actions=[
+                    {
+                        "id": "start_recording",
+                        "labelRu": "Запустить захват",
+                        "labelEn": "Start Capture",
+                        "variant": "primary",
+                    },
+                    {
+                        "id": "dismiss",
+                        "labelRu": "Закрыть",
+                        "labelEn": "Close",
+                        "variant": "ghost",
+                    },
+                ],
+            ):
+                QMessageBox.warning(self, "Save Raw Frame", "No captured frame available to save.")
 
     def _toggle_debug_overlay(self, checked: bool) -> None:
         """Toggles in-preview debug painter directly on GamePreviewWidget."""
@@ -3172,11 +3425,22 @@ class MainWindow(QMainWindow):
         if "_exception" in res_dict:
             if hasattr(self, "lbl_imitation_status"):
                 self.lbl_imitation_status.setText(f"Ошибка обучения: {res_dict['_exception']}")
+            self._show_hybrid_notice(
+                code="TRAIN_AI_ERROR",
+                level="error",
+                title_ru="Ошибка обучения ShadowAI",
+                title_en="ShadowAI Training Failed",
+                message_ru="Не удалось завершить обучение модели на реплеях.",
+                message_en="Failed to complete ShadowAI training from replays.",
+                detail=str(res_dict["_exception"]),
+            )
             return
         if not res_dict.get("ok"):
             msg = res_dict.get("reason") or f"Недостаточно ходов ({res_dict.get('total_samples', 0)}/5)"
             if hasattr(self, "lbl_imitation_status"):
                 self.lbl_imitation_status.setText(f"ИИ-модель: {msg}")
+            if self._is_hybrid_ui_active():
+                self.hybrid_shell.bridge.toastMessage.emit(f"Обучение отложено: {msg}")
             return
 
         for me in self._shadow_evaluators():
@@ -3191,6 +3455,15 @@ class MainWindow(QMainWindow):
             self.lbl_imitation_status.setText(
                 f"ИИ-модель: {n_m} матчей / {n_s} ходов (Top1: {acc:.0f}%)"
             )
+        if self._is_hybrid_ui_active():
+            bridge = self.hybrid_shell.bridge
+            bridge.push_feed_event(
+                f"ShadowAI обучена (Top1: {acc:.0f}%)",
+                f"Матчей: {n_m}, ходов: {n_s}",
+                "system",
+            )
+            bridge.toastMessage.emit(f"ShadowAI обучена: {n_m} матчей · Top1 {acc:.0f}%")
+            bridge.emit_snapshot(include_config=True)
 
     def _open_replay(self) -> None:
         ReplayWindowManager.open_replay(self.db, parent=self)

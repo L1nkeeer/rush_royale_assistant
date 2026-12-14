@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DEADCODE_MODULES, type DeadCodeFileId } from "@/data/deadcodeCatalog";
 import { DEADCODE_THEMES, type DeadCodeTheme } from "@/data/deadcodeThemes";
 import {
+  type DesktopNoticePayload,
   type DesktopSnapshot,
   type DesktopWindowInfo,
   type NativeToolId,
@@ -480,8 +481,21 @@ export function useAssistantState() {
   const [tgTestResult, setTgTestResult] = useState<string | null>(null);
   const [replayBufferCap, setReplayBufferCap] = useState(2000);
   const [toast, setToast] = useState<string | null>(null);
+  const [activeNotice, setActiveNotice] = useState<DesktopNoticePayload | null>(null);
+  const [lastNotice, setLastNotice] = useState<DesktopNoticePayload | null>(null);
+  const [errorsCount, setErrorsCount] = useState<number>(0);
 
   const showToast = useCallback((msg: string) => setToast(msg), []);
+  const dismissNotice = useCallback(() => setActiveNotice(null), []);
+  const openLastNotice = useCallback(() => {
+    if (lastNotice) setActiveNotice(lastNotice);
+  }, [lastNotice]);
+  const clearErrors = useCallback(() => {
+    setErrorsCount(0);
+    if (isDesktop) {
+      dispatchDesktopCommand("clear_errors");
+    }
+  }, [isDesktop]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1400,6 +1414,10 @@ export function useAssistantState() {
       if (Array.isArray(snap.arrows)) setArrows(snap.arrows);
       if (snap.recommendation) setRecommendation(snap.recommendation);
       if (Array.isArray(snap.feed)) setFeed(snap.feed);
+      if (typeof snap.errorsCount === "number") setErrorsCount(snap.errorsCount);
+      if (snap.lastNotice !== undefined && snap.lastNotice !== null) {
+        setLastNotice(snap.lastNotice);
+      }
       if (Array.isArray(snap.dpsHistory)) setDpsHistory(snap.dpsHistory);
       if (Array.isArray(snap.threatHistory)) setThreatHistory(snap.threatHistory);
       if (Array.isArray(snap.agreementHistory)) setAgreementHistory(snap.agreementHistory);
@@ -1460,10 +1478,23 @@ export function useAssistantState() {
     }
   }, []);
 
+  const handleRemoteNotice = useCallback((notice: DesktopNoticePayload) => {
+    setLastNotice(notice);
+    setActiveNotice(notice);
+    if (
+      notice.code === "CAPTURE_UNBOUND" ||
+      notice.code === "CAPTURE_NO_FRAME" ||
+      notice.code === "DB_ERROR" ||
+      notice.code === "RECORDING_ERROR"
+    ) {
+      localSessionLockUntilRef.current = 0;
+    }
+  }, []);
+
   useEffect(() => {
     if (!isDesktop) return;
-    return initDesktopBridge(applyDesktopSnapshot, showToast);
-  }, [applyDesktopSnapshot, isDesktop, showToast]);
+    return initDesktopBridge(applyDesktopSnapshot, showToast, handleRemoteNotice);
+  }, [applyDesktopSnapshot, handleRemoteNotice, isDesktop, showToast]);
 
   // Persist DeadCode GUI/shader/animation settings back to config.json (debounced)
   useEffect(() => {
@@ -1861,6 +1892,44 @@ export function useAssistantState() {
       showToast("Автопоиск WinRR.exe выполнен");
     }
   }, [isDesktop, showToast]);
+
+  const handleNoticeAction = useCallback(
+    (actionId: string) => {
+      setActiveNotice(null);
+      switch (actionId) {
+        case "open_window_capture":
+          refreshWindows();
+          setActiveFile("Tools.py");
+          setActiveModuleId("WindowCapture");
+          break;
+        case "auto_bind_and_start":
+          if (isDesktop) {
+            localSessionLockUntilRef.current = performance.now() + 700;
+            dispatchDesktopCommand("auto_bind_and_start");
+          }
+          break;
+        case "retry_start_recording":
+          if (isDesktop) {
+            localSessionLockUntilRef.current = performance.now() + 700;
+            setSessionState("running");
+            dispatchDesktopCommand("retry_start_recording");
+          }
+          break;
+        case "retry_stop_recording":
+          if (isDesktop) {
+            dispatchDesktopCommand("retry_stop_recording");
+          }
+          break;
+        case "start_recording":
+          setSessionStateSynced("running");
+          break;
+        case "dismiss":
+        default:
+          break;
+      }
+    },
+    [isDesktop, refreshWindows, setSessionStateSynced],
+  );
 
   const setMergeDelaySecSynced = useCallback(
     (next: number) => {
@@ -2325,6 +2394,13 @@ export function useAssistantState() {
     setBindingModuleId,
     toast,
     showToast,
+    activeNotice,
+    lastNotice,
+    errorsCount,
+    dismissNotice,
+    openLastNotice,
+    clearErrors,
+    handleNoticeAction,
   };
 }
 

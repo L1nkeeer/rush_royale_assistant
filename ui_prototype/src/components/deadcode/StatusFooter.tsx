@@ -90,7 +90,20 @@ export function StatusFooter({ store }: { store: AssistantStore }) {
           </span>
         )}
         <span className="text-[var(--dc-gutter)]">·</span>
-        <span className="text-[var(--dc-ink-300)]">0 {t.errorsShort}</span>
+        {store.errorsCount > 0 && store.lastNotice ? (
+          <button
+            type="button"
+            onClick={store.openLastNotice}
+            title={store.lastNotice.titleRu}
+            className="cursor-pointer rounded px-1 py-0.5 text-[var(--dc-coral)] transition-colors hover:bg-[var(--sem-stop-bg)]"
+          >
+            {store.errorsCount} {t.errorsShort}
+          </button>
+        ) : (
+          <span className="text-[var(--dc-ink-300)]">
+            {store.errorsCount} {t.errorsShort}
+          </span>
+        )}
         <span className="text-[var(--dc-gutter)]">·</span>
         <span className="text-[var(--dc-coral)]">{disabled} {t.offShort}</span>
       </div>

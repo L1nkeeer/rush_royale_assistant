@@ -40,7 +40,18 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-from memory.unity import is_live, inspect
+from memory.unity import is_live, inspect, spec as unity_spec
+from memory.winmem import proc_handle
+
+try:
+    import rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _HAVE_RR_CORE = False
 
 logger = logging.getLogger(__name__)
 
@@ -230,6 +241,8 @@ class SignalReader:
         self._next_attempt = 0.0
         self._my_cooldown = CooldownEstimator(30.0)
         self._opp_cooldown = CooldownEstimator(30.0)
+        self._rust_session = None
+        self._rust_handle = 0
         self.scans = 0
         self.scan_ms = 0.0
         self.error = ""
@@ -476,8 +489,131 @@ class SignalReader:
         ptr = self._linked(screen, self.cfg.get("screen_game_over", "_gameOver"))
         return bool(ptr) and is_live(self.ic, ptr)
 
+    def _get_rust_session(self):
+        if not _HAVE_RR_CORE:
+            return None
+        h_val = proc_handle(self.ic)
+        if not h_val:
+            return None
+        if self._rust_session is not None and self._rust_handle == h_val:
+            return self._rust_session
+        u = unity_spec(self._ucfg)
+        sess = rr_core.SignalsSession(
+            h_val,
+            self.cfg["screen_class"],
+            self.cfg["screen_players"],
+            self.cfg["screen_overlay"],
+            self.cfg.get("screen_game_over", "_gameOver"),
+            self.cfg["player_nickname"],
+            self.cfg["player_mana"],
+            self.cfg["overlay_wave_view"],
+            self.cfg["wave_text"],
+            self.cfg["time_left"],
+            self.cfg["boss_name"],
+            self.cfg["screen_pve_waves"],
+            self.cfg["pve_waves_count"],
+            self.cfg["pve_waves_progress"],
+            self.cfg["screen_endless_wave"],
+            self.cfg["endless_time"],
+            self.cfg["endless_boss_time"],
+            self.cfg["player_hero_ability"],
+            self.cfg["hero_charge_progress"],
+            self.cfg["hero_fill_member"],
+            self.cfg["player_battle_skills"],
+            self.cfg["battle_spell_view"],
+            self.cfg["battle_spell_filler"],
+            self.cfg["battle_spell_button"],
+            self.cfg["spell_fill_member"],
+            self.cfg["button_interactable_member"],
+            u["native_ptr_offset"],
+            u["gameobject_offset"],
+            u["active_offset"],
+        )
+        self._rust_session = sess
+        self._rust_handle = h_val
+        return sess
+
     def read_screen(self, screen: int) -> Optional[MatchSignals]:
         """One snapshot, or None when this object is not a live match screen."""
+        sess = self._get_rust_session()
+        if sess is not None and screen:
+            try:
+                raw = sess.read_screen(int(screen))
+                if raw is None:
+                    return None
+                wave_raw, time_raw, boss_time_raw, boss, overlay_time, game_over, p0, p1 = raw
+                players_raw = (p0, p1)
+                nicks = [p0[0], p1[0]]
+                mine = -1
+                if self.player_name:
+                    for i, nick in enumerate(nicks):
+                        if self.player_name in nick.strip().lower():
+                            mine = i
+                            break
+                else:
+                    mine = 0
+                other = (1 if mine == 0 else 0) if mine >= 0 else -1
+
+                if mine >= 0:
+                    mp = players_raw[mine]
+                    mana = self._first_int(mp[1])
+                    hero_charge = mp[2]
+                    hero_ready = (hero_charge >= ABILITY_READY_FILL) if hero_charge is not None else None
+                    spell_charge = mp[3]
+                    spell_ready = (
+                        spell_charge >= ABILITY_READY_FILL and mp[4] is not False
+                    ) if spell_charge is not None else None
+                else:
+                    mana = None
+                    hero_charge = hero_ready = spell_charge = spell_ready = None
+
+                if other >= 0:
+                    op = players_raw[other]
+                    opp_mana = self._first_int(op[1])
+                    opp_hero_charge = op[2]
+                    opp_hero_ready = (
+                        opp_hero_charge >= ABILITY_READY_FILL
+                    ) if opp_hero_charge is not None else None
+                    opp_spell_charge = op[3]
+                    opp_spell_ready = (
+                        opp_spell_charge >= ABILITY_READY_FILL and op[4] is not False
+                    ) if opp_spell_charge is not None else None
+                else:
+                    opp_mana = None
+                    opp_hero_charge = opp_hero_ready = opp_spell_charge = opp_spell_ready = None
+
+                now = time.monotonic()
+                my_cd_sec = self._my_cooldown.update(hero_charge, now)
+                opp_cd_sec = self._opp_cooldown.update(opp_hero_charge, now) if other >= 0 else None
+                wave, wave_total = parse_wave_text(wave_raw)
+
+                return MatchSignals(
+                    mana=mana,
+                    wave=wave,
+                    wave_total=wave_total,
+                    time_left=time_raw or overlay_time,
+                    boss=boss,
+                    boss_time=boss_time_raw,
+                    player=nicks[mine] if mine >= 0 else "",
+                    opponent=(",".join(n for i, n in enumerate(nicks) if i != mine)[:40] if mine >= 0 else ""),
+                    screen=screen,
+                    stamp=now,
+                    hero_charge=hero_charge,
+                    hero_ready=hero_ready,
+                    battle_spell_charge=spell_charge,
+                    battle_spell_ready=spell_ready,
+                    my_hero_cooldown_sec=my_cd_sec,
+                    opponent_mana=opp_mana,
+                    opponent_hero_charge=opp_hero_charge,
+                    game_over=bool(game_over),
+                    opponent_hero_ready=opp_hero_ready,
+                    opponent_hero_cooldown_sec=opp_cd_sec,
+                    opponent_battle_spell_charge=opp_spell_charge,
+                    opponent_battle_spell_ready=opp_spell_ready,
+                )
+            except Exception as exc:
+                logger.debug("SignalsSession.read_screen failed, falling back: %s", exc)
+
         # The managed wrapper outlives its Unity object: a finished match leaves
         # a GameScreen that still reads "Wave 1" and a frozen mana (measured: 578
         # destroyed and 851 inactive wrappers vs 1 active clone in a live match).

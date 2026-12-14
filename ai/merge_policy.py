@@ -11,6 +11,17 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 from game.units import ANIMATION_ALIASES
 
+try:
+    import rr_core as _rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core as _rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _rr_core = None
+        _HAVE_RR_CORE = False
+
 MAX_MERGE_RANK = 7
 ATTACK_SHARE_THRESHOLD = 0.50
 DANGER_VETO_LEVEL = 0.80
@@ -108,9 +119,21 @@ for k, v in ANIMATION_ALIASES.items():
     _UNIT_ALIASES.setdefault(k.lower(), v.lower())
 
 
+_NORM_CACHE: Dict[str, str] = {}
+
+
 def norm_unit(name: Optional[str]) -> str:
     if not name:
         return ""
+    if isinstance(name, str):
+        cached = _NORM_CACHE.get(name)
+        if cached is not None:
+            return cached
+        clean = name.strip().lower().replace("_", "").replace("-", "").replace(" ", "")
+        res = _UNIT_ALIASES.get(clean, clean)
+        if len(_NORM_CACHE) < 4096:
+            _NORM_CACHE[name] = res
+        return res
     clean = str(name).strip().lower().replace("_", "").replace("-", "").replace(" ", "")
     return _UNIT_ALIASES.get(clean, clean)
 

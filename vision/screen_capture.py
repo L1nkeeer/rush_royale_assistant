@@ -41,7 +41,55 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+try:
+    import rr_core as _rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core as _rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _rr_core = None
+        _HAVE_RR_CORE = False
+
 logger = logging.getLogger("ScreenCapture")
+
+
+def fast_bgra_to_bgr_roi(
+    src_bgra: np.ndarray,
+    roi_x: int = 0,
+    roi_y: int = 0,
+    roi_w: Optional[int] = None,
+    roi_h: Optional[int] = None,
+    out: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Strips alpha and crops a BGRA frame using Rust parallel SIMD-unrolled packing."""
+    src_h, src_w = src_bgra.shape[:2]
+    rw = int(roi_w if roi_w is not None else (src_w - roi_x))
+    rh = int(roi_h if roi_h is not None else (src_h - roi_y))
+    if out is None or out.shape != (rh, rw, 3) or not out.flags.c_contiguous:
+        out = np.empty((rh, rw, 3), dtype=np.uint8)
+    if (
+        _HAVE_RR_CORE
+        and hasattr(_rr_core, "bgra_ptr_to_bgr_roi_into_py")
+        and src_bgra.dtype == np.uint8
+        and src_bgra.ndim == 3
+        and src_bgra.shape[2] == 4
+        and src_bgra.flags.c_contiguous
+    ):
+        if _rr_core.bgra_ptr_to_bgr_roi_into_py(
+            int(src_bgra.ctypes.data),
+            int(src_w),
+            int(src_h),
+            int(roi_x),
+            int(roi_y),
+            rw,
+            rh,
+            int(out.ctypes.data),
+        ):
+            return out
+    roi = src_bgra[roi_y : roi_y + rh, roi_x : roi_x + rw]
+    return np.ascontiguousarray(cv2.cvtColor(roi, cv2.COLOR_BGRA2BGR))
 IS_WINDOWS = platform.system() == "Windows"
 _desktop_attachment = threading.local()
 _dpi_local = threading.local()
@@ -1325,6 +1373,23 @@ class ScreenCaptureEngine:
                     return None
 
                 _gdi32.GdiFlush()
+                if (
+                    _HAVE_RR_CORE
+                    and hasattr(_rr_core, "bgra_ptr_to_bgr_roi_into_py")
+                    and self._dib_ptr
+                ):
+                    out_bgr = np.empty((height, width, 3), dtype=np.uint8)
+                    if _rr_core.bgra_ptr_to_bgr_roi_into_py(
+                        int(self._dib_ptr),
+                        int(width),
+                        int(height),
+                        0,
+                        0,
+                        int(width),
+                        int(height),
+                        int(out_bgr.ctypes.data),
+                    ):
+                        return out_bgr
                 # Zero-copy view of the DIB -> single conversion/copy into a fresh BGR frame.
                 return cv2.cvtColor(self._dib_view, cv2.COLOR_BGRA2BGR)
             except Exception as e:
@@ -1412,7 +1477,7 @@ class ScreenCaptureEngine:
                     if frame.ndim != 3 or frame.shape[0] != height or frame.shape[1] != width:
                         return None
                     if frame.shape[2] == 4:
-                        frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+                        frame = fast_bgra_to_bgr_roi(frame)
                     return frame, True
 
                 # No new frame: static scene. Serve the last good frame for a while, then

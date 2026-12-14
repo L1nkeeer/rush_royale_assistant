@@ -1,9 +1,9 @@
 {
   "deck_key": "clock_demonologist_shaman_stasis_witch",
-  "matches_count": 1,
-  "samples_count": 284,
-  "top1_acc": 0.933,
-  "top3_acc": 1.0,
-  "trained_at": "2026-11-30 02:06:15",
+  "matches_count": 4,
+  "samples_count": 998,
+  "top1_acc": 0.819,
+  "top3_acc": 0.995,
+  "trained_at": "2026-12-06 02:41:09",
   "backend": "torch_mlp"
 }

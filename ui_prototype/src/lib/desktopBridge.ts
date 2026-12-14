@@ -37,6 +37,26 @@ export interface SavedConfigProfile {
   updated: string;
 }
 
+export interface DesktopNoticeAction {
+  id: string;
+  labelRu: string;
+  labelEn: string;
+  variant?: "primary" | "secondary" | "ghost";
+}
+
+export interface DesktopNoticePayload {
+  id: string;
+  code: string;
+  level: "error" | "warning" | "info" | "success";
+  titleRu: string;
+  titleEn: string;
+  messageRu: string;
+  messageEn: string;
+  detail?: string;
+  actions?: DesktopNoticeAction[];
+  timestamp?: string;
+}
+
 export interface GuiSettingsPayload {
   language?: "ru" | "en";
   activeThemeId?: string;
@@ -148,6 +168,8 @@ export interface DesktopSnapshot {
   arrows?: EspArrow[];
   recommendation?: AiRecommendation;
   feed?: ActionFeedEntry[];
+  errorsCount?: number;
+  lastNotice?: DesktopNoticePayload | null;
   dpsHistory?: number[];
   threatHistory?: number[];
   agreementHistory?: number[];
@@ -174,6 +196,7 @@ interface RawRushcodeBridge {
   startWindowDrag(): void;
   snapshotUpdated?: { connect(fn: (raw: string) => void): void };
   toastMessage?: { connect(fn: (msg: string) => void): void };
+  noticeRequested?: { connect(fn: (raw: string) => void): void };
 }
 
 interface QtWindow extends Window {
@@ -228,6 +251,7 @@ function ensureBridge(onReady: (bridge: RawRushcodeBridge) => void): void {
 export function initDesktopBridge(
   onSnapshot: (snapshot: DesktopSnapshot) => void,
   onToast: (msg: string) => void,
+  onNotice?: (notice: DesktopNoticePayload) => void,
 ): () => void {
   if (!isDesktopHost()) return () => {};
   let disposed = false;
@@ -248,6 +272,15 @@ export function initDesktopBridge(
     bridge.snapshotUpdated?.connect(parseAndApply);
     bridge.toastMessage?.connect((msg: string) => {
       if (!disposed && msg) onToast(msg);
+    });
+    bridge.noticeRequested?.connect((raw: string) => {
+      if (disposed || !raw || !onNotice) return;
+      try {
+        const parsed = JSON.parse(raw) as DesktopNoticePayload;
+        if (parsed && parsed.code) onNotice(parsed);
+      } catch {
+        // Ignore malformed notice payloads
+      }
     });
 
     try {

@@ -399,3 +399,33 @@ QSlider::handle:horizontal:pressed {
     background: #FFFFFF;
 }
 
+/* Fallback / secondary Qt message dialogs styled closer to RUSHCODE obsidian. */
+QMessageBox {
+    background-color: #080D0D;
+    border: 1px solid #243836;
+}
+QMessageBox QLabel {
+    color: #E6F0EC;
+    background: transparent;
+    font-size: 12px;
+}
+QMessageBox QPushButton {
+    min-width: 82px;
+    min-height: 24px;
+    padding: 5px 14px;
+    background-color: #111B19;
+    color: #E6F0EC;
+    border: 1px solid #2C4440;
+    border-radius: 7px;
+    font-weight: 600;
+}
+QMessageBox QPushButton:hover {
+    background-color: #182724;
+    border-color: #8FE8CC;
+    color: #FFFFFF;
+}
+QMessageBox QPushButton:focus {
+    border-color: #8FE8CC;
+}
+
+

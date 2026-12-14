@@ -44,7 +44,17 @@ import numpy as np
 from memory.damage_feed import forget_missing
 from memory.il2cpp import Field, Il2Cpp, Klass
 from memory.unity import spec as unity_spec
-from memory.winmem import MEM_MAPPED, MEM_PRIVATE
+from memory.winmem import MEM_MAPPED, MEM_PRIVATE, proc_handle
+
+try:
+    import rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _HAVE_RR_CORE = False
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +168,41 @@ class HpDrop:
 def sample(ic: Il2Cpp, items: List[EnemyItem], shown_only: bool = True) -> Dict[int, SAMPLE]:
     '''One cheap read per enemy: the HP label, the re-set counter, the label pointer.'''
     out: Dict[int, SAMPLE] = {}
+    if _HAVE_RR_CORE and items:
+        h_val = proc_handle(ic)
+        if h_val:
+            first = items[0]
+            t_off = first.text_field.offset
+            tk_off = first.tick_field.offset if first.tick_field else None
+            nat_off = first.native_off
+            go_off = first.gameobject_off
+            act_off = first.active_off
+            uniform = all(
+                it.text_field.offset == t_off
+                and (it.tick_field.offset if it.tick_field else None) == tk_off
+                and it.native_off == nat_off
+                and it.gameobject_off == go_off
+                and it.active_off == act_off
+                for it in items
+            )
+            if uniform:
+                try:
+                    raw = rr_core.batch_sample_labels_py(
+                        h_val,
+                        [(int(it.addr), int(it.addr), int(it.health_ref_off), int(it.health_ptr)) for it in items],
+                        int(t_off),
+                        int(tk_off) if tk_off is not None else None,
+                        int(nat_off),
+                        int(go_off),
+                        int(act_off),
+                        bool(shown_only),
+                        32,
+                    )
+                    for key_addr, text, tick, label in raw:
+                        out[int(key_addr)] = (text, tick, int(label))
+                    return out
+                except Exception:
+                    out.clear()
     for item in items:
         if shown_only and not item.shown(ic):
             continue
@@ -238,6 +283,17 @@ class HealthFeed:
 def _objects_with_class(ic: Il2Cpp, klass: Klass, cap: int = DEFAULT_CAP) -> List[int]:
     '''Addresses whose object header is exactly klass (monitor-checked sweep).'''
     out: List[int] = []
+    if _HAVE_RR_CORE:
+        h_val = proc_handle(ic)
+        if h_val:
+            lock = getattr(ic, '_sweep_lock', None)
+            try:
+                with (lock if lock is not None else contextlib.nullcontext()):
+                    return rr_core.scan_instances_py(
+                        h_val, int(klass.address), int(cap), True, 0x100000000
+                    )
+            except Exception:
+                pass
     arr = np.array([klass.address], dtype=np.uint64)
     lock = getattr(ic, '_sweep_lock', None)
     with (lock if lock is not None else contextlib.nullcontext()):
@@ -275,8 +331,41 @@ def collection(ic: Il2Cpp, cap: int = DEFAULT_CAP, live_only: bool = True, cfg: 
         raise LookupError(f'{TEXT_CLASS}.{TEXT_FIELD} not found')
     tick_field = ic.field(text_klass, TICK_FIELD)
     items: List[EnemyItem] = []
+    addrs = _objects_with_class(ic, enemy_klass, cap=cap)
+    if _HAVE_RR_CORE and addrs:
+        h_val = proc_handle(ic)
+        if h_val:
+            try:
+                collected = rr_core.batch_collect_label_items_py(
+                    h_val,
+                    addrs,
+                    int(health_field.offset),
+                    int(text_field.offset),
+                    TEXT_CLASS,
+                    int(offs['native_ptr_offset']),
+                    int(offs['gameobject_offset']),
+                    int(offs['active_offset']),
+                    bool(live_only),
+                )
+                for enemy_addr, health_addr, text_ptr in collected:
+                    items.append(
+                        EnemyItem(
+                            addr=int(enemy_addr),
+                            text_field=text_field,
+                            health_ptr=int(health_addr),
+                            tick_field=tick_field,
+                            health_ref_off=health_field.offset,
+                            text_ptr=int(text_ptr),
+                            native_off=offs['native_ptr_offset'],
+                            gameobject_off=offs['gameobject_offset'],
+                            active_off=offs['active_offset'],
+                        )
+                    )
+                return items
+            except Exception:
+                items.clear()
     seen = set()
-    for addr in _objects_with_class(ic, enemy_klass, cap=cap):
+    for addr in addrs:
         health = ic.p.u64(addr + health_field.offset) or 0
         if not health:
             continue

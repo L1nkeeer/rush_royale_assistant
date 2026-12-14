@@ -72,7 +72,18 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from game.units import DISPLAY_NAMES, slug_from_animation
 from memory.il2cpp import Field, Klass
-from memory.unity import is_live
+from memory.unity import is_live, spec as unity_spec
+from memory.winmem import proc_handle
+
+try:
+    import rr_core
+    _HAVE_RR_CORE = True
+except ImportError:
+    try:
+        from memory import rr_core
+        _HAVE_RR_CORE = True
+    except ImportError:
+        _HAVE_RR_CORE = False
 
 logger = logging.getLogger(__name__)
 
@@ -413,6 +424,8 @@ class HandReader:
         self._next_attempt = 0.0
         self._field_tables: Dict[Tuple[int, bool], Dict[str, Field]] = {}
         self._text_member: Dict[str, Any] = {}
+        self._rust_session = None
+        self._rust_handle = 0
 
         self.scans = 0
         self.scan_ms = 0.0
@@ -869,6 +882,27 @@ class HandReader:
         if not fields:
             return {}
         fields = fields[:24]
+        if _HAVE_RR_CORE:
+            h_val = proc_handle(self.ic)
+            if h_val:
+                try:
+                    addrs = list(self.ic.instances(klass, limit=MAX_PAWN_CONFIG_INSTANCES))
+                    pairs = rr_core.batch_read_pawn_configs_py(
+                        h_val,
+                        addrs,
+                        klass.name,
+                        [int(f.offset) for f in fields],
+                        list(wanted_set),
+                        MAX_PAWN_CONFIG_READS,
+                    )
+                    out_rust: Dict[int, str] = {}
+                    for val, key_text in pairs:
+                        slug = slug_from_key(key_text)
+                        if slug:
+                            out_rust[int(val)] = slug
+                    return out_rust
+                except Exception:
+                    pass
         out: Dict[int, str] = {}
         reads = 0
         try:
@@ -1185,6 +1219,28 @@ class HandReader:
                 return False
         return True
 
+    def _get_rust_session(self):
+        if not _HAVE_RR_CORE:
+            return None
+        h_val = proc_handle(self.ic)
+        if not h_val:
+            return None
+        if self._rust_session is not None and self._rust_handle == h_val:
+            return self._rust_session
+        u = unity_spec(self._ucfg)
+        sess = rr_core.HandSession(
+            h_val,
+            self.scfg["screen_class"],
+            self.cfg["hand_view_class"],
+            self.cfg["hand_pawn_class"],
+            u["native_ptr_offset"],
+            u["gameobject_offset"],
+            u["active_offset"],
+        )
+        self._rust_session = sess
+        self._rust_handle = h_val
+        return sess
+
     def read(self, board_live: bool = False) -> Optional[HandSnapshot]:
         """Cheap read of the cached hand; never scans on the calling thread.
 
@@ -1197,6 +1253,14 @@ class HandReader:
             if board_live:
                 self.ensure_discovery()
             return None
+        sess = self._get_rust_session()
+        if sess is not None:
+            snapshot = self._compose(cache, verify_match=True)
+            if snapshot is None:
+                self.forget()
+                if board_live:
+                    self.ensure_discovery()
+            return snapshot
         if not self._verify(cache):
             self.forget()
             if board_live:
@@ -1286,6 +1350,93 @@ class HandReader:
         verify_match: bool = True,
         require_hand: bool = True,
     ) -> Optional[HandSnapshot]:
+        sess = self._get_rust_session()
+        if sess is not None:
+            try:
+                raw = sess.verify_and_compose(
+                    bool(verify_match),
+                    bool(require_hand),
+                    int(cache.screen),
+                    int(cache.player),
+                    int(cache.hand),
+                    int(cache.spawn_button),
+                    int(cache.players_off),
+                    int(cache.overlay_off),
+                    int(cache.wave_view_off),
+                    int(cache.wave_text_off),
+                    int(cache.mana_off),
+                    int(cache.hand_off),
+                    int(cache.spawn_button_off),
+                    int(cache.cost_text_off),
+                    int(cache.cost_nullable_off),
+                    int(cache.state_nullable_off),
+                    int(cache.interactive_off),
+                    int(cache.interactive_obj),
+                    int(cache.pawn_level_off),
+                    int(cache.pawn_ascension_off),
+                    int(cache.pawn_fraction_off),
+                    [int(p) for p in cache.pawns],
+                )
+                if raw is None:
+                    return None
+                (
+                    hand_ok,
+                    _button_ok,
+                    cost_text,
+                    cost_nullable,
+                    mana_text,
+                    interactive,
+                    spawn_state,
+                    pawn_rows,
+                ) = raw
+                cost = parse_cost_text(cost_text)
+                if cost is None:
+                    cost = cost_nullable
+                mana = self._first_int(mana_text) if cache.player else None
+                can_spawn, basis = derive_can_spawn(interactive, mana, cost)
+
+                data: List[_PawnData] = []
+                for p_addr, raw_id, lvl, asc in pawn_rows:
+                    slug = cache.id_slugs.get(int(raw_id), "") if raw_id else ""
+                    data.append(
+                        _PawnData(
+                            address=int(p_addr),
+                            raw_id=int(raw_id),
+                            level=lvl,
+                            ascension=asc,
+                            slug=slug,
+                        )
+                    )
+                slots = self._compose_slots(cache, data)
+                notes: List[str] = []
+                if not slots:
+                    notes.append("hand is empty" if hand_ok else "hand view not resolved")
+                elif any(s.slug and s.level is None for s in slots):
+                    notes.append("slot levels unavailable (PlayerHandPawn order not resolved)")
+                if not cost_text and cost is None:
+                    notes.append("spawn price not readable")
+
+                return HandSnapshot(
+                    slots=slots,
+                    spawn_cost=cost,
+                    can_spawn=can_spawn,
+                    can_spawn_basis=basis,
+                    cost_text=cost_text,
+                    mana=mana,
+                    button_interactable=interactive,
+                    spawn_state=spawn_state,
+                    screen=cache.screen,
+                    player=cache.player,
+                    hand=cache.hand,
+                    spawn_button=cache.spawn_button,
+                    strategy=cache.strategy,
+                    player_name=cache.player_name,
+                    note="; ".join(notes),
+                    stamp=time.monotonic(),
+                )
+            except Exception as exc:
+                logger.debug("HandSession.verify_and_compose failed, falling back: %s", exc)
+
         if verify_match and not self._verify(cache):
             return None
 

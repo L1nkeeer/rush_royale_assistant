@@ -184,6 +184,12 @@ class HybridWebShell(QWidget):
         self._page_loaded = bool(ok)
         if ok:
             self.bridge.emit_snapshot(include_config=True)
+            pending = getattr(self._mw, "_pending_hybrid_notices", None)
+            if isinstance(pending, list) and pending:
+                for notice in list(pending):
+                    self.bridge.emit_notice(notice)
+                pending.clear()
+                self.bridge.emit_snapshot(include_config=False)
             if not self._sync_timer.isActive():
                 self._sync_timer.start()
         else:
