@@ -51,6 +51,21 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+
+def _maybe_start_auto_update() -> None:
+    """Checks GitHub releases in the background for the installed desktop app."""
+    if "--no-update" in sys.argv:
+        return
+    try:
+        from app.auto_update import start_background_check
+
+        start_background_check()
+    except Exception:  # update checks must never prevent the app from starting
+        pass
+
+
+_maybe_start_auto_update()
+
 from app.main import main
 
 if __name__ == "__main__":

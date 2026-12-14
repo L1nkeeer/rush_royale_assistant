@@ -405,6 +405,10 @@ class BoardMemory:
         self._picked = None
         self._cell_names = {}
 
+    def _configured_player_name(self) -> str:
+        wanted = str(self.cfg.get("player_name") or "").strip().lower()
+        return "" if wanted in ("auto", "*") else wanted
+
     def pick_board(
         self, groups: Optional[List[BoardGroup]] = None, opponent: Optional[str] = None
     ) -> Optional[BoardGroup]:
@@ -413,12 +417,18 @@ class BoardMemory:
         if opponent:
             self._current_opponent = opponent.strip().lower()
         active_opp = opponent or getattr(self, "_current_opponent", "")
+        wanted = self._configured_player_name()
         # Steady state: keep the board we already settled on if it matches the current opponent and has live pawns
         if self._picked is not None:
             if active_opp:
                 all_g = self.groups()
                 opp_gids = {g.group_id for g in all_g if active_opp in g.player.lower()}
-                if opp_gids and self._picked.group_id not in opp_gids:
+                # Without a configured nickname the opponent's name is the only
+                # reliable discriminator.  Both boards share the match group id,
+                # so a previously latched opponent board must be dropped here.
+                if not wanted and active_opp.lower() in self._picked.player.lower():
+                    self._picked = None
+                elif opp_gids and self._picked.group_id not in opp_gids:
                     self._picked = None
             if self._picked is not None:
                 self._fill_group(self._picked)
@@ -455,9 +465,14 @@ class BoardMemory:
     ) -> Optional[BoardGroup]:
         if not groups:
             return None
-        wanted = str(self.cfg.get("player_name") or "").strip().lower()
-        if wanted in ("auto", "*"):
-            wanted = ""
+        wanted = self._configured_player_name()
+        target_opp = (opponent or getattr(self, "_current_opponent", "") or "").strip().lower()
+        if not wanted and target_opp:
+            # Both live boards share one match group id; exclude the board whose
+            # in-memory debug label carries the opponent nickname.
+            own = [g for g in groups if target_opp not in g.player.lower()]
+            if own:
+                groups = own
         if wanted:
             matched = [g for g in groups if wanted in g.player.lower()]
             # Never fall back to every board when the configured nickname does
@@ -480,7 +495,6 @@ class BoardMemory:
             return pool[0]
 
         # 1. Exact match with current match's opponent group id:
-        target_opp = (opponent or getattr(self, "_current_opponent", "") or "").strip().lower()
         if target_opp:
             opp_gids = {g.group_id for g in groups if target_opp in g.player.lower()}
             by_opp = [g for g in pool if g.group_id in opp_gids and (g.linked or self._live_cells(g))]

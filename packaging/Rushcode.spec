@@ -52,7 +52,7 @@ for _pyd_rel, _pyd_dest in (('rr_core.pyd', '.'), ('memory/rr_core.pyd', 'memory
 _CORE_HIDDEN = [
     'win32ui', 'win32gui', 'win32api', 'win32con', 'win32timezone',
     'rr_core', 'memory.rr_core',
-    'app.banner', 'app.config', 'app.fast_json', 'app.main', 'app.skull_frames',
+    'app.auto_update', 'app.banner', 'app.config', 'app.fast_json', 'app.main', 'app.skull_frames',
     'ai.archetypes', 'ai.merge_policy',
     'game.board', 'game.cell', 'game.game_state', 'game.state_quality', 'game.units',
     'memory.board_reader', 'memory.board_source', 'memory.damage_feed', 'memory.dps',
