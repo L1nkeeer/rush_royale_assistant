@@ -21,10 +21,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1BitmapRenderTarget, ID2D1DCRenderTarget, ID2D1Factory,
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
     ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
-    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_CAP_STYLE_ROUND,
-    D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE, D2D1_DASH_STYLE_CUSTOM,
+    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM,
     D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_FEATURE_LEVEL_DEFAULT, D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES,
     D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
@@ -203,7 +202,7 @@ struct Direct2DRenderer {
     font_small: IDWriteTextFormat,
     #[allow(dead_code)]
     font_med: IDWriteTextFormat,
-    static_bmp: Option<ID2D1Bitmap>,
+    static_pixels: Vec<u8>,
     static_key: (u64, i32, i32),
     mem_dc: HDC,
     dib: HBITMAP,
@@ -306,7 +305,7 @@ impl Direct2DRenderer {
             solid_round_style,
             font_small,
             font_med,
-            static_bmp: None,
+            static_pixels: Vec::new(),
             static_key: (u64::MAX, 0, 0),
             mem_dc,
             dib: HBITMAP::default(),
@@ -358,7 +357,7 @@ impl Direct2DRenderer {
         self.bits_ptr = p_bits as *mut u8;
         self.width = nw;
         self.height = nh;
-        self.static_bmp = None;
+        self.static_pixels.clear();
         self.static_key = (u64::MAX, 0, 0);
         let bind_rect = RECT {
             left: 0,
@@ -524,17 +523,13 @@ impl Direct2DRenderer {
         }
     }
 
-    fn build_static_bitmap(&mut self, scene: &OverlayScene) -> windows::core::Result<ID2D1Bitmap> {
-        let compat: ID2D1BitmapRenderTarget = unsafe {
-            self.dc_target.CreateCompatibleRenderTarget(
-                None,
-                None,
-                None,
-                D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
-            )?
-        };
-        let target: ID2D1RenderTarget = compat.cast()?;
-        let brush = unsafe { target.CreateSolidColorBrush(&COL_MINT, None)? };
+    /// Renders the scene-dependent static layer straight into the DIB and keeps
+    /// a raw BGRA copy.  Per-frame rendering then only blits those pixels and
+    /// draws the small animated pulse bracket on top, instead of clearing and
+    /// compositing a full-surface bitmap through Direct2D every frame.
+    fn rebuild_static_layer(&mut self, scene: &OverlayScene, seq: u64) -> windows::core::Result<()> {
+        let target: ID2D1RenderTarget = self.dc_target.cast()?;
+        let brush = &self.brush;
         let w = self.width as f32;
         let h = self.height as f32;
         let opacity = scene.opacity.clamp(0.2, 1.0);
@@ -585,12 +580,12 @@ impl Direct2DRenderer {
                         let (ax, ay) = cell_center(a);
                         let (bxp, byp) = cell_center(b);
                         let link_col = if style == 1 { COL_AMBER } else { col };
-                        Self::set_color_on(&brush, link_col, opacity * 0.65);
+                        Self::set_color_on(brush, link_col, opacity * 0.65);
                         unsafe {
                             target.DrawLine(
                                 D2D_POINT_2F { x: ax, y: ay },
                                 D2D_POINT_2F { x: bxp, y: byp },
-                                &brush,
+                                brush,
                                 1.6,
                                 Some(&self.dashed_style),
                             );
@@ -602,7 +597,7 @@ impl Direct2DRenderer {
             if (m & TOGGLE_PRESSURE) != 0 && scene.occupied_count >= 14 {
                 let full = scene.occupied_count >= rows * cols;
                 let p_col = if full { COL_CORAL } else { COL_AMBER };
-                Self::set_color_on(&brush, p_col, opacity * (if full { 0.9 } else { 0.72 }));
+                Self::set_color_on(brush, p_col, opacity * (if full { 0.9 } else { 0.72 }));
                 let rr = D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F {
                         left: bx - 4.0,
@@ -614,13 +609,13 @@ impl Direct2DRenderer {
                     radiusY: 8.0,
                 };
                 unsafe {
-                    target.DrawRoundedRectangle(&rr, &brush, 2.0, Some(&self.dashed_style));
+                    target.DrawRoundedRectangle(&rr, brush, 2.0, Some(&self.dashed_style));
                 }
                 let tag = if full { "15/15 FULL" } else { "14/15" };
                 let tag_w = if full { 66.0 } else { 44.0 };
                 self.draw_pill_on(
                     &target,
-                    &brush,
+                    brush,
                     D2D_RECT_F {
                         left: bx + bw - tag_w - 6.0,
                         top: by - 14.0,
@@ -646,10 +641,10 @@ impl Direct2DRenderer {
                         3 => COL_ORANGE,
                         _ => COL_CORAL,
                     };
-                    self.draw_corner_brackets_on(&target, &brush, rect, t_col, lw + 0.6, opacity);
+                    self.draw_corner_brackets_on(&target, brush, rect, t_col, lw + 0.6, opacity);
                     self.draw_pill_on(
                         &target,
-                        &brush,
+                        brush,
                         D2D_RECT_F {
                             left: rect.left + 2.0,
                             top: rect.top - 9.0,
@@ -662,7 +657,7 @@ impl Direct2DRenderer {
                         opacity,
                     );
                 } else if cell.is_keystone && (m & TOGGLE_KEYSTONE) != 0 {
-                    self.draw_corner_brackets_on(&target, &brush, rect, COL_GREEN, 2.0, opacity * 0.9);
+                    self.draw_corner_brackets_on(&target, brush, rect, COL_GREEN, 2.0, opacity * 0.9);
                 }
 
                 if (m & TOGGLE_STACKS) != 0 && (cell.is_scrapper || cell.stacks > 0) {
@@ -673,7 +668,7 @@ impl Direct2DRenderer {
                     };
                     self.draw_pill_on(
                         &target,
-                        &brush,
+                        brush,
                         D2D_RECT_F {
                             left: rect.right - 34.0,
                             top: rect.top + 2.0,
@@ -691,7 +686,7 @@ impl Direct2DRenderer {
                     let shred_lbl = format!("-{:.0}%", cell.armor_shred);
                     self.draw_pill_on(
                         &target,
-                        &brush,
+                        brush,
                         D2D_RECT_F {
                             left: rect.left + 2.0,
                             top: rect.bottom - 16.0,
@@ -711,7 +706,7 @@ impl Direct2DRenderer {
                     };
                     self.draw_pill_on(
                         &target,
-                        &brush,
+                        brush,
                         D2D_RECT_F {
                             left: rect.left + 2.0,
                             top: rect.bottom - 16.0,
@@ -744,16 +739,16 @@ impl Direct2DRenderer {
                 if rec.src_idx >= 0 && (rec.src_idx as usize) < 15 && rec.tgt_idx >= 0 && (rec.tgt_idx as usize) < 15 {
                     let si = rec.src_idx as usize;
                     let ti = rec.tgt_idx as usize;
-                    self.draw_corner_brackets_on(&target, &brush, cell_rect(ti, 1.5), a_col, lw, scale_op);
+                    self.draw_corner_brackets_on(&target, brush, cell_rect(ti, 1.5), a_col, lw, scale_op);
                     let (sx, sy) = cell_center(si);
                     let (tx, ty) = cell_center(ti);
-                    self.draw_bezier_arrow_on(&target, &brush, sx, sy, tx, ty, a_col, lw, scale_op);
+                    self.draw_bezier_arrow_on(&target, brush, sx, sy, tx, ty, a_col, lw, scale_op);
                     if is_primary && (m & TOGGLE_RANK_PREVIEW) != 0 {
                         let r_next = (scene.cells[ti].rank + 1).min(7);
                         let p_lbl = format!("R{}", r_next);
                         self.draw_pill_on(
                             &target,
-                            &brush,
+                            brush,
                             D2D_RECT_F {
                                 left: tx - 14.0,
                                 top: ty - 8.0,
@@ -773,7 +768,7 @@ impl Direct2DRenderer {
                         right: vx + vw * 0.58,
                         bottom: vy + vh * 0.905,
                     };
-                    self.draw_pill_on(&target, &brush, sr, COL_GREEN, "SUMMON", COL_INK, opacity);
+                    self.draw_pill_on(&target, brush, sr, COL_GREEN, "SUMMON", COL_INK, opacity);
                 }
             }
 
@@ -790,7 +785,7 @@ impl Direct2DRenderer {
             };
             self.draw_pill_on(
                 &target,
-                &brush,
+                brush,
                 D2D_RECT_F {
                     left: bx,
                     top: (by - 32.0).max(4.0),
@@ -807,7 +802,7 @@ impl Direct2DRenderer {
                 let s_txt = format!("SHRED {:.0}%", scene.boss_shred_pct);
                 self.draw_pill_on(
                     &target,
-                    &brush,
+                    brush,
                     D2D_RECT_F {
                         left: bx + 178.0,
                         top: (by - 32.0).max(4.0),
@@ -825,7 +820,7 @@ impl Direct2DRenderer {
                 let o_txt = format!("OPP {} MP", scene.opp_mana);
                 self.draw_pill_on(
                     &target,
-                    &brush,
+                    brush,
                     D2D_RECT_F {
                         left: vx + vw - 122.0,
                         top: vy + 14.0,
@@ -842,40 +837,44 @@ impl Direct2DRenderer {
 
         unsafe {
             let _ = target.EndDraw(None, None);
-            compat.GetBitmap()
+            let _ = GdiFlush();
         }
+        let len = (self.width.max(0) as usize) * (self.height.max(0) as usize) * 4;
+        if len > 0 && !self.bits_ptr.is_null() {
+            let pixels = unsafe { std::slice::from_raw_parts(self.bits_ptr, len) };
+            self.static_pixels.clear();
+            self.static_pixels.extend_from_slice(pixels);
+        } else {
+            self.static_pixels.clear();
+        }
+        self.static_key = (seq, self.width, self.height);
+        Ok(())
     }
 
     fn render_scene(&mut self, scene: &OverlayScene, seq: u64, width: i32, height: i32, anim_phase: f32) -> windows::core::Result<()> {
         self.resize(width, height)?;
         let w = self.width as f32;
         let h = self.height as f32;
-        if self.static_bmp.is_none() || self.static_key != (seq, self.width, self.height) {
-            let bmp = self.build_static_bitmap(scene)?;
-            self.static_bmp = Some(bmp);
-            self.static_key = (seq, self.width, self.height);
+        let expected_len = (self.width.max(0) as usize) * (self.height.max(0) as usize) * 4;
+        if self.static_key != (seq, self.width, self.height)
+            || self.static_pixels.len() != expected_len
+        {
+            self.rebuild_static_layer(scene, seq)?;
         }
-
-        let target: ID2D1RenderTarget = self.dc_target.cast()?;
-        unsafe {
-            target.BeginDraw();
-            target.Clear(Some(&D2D1_COLOR_F {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.0,
-            }));
-            if let Some(ref bmp) = self.static_bmp {
-                target.DrawBitmap(
-                    bmp,
-                    None,
-                    1.0,
-                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-                    None,
+        if expected_len > 0 && !self.bits_ptr.is_null() && self.static_pixels.len() == expected_len {
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    self.static_pixels.as_ptr(),
+                    self.bits_ptr,
+                    expected_len,
                 );
             }
         }
 
+        // The only per-frame animation is the pulsing corner bracket around the
+        // primary recommendation's source cell.  Drawing it with a D2D DC
+        // render target re-flushed the whole surface (~2.2 ms); rasterizing the
+        // 8 bracket segments directly into the DIB keeps a frame at ~0.2 ms.
         if scene.enabled && scene.in_match && scene.occupied_count > 0 && w >= 100.0 && h >= 100.0 {
             if let Some(rec) = scene.recs.first() {
                 if rec.src_idx >= 0 && (rec.src_idx as usize) < 15 && (scene.toggle_mask & TOGGLE_PULSE) != 0 {
@@ -909,16 +908,98 @@ impl Direct2DRenderer {
                     } else {
                         COL_MINT
                     };
-                    self.draw_corner_brackets_on(&target, &self.brush, rect, a_col, lw, opacity);
+                    self.draw_corner_brackets_soft(rect, a_col, lw, opacity);
                 }
             }
         }
-
-        unsafe {
-            let _ = target.EndDraw(None, None);
-            let _ = GdiFlush();
-        }
         Ok(())
+    }
+
+    /// Software-rasterized corner brackets matching `draw_corner_brackets_on`
+    /// (two passes: soft glow + core stroke) blended straight into the DIB.
+    fn draw_corner_brackets_soft(&mut self, rect: D2D_RECT_F, color: D2D1_COLOR_F, stroke_w: f32, opacity: f32) {
+        let w = rect.right - rect.left;
+        let h = rect.bottom - rect.top;
+        let clen = (w.min(h) * 0.24).clamp(6.0, 14.0);
+        let mut glow = color;
+        glow.a *= 0.28;
+        let segs = [
+            ((rect.left, rect.top + clen), (rect.left, rect.top)),
+            ((rect.left, rect.top), (rect.left + clen, rect.top)),
+            ((rect.right - clen, rect.top), (rect.right, rect.top)),
+            ((rect.right, rect.top), (rect.right, rect.top + clen)),
+            ((rect.right, rect.bottom - clen), (rect.right, rect.bottom)),
+            ((rect.right, rect.bottom), (rect.right - clen, rect.bottom)),
+            ((rect.left + clen, rect.bottom), (rect.left, rect.bottom)),
+            ((rect.left, rect.bottom), (rect.left, rect.bottom - clen)),
+        ];
+        for (width, col) in [(stroke_w + 3.0, glow), (stroke_w, color)] {
+            for ((x0, y0), (x1, y1)) in segs {
+                self.draw_soft_line(x0, y0, x1, y1, width, col, opacity);
+            }
+        }
+    }
+
+    fn draw_soft_line(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        width: f32,
+        color: D2D1_COLOR_F,
+        opacity: f32,
+    ) {
+        let a_col = (color.a * opacity).clamp(0.0, 1.0);
+        let (w, h) = (self.width, self.height);
+        if a_col <= 0.0 || w <= 0 || h <= 0 || self.bits_ptr.is_null() {
+            return;
+        }
+        let half = (width * 0.5).max(0.5);
+        let pad = half + 1.0;
+        let min_x = ((x0.min(x1) - pad).floor() as i32).max(0);
+        let max_x = ((x0.max(x1) + pad).ceil() as i32).min(w - 1);
+        let min_y = ((y0.min(y1) - pad).floor() as i32).max(0);
+        let max_y = ((y0.max(y1) + pad).ceil() as i32).min(h - 1);
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let len_sq = dx * dx + dy * dy;
+        let total = (w as usize) * (h as usize) * 4;
+        let pixels = unsafe { std::slice::from_raw_parts_mut(self.bits_ptr, total) };
+        let stride = w as usize;
+        let r255 = color.r * 255.0;
+        let g255 = color.g * 255.0;
+        let b255 = color.b * 255.0;
+        for py in min_y..=max_y {
+            let cy = py as f32 + 0.5;
+            let row_off = (py as usize) * stride;
+            for px in min_x..=max_x {
+                let cx = px as f32 + 0.5;
+                let t = if len_sq > 1e-6 {
+                    (((cx - x0) * dx + (cy - y0) * dy) / len_sq).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let qx = x0 + dx * t;
+                let qy = y0 + dy * t;
+                let dist = ((cx - qx) * (cx - qx) + (cy - qy) * (cy - qy)).sqrt();
+                let cov = (half + 0.5 - dist).clamp(0.0, 1.0);
+                if cov <= 0.0 {
+                    continue;
+                }
+                let a = a_col * cov;
+                let inv = 1.0 - a;
+                let off = (row_off + px as usize) * 4;
+                let dst = &mut pixels[off..off + 4];
+                dst[0] = (b255 * a + dst[0] as f32 * inv).clamp(0.0, 255.0) as u8;
+                dst[1] = (g255 * a + dst[1] as f32 * inv).clamp(0.0, 255.0) as u8;
+                dst[2] = (r255 * a + dst[2] as f32 * inv).clamp(0.0, 255.0) as u8;
+                dst[3] = (a * 255.0 + dst[3] as f32 * inv).clamp(0.0, 255.0) as u8;
+            }
+        }
     }
 
     #[inline]

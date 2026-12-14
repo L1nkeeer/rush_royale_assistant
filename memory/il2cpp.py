@@ -13,18 +13,22 @@ What is stable in il2cpp (all Unity 2019+ x64 builds):
 The *position* of `fields`/`static_fields` inside Il2CppClass differs between
 Unity versions, so it is discovered instead of hardcoded: a candidate array is
 accepted only when its first Il2CppField says `parent == klass`.
+
+Phase 4: the heap sweeps and reflection table walks live exclusively in the
+Rust `rr_core` extension (`scanner.rs` / `il2cpp.rs`).  The old pure-Python
+fallback scanners were unreachable with the shipped `rr_core.pyd` and have been
+removed; single-pointer reads (`class_of`, `read_field_*`, `array`) stay here.
 """
 
 from __future__ import annotations
 
+import struct
 import threading
 import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import numpy as np
-
-from memory.winmem import MEM_MAPPED, MEM_PRIVATE, Process, proc_handle
+from memory.winmem import Process, proc_handle
 
 try:
     import rr_core
@@ -80,7 +84,11 @@ def _printable(s: str) -> bool:
 
 
 class Il2Cpp:
+    _ID_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.<>`$[]")
+
     def __init__(self, proc: Process):
+        if not _HAVE_RR_CORE:
+            raise RuntimeError("rr_core native extension is required for il2cpp reflection")
         self.p = proc
         self._klass_cache: Dict[str, Optional[Klass]] = {}
         self._fields_cache: Dict[int, List[Field]] = {}
@@ -93,117 +101,45 @@ class Il2Cpp:
         self._sweep_lock = threading.RLock()
 
     # ------------------------------------------------------------------
-    # class lookup
+    # low-level Rust bridge helpers
     # ------------------------------------------------------------------
-    _ID_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.<>`$[]")
+    def _handle(self) -> int:
+        return proc_handle(self.p) if self.p is not None else 0
 
     def _scan_name_strings(self, keywords: Sequence[str]) -> Dict[int, str]:
-        """`{address: string}` for identifier-looking strings containing a keyword.
+        """`{address: string}` for identifier-looking strings containing a keyword."""
+        handle_val = self._handle()
+        if not handle_val:
+            return {}
+        try:
+            with self._sweep_lock:
+                return dict(rr_core.scan_process_strings_py(handle_val, list(keywords)))
+        except Exception:
+            return {}
 
-        Strings come from the mapped global-metadata; the class objects that point
-        at them are found in the next pass.
-        """
-        if _HAVE_RR_CORE:
-            handle_val = proc_handle(self.p)
-            if handle_val:
-                try:
-                    with self._sweep_lock:
-                        return dict(rr_core.scan_process_strings_py(handle_val, list(keywords)))
-                except Exception:
-                    pass
-
-        words = [w.lower().encode("utf-8") for w in keywords]
-        found: Dict[int, str] = {}
-        with self._sweep_lock:
-            for base, buf in self.p.iter_regions_parallel(workers=8, max_size=1 << 31):
-                low = buf.lower()  # ASCII-only lowering, offsets stay valid
-                for w in words:
-                    start = 0
-                    while True:
-                        i = low.find(w, start)
-                        if i < 0:
-                            break
-                        start = i + 1
-                        if i and chr(buf[i - 1]) in self._ID_CHARS:
-                            continue
-                        tail = buf[i:i + 96].split(b"\x00", 1)[0]
-                        try:
-                            s = tail.decode("utf-8")
-                        except UnicodeDecodeError:
-                            continue
-                        if not s or len(s) > 64:
-                            continue
-                        if not all(c in self._ID_CHARS for c in s):
-                            continue
-                        if not any(word.lower() in s.lower() for word in keywords):
-                            continue
-                        found[base + i] = s
-        return found
-
-    def _pointer_hits(self, targets: np.ndarray, *, writable: bool = True) -> List[Tuple[int, int]]:
-        """(location, value) for every qword equal to one of `targets`.
-
-        Class objects live in writable memory (BSS of GameAssembly, private heap),
-        so the sweep skips code and read-only sections.  ``writable=False`` is the
-        slow fallback if a build ever keeps a class object in a read-only page.
-        """
-        hits: List[Tuple[int, int]] = []
+    def _pointer_hits(self, targets, *, writable: bool = True) -> List[Tuple[int, int]]:
+        """(location, value) for every qword equal to one of `targets`."""
         if len(targets) == 0:
-            return hits
-
-        if _HAVE_RR_CORE:
-            handle_val = proc_handle(self.p)
-            if handle_val:
-                try:
-                    tgt_list = [int(t) for t in targets]
-                    with self._sweep_lock:
-                        return rr_core.scan_process_pointers_py(handle_val, tgt_list, writable)
-                except Exception:
-                    pass
-
-        vals = [int(t) for t in targets[:64]]
-        big = len(targets) > 64
-        with self._sweep_lock:
-            for base, buf in self.p.iter_regions_parallel(
-                workers=8, max_size=1 << 31, writable=writable
-            ):
-                usable = len(buf) // 8 * 8
-                if usable < 8:
-                    continue
-                q = np.frombuffer(buf[:usable], dtype=np.uint64)
-                if not big:
-                    mask = q == vals[0]
-                    for v in vals[1:]:
-                        mask |= q == v
-                    for i in np.flatnonzero(mask):
-                        hits.append((base + int(i) * 8, int(q[i])))
-                    continue
-                # many targets (probe mode): slice to keep the index array small
-                step = 4_000_000
-                for s in range(0, len(q), step):
-                    qs = q[s:s + step]
-                    idx = np.searchsorted(targets, qs)
-                    np.clip(idx, 0, len(targets) - 1, out=idx)
-                    for i in np.flatnonzero(targets[idx] == qs):
-                        hits.append((base + (s + int(i)) * 8, int(qs[i])))
-        return hits
+            return []
+        handle_val = self._handle()
+        if not handle_val:
+            return []
+        try:
+            tgt_list = [int(t) for t in targets]
+            with self._sweep_lock:
+                return rr_core.scan_process_pointers_py(handle_val, tgt_list, writable)
+        except Exception:
+            return []
 
     def _read_klass(self, addr: int) -> Optional[Klass]:
-        if _HAVE_RR_CORE:
-            handle_val = proc_handle(self.p)
-            if handle_val:
-                try:
-                    res = rr_core.read_il2cpp_klass_py(handle_val, int(addr))
-                    return Klass(res[0], res[1], res[2]) if res is not None else None
-                except Exception:
-                    pass
-        name = self.p.cstr(self.p.u64(addr + CLASS_NAME_OFF) or 0)
-        if not _printable(name) or len(name) > 64:
+        handle_val = self._handle()
+        if not handle_val:
             return None
-        ns = self.p.cstr(self.p.u64(addr + CLASS_NS_OFF) or 0)
-        if ns and not _printable(ns):
+        try:
+            res = rr_core.read_il2cpp_klass_py(handle_val, int(addr))
+            return Klass(res[0], res[1], res[2]) if res is not None else None
+        except Exception:
             return None
-        return Klass(addr, name, ns)
 
     def _cache_rust_fields(self, klass_addr: int, member_off: int, raw_fields) -> List[Field]:
         fields = [Field(str(fn), int(foff), int(ft)) for fn, foff, ft in raw_fields]
@@ -214,44 +150,25 @@ class Il2Cpp:
                 self._fields_member[klass_addr] = int(member_off)
         return fields
 
+    # ------------------------------------------------------------------
+    # class lookup
+    # ------------------------------------------------------------------
     def find_class(self, name: str, namespace: Optional[str] = None) -> Optional[Klass]:
         key = f"{namespace or ''}.{name}"
         if key in self._klass_cache:
             return self._klass_cache[key]
-        if _HAVE_RR_CORE:
-            handle_val = proc_handle(self.p)
-            if handle_val:
-                try:
-                    with self._sweep_lock:
-                        rows = rr_core.find_il2cpp_classes_exact_py(handle_val, [(name, namespace)])
-                    found: Optional[Klass] = None
-                    if rows:
-                        _rn, _rns, addr, kname, kns, moff, raw_fields = rows[0]
-                        found = Klass(int(addr), kname, kns)
-                        self._cache_rust_fields(int(addr), int(moff), raw_fields)
-                    self._klass_cache[key] = found
-                    return found
-                except Exception:
-                    pass
-        found = None
-
-        strings = {a: s for a, s in self._scan_name_strings([name]).items() if s == name}
-        if strings:
-            targets = np.array(sorted(strings), dtype=np.uint64)
-            for writable in (True, False):  # full sweep only if the fast one misses
-                for loc, _value in self._pointer_hits(targets, writable=writable):
-                    k = self._read_klass(loc - CLASS_NAME_OFF)
-                    if k is None or k.name != name:
-                        continue
-                    if namespace is not None and k.namespace != namespace:
-                        continue
-                    # a real class has a field table; empty classes are accepted only
-                    # when byval_arg points at the class itself
-                    if self.fields(k) or self.p.u64(k.address + CLASS_BYVAL_OFF) == k.address:
-                        found = k
-                        break
-                if found is not None:
-                    break
+        handle_val = self._handle()
+        found: Optional[Klass] = None
+        if handle_val:
+            try:
+                with self._sweep_lock:
+                    rows = rr_core.find_il2cpp_classes_exact_py(handle_val, [(name, namespace)])
+                if rows:
+                    _rn, _rns, addr, kname, kns, moff, raw_fields = rows[0]
+                    found = Klass(int(addr), kname, kns)
+                    self._cache_rust_fields(int(addr), int(moff), raw_fields)
+            except Exception:
+                found = None
         self._klass_cache[key] = found
         return found
 
@@ -274,104 +191,44 @@ class Il2Cpp:
         if not pending:
             return result
 
-        if _HAVE_RR_CORE:
-            handle_val = proc_handle(self.p)
-            if handle_val:
-                try:
-                    with self._sweep_lock:
-                        rows = rr_core.find_il2cpp_classes_exact_py(
-                            handle_val, [(str(n), ns) for n, ns in pending]
-                        )
-                    resolved_map: Dict[Tuple[str, Optional[str]], Klass] = {}
-                    for rn, rns, addr, kname, kns, moff, raw_fields in rows:
-                        k = Klass(int(addr), kname, kns)
-                        self._cache_rust_fields(int(addr), int(moff), raw_fields)
-                        resolved_map[(rn, rns)] = k
-                    for pair in pending:
-                        name, ns = pair
-                        klass = resolved_map.get(pair)
-                        self._klass_cache[f"{ns or ''}.{name}"] = klass
-                        result[pair] = klass
-                    return result
-                except Exception:
-                    pass
-
-        name_set = {n for n, _ in pending}
-        strings = {
-            a: s for a, s in self._scan_name_strings(list(name_set)).items() if s in name_set
-        }
-        # Resolve per (name, namespace) pair, not per bare name: with two
-        # namespaces requesting the same class name the first Klass found was
-        # validated against one namespace and then cached as None for the other.
-        resolved: Dict[Tuple[str, Optional[str]], Klass] = {}
-        remaining = set(pending)
-        if strings:
-            targets = np.array(sorted(strings), dtype=np.uint64)
-            for writable in (True, False):  # full sweep only if the fast one misses
-                for loc, name_ptr in self._pointer_hits(targets, writable=writable):
-                    s = strings.get(name_ptr)
-                    if s is None or all(name != s for name, _ns in remaining):
-                        continue
-                    k = self._read_klass(loc - CLASS_NAME_OFF)
-                    if k is None or k.name != s:
-                        continue
-                    if not (self.fields(k) or self.p.u64(k.address + CLASS_BYVAL_OFF) == k.address):
-                        continue
-                    for pair in list(remaining):
-                        name, ns = pair
-                        if name != s or (ns is not None and k.namespace != ns):
-                            continue
-                        resolved[pair] = k
-                        remaining.discard(pair)
-                    if not remaining:
-                        break
-                if not remaining:
-                    break
+        resolved_map: Dict[Tuple[str, Optional[str]], Klass] = {}
+        handle_val = self._handle()
+        if handle_val:
+            try:
+                with self._sweep_lock:
+                    rows = rr_core.find_il2cpp_classes_exact_py(
+                        handle_val, [(str(n), ns) for n, ns in pending]
+                    )
+                for rn, rns, addr, kname, kns, moff, raw_fields in rows:
+                    k = Klass(int(addr), kname, kns)
+                    self._cache_rust_fields(int(addr), int(moff), raw_fields)
+                    resolved_map[(rn, rns)] = k
+            except Exception:
+                resolved_map = {}
 
         for pair in pending:
             name, ns = pair
-            klass = resolved.get(pair)
+            klass = resolved_map.get(pair)
             self._klass_cache[f"{ns or ''}.{name}"] = klass
             result[pair] = klass
         return result
 
     def find_classes(self, keywords: Sequence[str], limit: int = 400) -> List[Klass]:
         """Every il2cpp class whose name contains one of `keywords`."""
-        if _HAVE_RR_CORE:
-            handle_val = proc_handle(self.p)
-            if handle_val:
-                try:
-                    with self._sweep_lock:
-                        rows = rr_core.find_il2cpp_classes_py(handle_val, list(keywords), int(limit))
-                    out: List[Klass] = []
-                    for addr, kname, kns, moff, raw_fields in rows:
-                        k = Klass(int(addr), kname, kns)
-                        self._cache_rust_fields(int(addr), int(moff), raw_fields)
-                        out.append(k)
-                    return out
-                except Exception:
-                    pass
-        kw = [k.lower() for k in keywords]
-        strings = self._scan_name_strings(kw)
-        if not strings:
+        handle_val = self._handle()
+        if not handle_val:
             return []
-
-        targets = np.array(sorted(strings), dtype=np.uint64)
-        out: Dict[int, Klass] = {}
-        for loc, name_ptr in self._pointer_hits(targets):
-            k = self._read_klass(loc - CLASS_NAME_OFF)
-            if k is None or k.name != strings.get(name_ptr):
-                continue
-            if not any(w in k.name.lower() for w in kw):
-                continue
-            if k.address in out:
-                continue
-            if not self.fields(k):
-                continue
-            out[k.address] = k
-            if len(out) >= limit:
-                break
-        return sorted(out.values(), key=lambda k: k.name.lower())
+        try:
+            with self._sweep_lock:
+                rows = rr_core.find_il2cpp_classes_py(handle_val, list(keywords), int(limit))
+        except Exception:
+            return []
+        out: List[Klass] = []
+        for addr, kname, kns, moff, raw_fields in rows:
+            k = Klass(int(addr), kname, kns)
+            self._cache_rust_fields(int(addr), int(moff), raw_fields)
+            out.append(k)
+        return out
 
     # ------------------------------------------------------------------
     # fields
@@ -387,61 +244,20 @@ class Il2Cpp:
         if missed_at is not None and (time.monotonic() - missed_at) < 2.0:
             return []
 
-        if _HAVE_RR_CORE:
-            handle_val = proc_handle(self.p)
-            if handle_val:
-                try:
-                    res = rr_core.read_il2cpp_fields_py(handle_val, int(klass.address))
-                    if res is not None:
-                        moff, raw_fields = res
-                        fields = self._cache_rust_fields(klass.address, int(moff), raw_fields)
-                        if fields:
-                            return fields
-                    self._fields_miss[klass.address] = time.monotonic()
-                    return []
-                except Exception:
-                    pass
-
-        # il2cpp stores the field table inline (Il2CppField*, stride 0x20), so a
-        # candidate member is the array itself; entry 0 must belong to this class.
-        result: List[Field] = []
-        for member_off in range(0x40, 0x1A0, 8):
-            arr_ptr = self.p.u64(klass.address + member_off)
-            if not arr_ptr or arr_ptr < 0x10000:
-                continue
-            if self.p.u64(arr_ptr + FIELD_PARENT_OFF) != klass.address:
-                continue
-            fname = self.p.cstr(self.p.u64(arr_ptr + FIELD_NAME_OFF) or 0)
-            if not _printable(fname):
-                continue
-
-            fields: List[Field] = []
-            for i in range(256):
-                entry = arr_ptr + i * 0x20
-                name_ptr = self.p.u64(entry)
-                if not name_ptr:
-                    break
-                fname = self.p.cstr(name_ptr)
-                if not _printable(fname):
-                    break
-                if i and self.p.u64(entry + FIELD_PARENT_OFF) != klass.address:
-                    break
-                off = self.p.i32(entry + FIELD_OFFSET_OFF)
-                type_ptr = self.p.u64(entry + FIELD_TYPE_OFF) or 0
-                if off is None or off < 0 or off > 0x4000:
-                    break
-                fields.append(Field(fname, off, type_ptr))
-            if fields:
-                result = fields
-                self._fields_member[klass.address] = member_off
-                break
-
-        if result:
-            self._fields_cache[klass.address] = result
-            self._fields_miss.pop(klass.address, None)
-        else:
-            self._fields_miss[klass.address] = time.monotonic()
-        return result
+        handle_val = self._handle()
+        fields: List[Field] = []
+        if handle_val:
+            try:
+                res = rr_core.read_il2cpp_fields_py(handle_val, int(klass.address))
+                if res is not None:
+                    moff, raw_fields = res
+                    fields = self._cache_rust_fields(klass.address, int(moff), raw_fields)
+            except Exception:
+                fields = []
+        if fields:
+            return fields
+        self._fields_miss[klass.address] = time.monotonic()
+        return []
 
     def field(self, klass: Klass, name: str) -> Optional[Field]:
         low = name.lower()
@@ -479,31 +295,16 @@ class Il2Cpp:
         the whole private heap at vision rate is what makes a naive
         implementation cost seconds per frame.
         """
-        if _HAVE_RR_CORE:
-            handle_val = proc_handle(self.p)
-            if handle_val:
-                try:
-                    with self._sweep_lock:
-                        return rr_core.scan_instances_py(
-                            handle_val, int(klass.address), max(1, int(limit)) * 8, False, 0
-                        )
-                except Exception:
-                    pass
-        arr = np.array([klass.address], dtype=np.uint64)
-        cap = max(1, int(limit)) * 8
-        hits: List[int] = []
-        with self._sweep_lock:
-            for base, buf in self.p.iter_regions_parallel(workers=8, types=(MEM_PRIVATE, MEM_MAPPED), max_size=1 << 31):
-                usable = len(buf) // 8 * 8
-                if usable < 8:
-                    continue
-                q = np.frombuffer(buf[:usable], dtype=np.uint64)
-                idx = np.nonzero(q == arr[0])[0]
-                for i in idx:
-                    hits.append(base + int(i) * 8)
-                    if len(hits) >= cap:
-                        return hits[:cap]
-        return hits
+        handle_val = self._handle()
+        if not handle_val:
+            return []
+        try:
+            with self._sweep_lock:
+                return rr_core.scan_instances_py(
+                    handle_val, int(klass.address), max(1, int(limit)) * 8, False, 0
+                )
+        except Exception:
+            return []
 
     def class_of(self, obj: int) -> Optional[Klass]:
         klass_ptr = self.p.u64(obj + OBJ_KLASS_OFF)
@@ -525,22 +326,16 @@ class Il2Cpp:
         """il2cpp System.String: length @ +0x10, UTF-16 chars @ +0x14."""
         if not addr:
             return ""
-        if _HAVE_RR_CORE:
-            handle_val = proc_handle(self.p)
-            if handle_val:
-                try:
-                    s = rr_core.read_il2cpp_string_py(handle_val, addr)
-                    if s is not None:
-                        return "" if len(s) > limit else s
-                except Exception:
-                    pass
-        n = self.p.i32(addr + 0x10)
-        if n is None or n < 0 or n > limit:
+        handle_val = self._handle()
+        if not handle_val:
             return ""
-        raw = self.p.read(addr + 0x14, n * 2)
-        if len(raw) < n * 2:
-            return ""
-        return raw.decode("utf-16-le", "replace")
+        try:
+            s = rr_core.read_il2cpp_string_py(handle_val, addr)
+            if s is not None:
+                return "" if len(s) > limit else s
+        except Exception:
+            pass
+        return ""
 
     def read_field_int(self, obj: int, f: Field) -> Optional[int]:
         raw = self.p.read(obj + f.offset, 4)
@@ -573,7 +368,7 @@ class Il2Cpp:
         raw = self.p.read(addr + ARRAY_DATA_OFF, n * 8)
         if len(raw) < n * 8:
             return []
-        return list(np.frombuffer(raw, dtype=np.uint64).astype(np.uint64).tolist())
+        return list(struct.unpack(f"<{n}Q", raw))
 
     def array_len(self, addr: int) -> int:
         if not addr:

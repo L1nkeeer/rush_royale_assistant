@@ -91,6 +91,6 @@
   },
   "grid_rows": 3,
   "grid_cols": 5,
-  "player_name": "",
+  "player_name": "auto",
   "type_ids": {}
 }

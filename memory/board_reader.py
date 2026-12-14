@@ -456,6 +456,8 @@ class BoardMemory:
         if not groups:
             return None
         wanted = str(self.cfg.get("player_name") or "").strip().lower()
+        if wanted in ("auto", "*"):
+            wanted = ""
         if wanted:
             matched = [g for g in groups if wanted in g.player.lower()]
             # Never fall back to every board when the configured nickname does

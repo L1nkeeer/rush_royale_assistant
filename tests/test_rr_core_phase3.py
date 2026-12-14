@@ -129,6 +129,47 @@ def test_lightweight_web_shell_serves_ui_and_handles_commands(tmp_path):
         host.close()
 
 
+def test_lightweight_web_shell_handles_repeated_and_split_requests(tmp_path):
+    """Accepted sockets must be blocking and read complete headers.
+
+    Regression: the listener is non-blocking, and on Windows accepted sockets
+    inherit that flag.  The handler answered mid-headers and closed with unread
+    bytes in the kernel buffer, producing TCP RST / ConnectionAbortedError.
+    """
+    import socket
+    import time
+
+    dist_root = resolve_web_dist_dir()
+    if not (dist_root / "index.html").is_file():
+        pytest.skip("Built ui/web_dist/index.html missing")
+
+    cfg = AssistantConfig(base_dir=tmp_path, data_dir=tmp_path / "data")
+    host = LightweightDesktopHost(cfg, dist_root=dist_root, headless=True)
+    try:
+        url = host.start(port=0, launch_browser=False)
+        port = int(url.split(":")[2].split("/")[0])
+        req = b"GET /api/snapshot HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+        for i in range(30):
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+                if i % 2 == 0:
+                    sock.sendall(req)
+                else:
+                    sock.sendall(req[:18])
+                    time.sleep(0.015)
+                    sock.sendall(req[18:])
+                chunks = []
+                while True:
+                    part = sock.recv(65536)
+                    if not part:
+                        break
+                    chunks.append(part)
+                resp = b"".join(chunks)
+            assert b"200 OK" in resp, f"request {i} failed: {resp[:80]!r}"
+            assert b'"lightweightMode":true' in resp, f"request {i} body: {resp[:120]!r}"
+    finally:
+        host.close()
+
+
 def test_lightweight_shell_imports_zero_pyqt6_and_zero_cv2():
     code = (
         "import sys; "

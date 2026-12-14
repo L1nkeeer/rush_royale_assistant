@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from app.config import AssistantConfig, CaptureSource, MergeMode
+from app.fast_json import dumps_json
 from game.game_state import GameState
 from ui.native_overlay import NativeOverlayProxy
 
@@ -161,7 +162,7 @@ class LightweightDesktopHost:
         return snap
 
     def push_snapshot(self, include_config: bool = False) -> str:
-        raw = json.dumps(self.build_snapshot(include_config=include_config), ensure_ascii=False, separators=(",", ":"))
+        raw = dumps_json(self.build_snapshot(include_config=include_config), compact=True)
         self._last_snapshot_json = raw
         self.server.publish_snapshot_json(raw)
         return raw

@@ -1000,12 +1000,126 @@ def run_phase3_benchmarks() -> Dict[str, Any]:
     }
 
 
+def run_phase4_benchmarks() -> Dict[str, Any]:
+    """Phase 4: HybridBridge snapshot build/serialization and UTF-16 string decode."""
+    import json as _json
+    import tempfile
+    from types import SimpleNamespace
+
+    from app.fast_json import dumps_json
+    from game.board import Board
+    from game.game_state import GameState
+    from tests.test_hybrid_ui_parity import _make_stub_main_window
+    from ui.hybrid_bridge import HybridBridge
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="rr_bench_p4_"))
+    mw = _make_stub_main_window(tmp_dir)
+    bridge = HybridBridge(mw)  # type: ignore[arg-type]
+    board = Board()
+    for i in range(15):
+        board.set_cell(i, "Cultist" if i in (0, 6, 7, 8, 12) else "Dryad", rank=3, confidence=0.97)
+    board.cells[0].stacks = 12
+    board.cells[0].is_targeted = True
+    gs = GameState(
+        board=board,
+        mana=640,
+        summon_cost=190,
+        wave=9,
+        time_left="0:24",
+        danger_level=0.78,
+        danger_known=True,
+        overall_confidence=0.97,
+        damage_rate=345000.0,
+        pawn_damage={f"{'ABC'[i // 5]}{i % 5 + 1}": 50000.0 + i * 1000 for i in range(15)},
+        pawn_stacks={"A1": 12},
+        hero_ability_ready=True,
+        opponent_mana=410,
+        opponent_hero_cooldown_sec=7.0,
+        enemy_hp_total=125000.0,
+    )
+    mw.recorder.is_running = True
+    mw.latest_game_state = gs
+    mw._last_recommendations = [SimpleNamespace(from_cell="A2", to_cell="A1", reason="Повысить Культиста A1")]
+    mw._last_explanation = SimpleNamespace(
+        best_action="Повысить A2 → A1",
+        confidence_pct=94,
+        why_points=["Босс нацелен на A1", "Выгодный апгрейд ранга"],
+        alternatives=[{"action": "Призвать", "score": "70%"}],
+    )
+    for i in range(40):
+        bridge.push_feed_event(f"event {i}", f"detail {i}", "system")
+
+    snap = bridge.build_snapshot(include_config=False)
+    snap_cfg = bridge.build_snapshot(include_config=True)
+    fast_tick = dumps_json(snap)
+    stdlib_tick = _json.dumps(snap, ensure_ascii=False)
+    assert fast_tick == stdlib_tick, "Rust JSON serializer diverged from json.dumps"
+    assert _json.loads(dumps_json(snap_cfg)) == snap_cfg
+
+    t_build = _bench_best_ms(lambda: bridge.build_snapshot(include_config=False), repeats=200, batches=3)
+    t_dumps = _bench_best_ms(lambda: dumps_json(snap), repeats=200, batches=3)
+    t_dumps_stdlib = _bench_best_ms(
+        lambda: _json.dumps(snap, ensure_ascii=False), repeats=200, batches=3
+    )
+    t_emit = _bench_best_ms(
+        lambda: dumps_json(bridge.build_snapshot(include_config=False)), repeats=200, batches=3
+    )
+
+    def _bench_miss() -> float:
+        t0 = time.perf_counter()
+        n = 100
+        for i in range(n):
+            board.cells[0].rank = 3 if (i % 2 == 0) else 4
+            bridge.build_snapshot(include_config=False)
+        board.cells[0].rank = 3
+        return (time.perf_counter() - t0) * 1000.0 / n
+
+    t_miss = min(_bench_miss() for _ in range(3))
+
+    # UTF-16 il2cpp string decode through the real RPM path against this process.
+    arena = ProcessArena()
+    k32 = ctypes.windll.kernel32
+    k32.GetCurrentProcess.restype = ctypes.c_void_p
+    self_handle = int(k32.GetCurrentProcess() or 0)
+
+    def _make_il2cpp_string(text: str) -> int:
+        units = text.encode("utf-16-le")
+        addr = arena.alloc(0x14 + len(units) + 8)
+        arena.put(addr + 0x10, struct.pack("<i", len(text)))
+        arena.put(addr + 0x14, units)
+        return addr
+
+    def _bench_read_str(addr: int, n: int = 3000) -> float:
+        t0 = time.perf_counter()
+        for _ in range(n):
+            rr_core.read_il2cpp_string_py(self_handle, addr)
+        return (time.perf_counter() - t0) * 1_000_000.0 / n
+
+    ascii_addr = _make_il2cpp_string("1303")
+    cyr_addr = _make_il2cpp_string("Волна 13/25")
+    assert rr_core.read_il2cpp_string_py(self_handle, ascii_addr) == "1303"
+    assert rr_core.read_il2cpp_string_py(self_handle, cyr_addr) == "Волна 13/25"
+    t_ascii_us = min(_bench_read_str(ascii_addr) for _ in range(3))
+    t_cyr_us = min(_bench_read_str(cyr_addr) for _ in range(3))
+
+    return {
+        "hybrid_snapshot_build_ms": round(t_build, 4),
+        "hybrid_snapshot_build_miss_ms": round(t_miss, 4),
+        "hybrid_snapshot_dumps_ms": round(t_dumps, 4),
+        "hybrid_snapshot_dumps_stdlib_ms": round(t_dumps_stdlib, 4),
+        "hybrid_snapshot_emit_ms": round(t_emit, 4),
+        "utf16_read_ascii_us": round(t_ascii_us, 3),
+        "utf16_read_cyrillic_us": round(t_cyr_us, 3),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--phase2", action="store_true")
     parser.add_argument("--phase3", action="store_true")
+    parser.add_argument("--phase4", action="store_true")
     parser.add_argument("--all", action="store_true")
     args = parser.parse_args()
 
@@ -1014,10 +1128,13 @@ def main() -> int:
         res.update(run_phase2_benchmarks())
     elif args.phase3:
         res.update(run_phase3_benchmarks())
+    elif args.phase4:
+        res.update(run_phase4_benchmarks())
     elif args.all:
         res.update(run_offline_benchmarks())
         res.update(run_phase2_benchmarks())
         res.update(run_phase3_benchmarks())
+        res.update(run_phase4_benchmarks())
     else:
         res.update(run_offline_benchmarks())
     if args.live:

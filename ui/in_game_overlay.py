@@ -1840,6 +1840,27 @@ class InGameTacticalOverlay(QWidget):
         self._state_cache_val = val
         return val
 
+    def _paint_status_chip_only(self, cfg: Any, w: int, h: int) -> None:
+        """Draws the top-left status pill when there is no board state to annotate."""
+        painter = QPainter(self)
+        try:
+            opacity = max(0.2, min(1.0, float(getattr(cfg, "in_game_overlay_opacity", 0.85) or 0.85)))
+            painter.setOpacity(opacity)
+            auto_k = getattr(cfg, "hotkey_auto_merge", "F9") or "F9"
+            merge_mode = getattr(cfg, "merge_mode", None)
+            is_auto_active = str(getattr(merge_mode, "value", str(merge_mode))).upper() == "AUTO"
+            status_base = f"АВТО·{auto_k}" if is_auto_active else f"РУЧН·{auto_k}"
+            arch_preset = str(getattr(cfg, "deck_archetype", "AUTO") or "AUTO").upper()
+            arch_lbl = _ARCHETYPE_SHORT.get(arch_preset, "")
+            status_text = f"{status_base} · {arch_lbl}" if arch_lbl else status_base
+            status_w = int(min(200, max(106, int(round((self._text_width(status_text, 7, True) + 28.0) / 2.0) * 2))))
+            st_acc = _NEON_MINT if is_auto_active else _GLASS_MUTED_ACCENT
+            st_dot = _NEON_GREEN if is_auto_active else _INK_SECONDARY
+            st_pm, st_pad = self._get_status_pill_pixmap(status_w, 22, st_acc, st_dot, status_text)
+            painter.drawPixmap(10 - st_pad, 10 - st_pad, st_pm)
+        finally:
+            painter.end()
+
     def paintEvent(self, event) -> None:
         w = self.width()
         h = self.height()
@@ -1851,6 +1872,9 @@ class InGameTacticalOverlay(QWidget):
 
         state = self._state
         if state is None:
+            # Before any tactical snapshot arrives the overlay still shows its
+            # manual/auto status chip instead of compositing a blank window.
+            self._paint_status_chip_only(cfg, w, h)
             return
         if str(getattr(state, "game_screen_state", "") or "").upper() != "IN_MATCH":
             return

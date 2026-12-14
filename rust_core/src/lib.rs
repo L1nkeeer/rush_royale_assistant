@@ -5,6 +5,7 @@ use std::f64::consts::PI;
 mod ai;
 #[cfg(windows)]
 mod il2cpp;
+mod json_fast;
 #[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
@@ -825,5 +826,6 @@ fn rr_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(batch_read_pawn_fields_py, m)?)?;
     m.add_function(wrap_pyfunction!(batch_sample_labels_py, m)?)?;
     m.add_function(wrap_pyfunction!(batch_collect_label_items_py, m)?)?;
+    m.add_function(wrap_pyfunction!(json_fast::dumps_json_py, m)?)?;
     Ok(())
 }

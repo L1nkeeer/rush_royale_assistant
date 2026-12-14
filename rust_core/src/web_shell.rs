@@ -8,8 +8,8 @@
 use pyo3::prelude::*;
 use std::collections::VecDeque;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
@@ -232,10 +232,20 @@ fn handle_connection(
     commands: &Arc<Mutex<VecDeque<(String, String)>>>,
     sse_clients: &Arc<Mutex<Vec<TcpStream>>>,
 ) {
+    // The listener is non-blocking; on Windows an accepted socket inherits
+    // FIONBIO from it, which made read_line return WouldBlock mid-headers and
+    // the handler answered + closed with unread bytes in the kernel buffer
+    // (TCP RST -> ConnectionAbortedError on the client). Force blocking mode
+    // before any request parsing.
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
 
-    let mut reader = BufReader::new(stream.try_clone().unwrap_or_else(|_| return_invalid_clone(&stream)));
+    let cloned = match stream.try_clone() {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let mut reader = BufReader::new(cloned);
     let mut req_line = String::new();
     if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
         return;
@@ -249,27 +259,44 @@ fn handle_connection(
 
     let mut content_len = 0usize;
     let mut action_header = String::new();
+    let header_deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         let mut hline = String::new();
-        if reader.read_line(&mut hline).unwrap_or(0) == 0 {
-            break;
-        }
-        let trimmed = hline.trim();
-        if trimmed.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            if k.eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse::<usize>().unwrap_or(0).min(1024 * 1024);
-            } else if k.eq_ignore_ascii_case("x-rushcode-action") {
-                action_header = v.trim().to_string();
+        match reader.read_line(&mut hline) {
+            Ok(0) => break,
+            Ok(_) => {
+                let trimmed = hline.trim();
+                if trimmed.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = trimmed.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        content_len = v.trim().parse::<usize>().unwrap_or(0).min(1024 * 1024);
+                    } else if k.eq_ignore_ascii_case("x-rushcode-action") {
+                        action_header = v.trim().to_string();
+                    }
+                }
             }
+            Err(ref e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) =>
+            {
+                if std::time::Instant::now() >= header_deadline {
+                    return;
+                }
+                continue;
+            }
+            Err(_) => return,
         }
     }
 
     if method == "OPTIONS" {
         let header = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Rushcode-Action\r\nConnection: close\r\n\r\n";
         let _ = stream.write_all(header.as_bytes());
+        let _ = stream.flush();
+        let _ = stream.shutdown(Shutdown::Both);
         return;
     }
 
@@ -279,13 +306,14 @@ fn handle_connection(
             .map(|g| g.clone())
             .unwrap_or_else(|_| "{}".to_string());
         write_http_response(&mut stream, "200 OK", "application/json; charset=utf-8", snap.as_bytes());
+        let _ = stream.shutdown(Shutdown::Both);
         return;
     }
 
     if target_path == "/api/command" && method == "POST" {
         let mut body_bytes = vec![0u8; content_len];
-        if content_len > 0 {
-            let _ = reader.read_exact(&mut body_bytes);
+        if content_len > 0 && reader.read_exact(&mut body_bytes).is_err() {
+            return;
         }
         let payload_str = String::from_utf8_lossy(&body_bytes).into_owned();
         if !action_header.is_empty() {
@@ -297,6 +325,7 @@ fn handle_connection(
             }
         }
         write_http_response(&mut stream, "200 OK", "application/json; charset=utf-8", b"{\"ok\":true}");
+        let _ = stream.shutdown(Shutdown::Both);
         return;
     }
 
@@ -337,15 +366,13 @@ fn handle_connection(
             } else {
                 write_http_response(&mut stream, "200 OK", ctype, &raw);
             }
+            let _ = stream.shutdown(Shutdown::Both);
             return;
         }
     }
 
     write_http_response(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not found");
-}
-
-fn return_invalid_clone(stream: &TcpStream) -> TcpStream {
-    stream.try_clone().expect("TcpStream clone")
+    let _ = stream.shutdown(Shutdown::Both);
 }
 
 /// Native Rust HTTP + SSE server replacing QtWebEngine's custom URL scheme & QWebChannel.
@@ -545,6 +572,26 @@ mod tests {
         assert_eq!(cmds.len(), 1);
         assert_eq!(cmds[0].0, "set_mode");
         assert_eq!(cmds[0].1, "{\"mode\":\"auto\"}");
+
+        // 3. Regression: accepted sockets must not inherit non-blocking mode
+        // from the listener.  Repeated GETs and a request split across two
+        // writes must all answer cleanly (no RST / connection abort).
+        *srv.latest_snapshot.lock().unwrap() = "{\"ok\":true}".to_string();
+        for i in 0..24 {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let req = b"GET /api/snapshot HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            if i % 2 == 0 {
+                c.write_all(req).unwrap();
+            } else {
+                c.write_all(&req[..18]).unwrap();
+                std::thread::sleep(Duration::from_millis(15));
+                c.write_all(&req[18..]).unwrap();
+            }
+            let mut resp = String::new();
+            c.read_to_string(&mut resp).unwrap();
+            assert!(resp.contains("200 OK"), "request {i} failed: {resp:?}");
+            assert!(resp.contains("{\"ok\":true}"), "request {i} body: {resp:?}");
+        }
 
         srv.stop();
         let _ = fs::remove_dir_all(&tmp_dir);

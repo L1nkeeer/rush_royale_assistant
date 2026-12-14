@@ -412,6 +412,8 @@ class HandReader:
         self._ucfg = raw
 
         name = str(player_name or raw.get("player_name") or "").strip()
+        if name.lower() in ("auto", "*"):
+            name = ""
         self.player_name = name
         deck = deck_units if deck_units is not None else raw.get("deck_units")
         self.deck_units = tuple(str(u).strip().lower() for u in (deck or []) if str(u).strip())

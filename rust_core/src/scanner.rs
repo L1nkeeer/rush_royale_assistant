@@ -29,6 +29,49 @@ pub fn is_printable_ascii(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes.len() <= 80 && bytes.iter().all(|&b| (32..127).contains(&b))
 }
 
+/// Decodes little-endian UTF-16 bytes (without BOM) into a UTF-8 `String`,
+/// replacing unpaired surrogates with U+FFFD exactly like `String::from_utf16_lossy`.
+///
+/// Fast path: pure ASCII labels ("1303", "Wave 7", "PawnMageCold") are written
+/// straight into a pre-sized buffer without building an intermediate `[u16]`
+/// copy or running surrogate validation.
+pub fn decode_utf16_le_lossy(bytes: &[u8]) -> String {
+    let units = bytes.len() / 2;
+    if units == 0 {
+        return String::new();
+    }
+    let mut ascii = true;
+    for ch in bytes[..units * 2].chunks_exact(2) {
+        if ch[1] != 0 || ch[0] >= 0x80 {
+            ascii = false;
+            break;
+        }
+    }
+    if ascii {
+        let mut s = String::with_capacity(units);
+        // SAFETY: every byte pushed is < 0x80, so the buffer is valid UTF-8.
+        unsafe {
+            let v = s.as_mut_vec();
+            for ch in bytes[..units * 2].chunks_exact(2) {
+                v.push(ch[0]);
+            }
+        }
+        return s;
+    }
+    let mut out = String::with_capacity(units * 2);
+    for decoded in char::decode_utf16(
+        bytes[..units * 2]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]])),
+    ) {
+        match decoded {
+            Ok(c) => out.push(c),
+            Err(_) => out.push('\u{FFFD}'),
+        }
+    }
+    out
+}
+
 #[inline(always)]
 pub fn u64_le(buf: &[u8], off: usize) -> Option<u64> {
     let slice = buf.get(off..off + 8)?;
@@ -585,32 +628,20 @@ pub mod win {
         let ulen = len as usize;
         let byte_len = ulen * 2;
         if got >= 4 + byte_len {
-            let mut u16_stack = [0u16; 64];
-            for (idx, ch) in inline_buf[4..4 + byte_len].chunks_exact(2).enumerate() {
-                u16_stack[idx] = u16::from_le_bytes([ch[0], ch[1]]);
-            }
-            return Some(String::from_utf16_lossy(&u16_stack[..ulen]));
+            return Some(decode_utf16_le_lossy(&inline_buf[4..4 + byte_len]));
         }
 
         if ulen <= 256 {
             let mut stack_bytes = [0u8; 512];
-            let mut stack_u16 = [0u16; 256];
             if unsafe { raw_read(handle, str_ptr + 0x14, &mut stack_bytes[..byte_len]) } {
-                for (idx, ch) in stack_bytes[..byte_len].chunks_exact(2).enumerate() {
-                    stack_u16[idx] = u16::from_le_bytes([ch[0], ch[1]]);
-                }
-                return Some(String::from_utf16_lossy(&stack_u16[..ulen]));
+                return Some(decode_utf16_le_lossy(&stack_bytes[..byte_len]));
             }
             return None;
         }
 
         let mut buf = vec![0u8; byte_len];
         if unsafe { raw_read(handle, str_ptr + 0x14, &mut buf) } {
-            let u16s: Vec<u16> = buf
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .collect();
-            Some(String::from_utf16_lossy(&u16s))
+            Some(decode_utf16_le_lossy(&buf))
         } else {
             None
         }
@@ -901,6 +932,28 @@ pub mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utf16_decoder_matches_std_for_ascii_cyrillic_and_surrogates() {
+        let cases: Vec<Vec<u16>> = vec![
+            "1303".encode_utf16().collect(),
+            "Волна 13/25".encode_utf16().collect(),
+            "PawnMageCold(Clone)".encode_utf16().collect(),
+            "A\u{1F600}B".encode_utf16().collect(),
+            vec![0x0041, 0xD800, 0x0042], // lone high surrogate
+            vec![0x0041, 0xDC00, 0x0042], // lone low surrogate
+            vec![0x00E9, 0x0416, 0x4E2D],
+            vec![],
+        ];
+        for units in cases {
+            let mut bytes = Vec::with_capacity(units.len() * 2);
+            for u in &units {
+                bytes.extend_from_slice(&u.to_le_bytes());
+            }
+            let expected = String::from_utf16_lossy(&units);
+            assert_eq!(decode_utf16_le_lossy(&bytes), expected);
+        }
+    }
 
     #[test]
     fn string_matcher_preserves_boundary_and_case_rules() {

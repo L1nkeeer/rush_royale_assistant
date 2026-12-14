@@ -386,7 +386,11 @@ class MemoryBoardSource:
                                     # the two 8 GB walks slow each other down.
                                     signals_busy = bool(
                                         self._signals
-                                        and self._signals.status().get("discovering")
+                                        and (
+                                            self._signals.is_discovering()
+                                            if hasattr(self._signals, "is_discovering")
+                                            else self._signals.status().get("discovering")
+                                        )
                                     )
                                     hand = self._hand.read(
                                         board_live=board_live and not signals_busy
@@ -524,7 +528,10 @@ class MemoryBoardSource:
             if reader is None:
                 continue
             try:
-                if reader.status().get("discovering"):
+                if hasattr(reader, "is_discovering"):
+                    if reader.is_discovering():
+                        return True
+                elif reader.status().get("discovering"):
                     return True
             except Exception:
                 continue
@@ -805,18 +812,8 @@ class MemoryBoardSource:
             return self._hub.read_board_slice()
         return None
 
-    def latest(self) -> Optional[Board]:
-        """Fresh board copy, or None when memory cannot be trusted right now."""
-        with self._lock:
-            if self.mode == "CV" or self.state != "ready" or self._board is None:
-                return None
-            # An empty read means "no live board" (menu, loading, match over).
-            # Replacing a CV board with it would silently wipe real cells.
-            if self.units <= 0:
-                return None
-            if (time.monotonic() - self._stamp) > STALE_AFTER_SEC:
-                return None
-            board = self._board
+    @staticmethod
+    def _clone_board(board: Board) -> Board:
         clone = Board(rows=board.rows, cols=board.cols)
         src_cells = board.cells
         dst_cells = clone.cells
@@ -834,40 +831,43 @@ class MemoryBoardSource:
                 d.rank_known = bool(getattr(cell, "rank_known", True))
         return clone
 
+    def latest(self) -> Optional[Board]:
+        """Fresh board copy, or None when memory cannot be trusted right now."""
+        now = time.monotonic()
+        with self._lock:
+            if self.mode == "CV" or self.state != "ready" or self._board is None:
+                return None
+            # An empty read means "no live board" (menu, loading, match over).
+            # Replacing a CV board with it would silently wipe real cells.
+            if self.units <= 0:
+                return None
+            if (now - self._stamp) > STALE_AFTER_SEC:
+                return None
+            board = self._board
+        return self._clone_board(board)
+
     def apply_to(self, state) -> bool:
         """Replace the CV board with the memory board when it is usable."""
+        now = time.monotonic()
+        state_gs = str(getattr(state, "game_screen_state", "") or "").upper()
         with self._lock:
-            mode = self.mode
-        if mode == "CV":
-            with self._lock:
+            if self.mode == "CV":
                 self._last_effective = "cv"
-            return False
-
-        board = self.latest()
-        applied_board = False
-        if board is not None:
-            state.board = board
-            state.game_screen_state = "IN_MATCH"
-            src_board_id = id(self._board)
-            if self._det_cache_board_id != src_board_id or not self._det_cache_rows:
-                self._det_cache_rows = tuple(self._detections(board))
-                self._det_cache_board_id = src_board_id
-            state.unit_detections = list(self._det_cache_rows)
-            applied_board = True
-        else:
-            with self._lock:
-                self._last_effective = "cv"
-        with self._lock:
+                return False
+            src_board = None
+            if (
+                self.state == "ready"
+                and self._board is not None
+                and self.units > 0
+                and (now - self._stamp) <= STALE_AFTER_SEC
+            ):
+                src_board = self._board
             snapshot = self._signals_snapshot
             hand = self._hand_snapshot
-            if applied_board:
-                self._last_effective = "memory"
-            in_match_state = applied_board or (
-                str(getattr(state, "game_screen_state", "") or "").upper() == "IN_MATCH"
-            )
+            in_match_state = src_board is not None or state_gs == "IN_MATCH"
             fresh_damage = (
                 dict(self._damage)
-                if in_match_state and self._damage and (time.monotonic() - self._damage_stamp) <= DAMAGE_STALE_SEC
+                if in_match_state and self._damage and (now - self._damage_stamp) <= DAMAGE_STALE_SEC
                 else {}
             )
             # Board-wide rate: same freshness rule, separate field.  It is *not*
@@ -876,7 +876,7 @@ class MemoryBoardSource:
                 self._rate
                 if in_match_state
                 and self._rate is not None
-                and (time.monotonic() - self._rate_stamp) <= RATE_STALE_SEC
+                and (now - self._rate_stamp) <= RATE_STALE_SEC
                 else None
             )
             rate_hits = self._rate_hits if fresh_rate is not None else 0
@@ -884,11 +884,24 @@ class MemoryBoardSource:
                 in_match_state
                 and self._enemy_hp_total is not None
                 and self._enemy_hp_stamp > 0
-                and (time.monotonic() - self._enemy_hp_stamp) <= ENEMY_STALE_SEC
+                and (now - self._enemy_hp_stamp) <= ENEMY_STALE_SEC
             )
             enemy_rows = [dict(row) for row in self._enemy_hp] if enemy_fresh else []
             enemy_total = self._enemy_hp_total if enemy_fresh else None
             enemy_damage = self._enemy_hp_damage if enemy_fresh else 0.0
+            self._last_effective = "memory" if src_board is not None else "cv"
+
+        board = self._clone_board(src_board) if src_board is not None else None
+        applied_board = False
+        if board is not None:
+            state.board = board
+            state.game_screen_state = "IN_MATCH"
+            src_board_id = id(src_board)
+            if self._det_cache_board_id != src_board_id or not self._det_cache_rows:
+                self._det_cache_rows = tuple(self._detections(board))
+                self._det_cache_board_id = src_board_id
+            state.unit_detections = list(self._det_cache_rows)
+            applied_board = True
         if applied_board:
             target_board = board or getattr(state, "board", None)
             quality = getattr(state, "state_quality", None)

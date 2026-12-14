@@ -5,6 +5,7 @@ and the DeadCode/RUSHCODE React UI running inside QWebEngineView.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import re
@@ -16,7 +17,9 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 
+from ai.archetypes import ArchetypeEngine
 from app.config import BoardCalibration, MergeMode
+from app.fast_json import dumps_json
 from game.units import unit_slug
 
 if TYPE_CHECKING:
@@ -114,6 +117,13 @@ _UNIT_LABELS: Dict[str, tuple[str, str]] = {
 _COORD_RE = re.compile(r"\b([A-C][1-5])\b", re.IGNORECASE)
 
 
+_COORDS: tuple[str, ...] = tuple(
+    f"{row}{col + 1}" for row in ("A", "B", "C") for col in range(5)
+)
+_COORD_INDEX: Dict[str, int] = {coord: idx for idx, coord in enumerate(_COORDS)}
+
+
+@functools.lru_cache(maxsize=256)
 def _map_unit(raw_unit: str) -> tuple[str, str]:
     raw_low = (raw_unit or "").strip().lower()
     if "dragon" in raw_low:
@@ -177,6 +187,9 @@ class HybridBridge(QObject):
         self._last_hist_sec: int = 0
         self._active_calib_label: str = "По умолчанию"
         self._active_config_id: str = ""
+        self._archetype_engine = ArchetypeEngine()
+        self._arch_cache_key: Optional[tuple] = None
+        self._arch_cache_val: tuple[list[str], str] = ([], "")
 
     def _list_windows(self) -> List[Dict[str, Any]]:
         cap = getattr(getattr(self._mw, "recorder", None), "capture", None)
@@ -274,7 +287,7 @@ class HybridBridge(QObject):
     def emit_snapshot(self, include_config: bool = False) -> None:
         try:
             payload = self.build_snapshot(include_config=include_config)
-            self.snapshotUpdated.emit(json.dumps(payload, ensure_ascii=False))
+            self.snapshotUpdated.emit(dumps_json(payload))
         except Exception:
             logger.debug("Failed to emit hybrid snapshot", exc_info=True)
 
@@ -302,14 +315,14 @@ class HybridBridge(QObject):
             feed_title = str(notice.get("feedTitle") or payload["titleRu"])
             feed_detail = str(notice.get("messageRu") or payload["detail"])
             self.push_feed_event(feed_title, feed_detail, "system")
-            self.noticeRequested.emit(json.dumps(payload, ensure_ascii=False))
+            self.noticeRequested.emit(dumps_json(payload))
         except Exception:
             logger.debug("Failed to emit hybrid notice", exc_info=True)
 
     @pyqtSlot(result=str)
     def getInitialState(self) -> str:
         payload = self.build_snapshot(include_config=True)
-        return json.dumps(payload, ensure_ascii=False)
+        return dumps_json(payload)
 
     @pyqtSlot(str, str)
     def dispatchCommand(self, action: str, payload_json: str) -> None:
@@ -940,17 +953,35 @@ class HybridBridge(QObject):
         pawn_damage = getattr(state, "pawn_damage", {}) if state is not None else {}
         pawn_stacks = getattr(state, "pawn_stacks", {}) if state is not None else {}
 
+        board_cells = None
+        if state is not None:
+            board_obj = getattr(state, "board", None)
+            if board_obj is not None:
+                board_cells = getattr(board_obj, "cells", None)
         cells_by_coord: Dict[str, Any] = {}
-        if state is not None and getattr(state, "board", None) is not None:
-            for c in getattr(state.board, "cells", []) or []:
+        standard_layout = False
+        board_sig: Optional[tuple] = None
+        if board_cells is not None and len(board_cells) == 15:
+            c0 = board_cells[0]
+            standard_layout = getattr(c0, "row", -1) == 0 and getattr(c0, "column", -1) == 0
+        if not standard_layout and board_cells:
+            for c in board_cells:
                 cells_by_coord[getattr(c, "label", "")] = c
+            board_sig = tuple(
+                (str(getattr(c, "unit_type", "") or ""), int(getattr(c, "rank", 0) or 0))
+                if not getattr(c, "is_empty", True)
+                else ("", 0)
+                for c in board_cells
+            )
 
+        sig_parts: List[tuple[str, int]] = []
         for r in range(3):
-            row_letter = ("A", "B", "C")[r]
             for col in range(5):
-                coord = f"{row_letter}{col + 1}"
-                c = cells_by_coord.get(coord)
+                coord = _COORDS[r * 5 + col]
+                c = board_cells[r * 5 + col] if standard_layout else cells_by_coord.get(coord)
                 if c is None or getattr(c, "is_empty", True):
+                    if standard_layout:
+                        sig_parts.append(("", 0))
                     board_out.append(
                         {
                             "coord": coord,
@@ -971,6 +1002,8 @@ class HybridBridge(QObject):
                     total_board_dps += dps_val
                     stacks_val = int(pawn_stacks.get(coord, getattr(c, "stacks", 0)) or 0)
                     rank_val = int(getattr(c, "rank", 1) or 1)
+                    if standard_layout:
+                        sig_parts.append((raw_unit_text, rank_val))
                     cell_dict: Dict[str, Any] = {
                         "coord": coord,
                         "row": r,
@@ -987,6 +1020,8 @@ class HybridBridge(QObject):
                     if stacks_val > 0:
                         cell_dict["stacks"] = stacks_val
                     board_out.append(cell_dict)
+        if standard_layout:
+            board_sig = tuple(sig_parts)
 
         damage_rate = getattr(state, "damage_rate", None) if state is not None else None
         if damage_rate is not None and float(damage_rate) > 0:
@@ -1015,7 +1050,11 @@ class HybridBridge(QObject):
                     if pair_id in seen_arrow_pairs:
                         continue
                     seen_arrow_pairs.add(pair_id)
-                    from_c = cells_by_coord.get(src_u)
+                    from_c = (
+                        board_cells[_COORD_INDEX[src_u]]
+                        if standard_layout and src_u in _COORD_INDEX
+                        else cells_by_coord.get(src_u)
+                    )
                     arrows_out.append(
                         {
                             "id": f"py-arr-{idx}",
@@ -1083,9 +1122,23 @@ class HybridBridge(QObject):
         auto_ctrl = getattr(mw, "auto_controller", None)
         farm = getattr(mw, "auto_farm", None)
 
-        from ai.archetypes import ArchetypeEngine
-
-        live_deck_slugs = ArchetypeEngine.detect_live_deck(state)
+        if state is not None:
+            arch_key = (
+                tuple(getattr(state, "hand_units", None) or ()),
+                tuple(getattr(state, "deck_units", None) or ()),
+                board_sig,
+            )
+            if arch_key != self._arch_cache_key:
+                live = ArchetypeEngine.detect_live_deck(state)
+                arch_ru = ""
+                if live:
+                    det_arch = self._archetype_engine.detect_archetype(state, override="AUTO")
+                    arch_ru = _ARCHETYPE_TO_RU.get(det_arch.value, "Универсал")
+                self._arch_cache_key = arch_key
+                self._arch_cache_val = (live, arch_ru)
+            live_deck_slugs, detected_arch_ru = self._arch_cache_val
+        else:
+            live_deck_slugs, detected_arch_ru = [], ""
         if not live_deck_slugs:
             live_deck_slugs = [
                 unit_slug(str(u))
@@ -1095,10 +1148,6 @@ class HybridBridge(QObject):
         detected_deck_out = [
             {"slug": s, "name": _map_unit(s)[1]} for s in live_deck_slugs
         ]
-        detected_arch_ru = ""
-        if state is not None and live_deck_slugs:
-            det_arch = ArchetypeEngine().detect_archetype(state, override="AUTO")
-            detected_arch_ru = _ARCHETYPE_TO_RU.get(det_arch.value, "Универсал")
         boss_armor_shred = (
             max(0, int(round(float(getattr(state, "boss_armor_broken_pct", 0.0) or 0.0))))
             if state is not None

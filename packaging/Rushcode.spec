@@ -20,12 +20,23 @@ datas = [
     (str(ROOT_DIR / 'assets'), 'assets'),
     (str(_staged_or_root('memory/offsets.json')), 'memory'),
     (str(ROOT_DIR / 'ui' / 'styles'), 'ui/styles'),
-    (str(ROOT_DIR / 'vision' / 'rank_model.npz'), 'vision'),
-    (str(_staged_or_root('dataset/game_assets')), 'dataset/game_assets'),
-    (str(_staged_or_root('dataset/units')), 'dataset/units'),
-    (str(_staged_or_root('dataset/real_samples')), 'dataset/real_samples'),
-    (str(ROOT_DIR / 'models'), 'models'),
 ]
+if _LIGHTWEIGHT_BUILD:
+    # Qt-free WebView2 shell + native ESP overlay: only the unit icon assets the
+    # web UI requests over HTTP are needed.  CV models, training datasets and
+    # replay samples stay out of the lightweight package.
+    datas += [
+        (str(_staged_or_root('dataset/game_assets/units')), 'dataset/game_assets/units'),
+        (str(_staged_or_root('dataset/game_assets/units.json')), 'dataset/game_assets'),
+    ]
+else:
+    datas += [
+        (str(ROOT_DIR / 'vision' / 'rank_model.npz'), 'vision'),
+        (str(_staged_or_root('dataset/game_assets')), 'dataset/game_assets'),
+        (str(_staged_or_root('dataset/units')), 'dataset/units'),
+        (str(_staged_or_root('dataset/real_samples')), 'dataset/real_samples'),
+        (str(ROOT_DIR / 'models'), 'models'),
+    ]
 if (ROOT_DIR / 'ui' / 'web_dist').is_dir():
     datas.append((str(ROOT_DIR / 'ui' / 'web_dist'), 'ui/web_dist'))
 
@@ -36,39 +47,45 @@ for _pyd_rel, _pyd_dest in (('rr_core.pyd', '.'), ('memory/rr_core.pyd', 'memory
         raise FileNotFoundError(f'Missing compiled Rust extension: {_pyd_path}')
     binaries.append((str(_pyd_path), _pyd_dest))
 
-hiddenimports = [
+# Modules the Qt-free lightweight shell (WebView2/HTTP + native Direct2D ESP +
+# memory readers) actually imports; none of them touch PyQt6 or cv2.
+_CORE_HIDDEN = [
     'win32ui', 'win32gui', 'win32api', 'win32con', 'win32timezone',
     'rr_core', 'memory.rr_core',
-    'app.banner', 'app.config', 'app.main', 'app.skull_frames', 'app.telegram_bot',
-    'ai.archetypes', 'ai.board_simulator', 'ai.boss_advisor', 'ai.imitation_learner',
-    'ai.learning_engine', 'ai.merge_policy', 'ai.move_evaluator', 'ai.move_generator',
-    'ai.player_model', 'ai.recommendation_engine', 'ai.rules_engine', 'ai.shadow_ai',
-    'data.database', 'data.mappers', 'data.recorder', 'data.replay_buffer',
-    'data.storage', 'data.training_logger', 'data.watchdog',
-    'game.action', 'game.auto_controller', 'game.auto_farm', 'game.board', 'game.cell',
-    'game.combat_tracker', 'game.diff_tracker', 'game.game_state', 'game.match_session',
-    'game.state_quality', 'game.units',
+    'app.banner', 'app.config', 'app.fast_json', 'app.main', 'app.skull_frames',
+    'ai.archetypes', 'ai.merge_policy',
+    'game.board', 'game.cell', 'game.game_state', 'game.state_quality', 'game.units',
     'memory.board_reader', 'memory.board_source', 'memory.damage_feed', 'memory.dps',
     'memory.enemy_health', 'memory.hand', 'memory.il2cpp', 'memory.live_source',
     'memory.signals', 'memory.winmem',
-    'vision.board_detector', 'vision.calibration', 'vision.dataset_manager',
-    'vision.dataset_provenance', 'vision.enemy_detector', 'vision.frame_buffer',
-    'vision.frame_validator', 'vision.mana_detector', 'vision.mock_generator',
-    'vision.rank_detector', 'vision.screen_capture', 'vision.self_capture_detector',
-    'vision.unit_detector', 'vision.upgrade_detector', 'vision.wave_detector',
-    'ui.asset_scanner_dialog', 'ui.autolabel_dialog', 'ui.calibration_dialog',
-    'ui.debug_overlay', 'ui.game_preview_widget', 'ui.icons', 'ui.in_game_overlay',
-    'ui.labeling_dialog', 'ui.main_window', 'ui.mini_hud_widget', 'ui.qt_image', 'ui.replay_view',
-    'ui.settings_dialog', 'ui.theme', 'ui.video_background', 'ui.window_picker_dialog',
-    'ui.hybrid_bridge', 'ui.hybrid_shell', 'ui.native_overlay', 'ui.lightweight_shell',
 ]
-if not _LIGHTWEIGHT_BUILD:
-    hiddenimports += ['PyQt6.QtWebChannel', 'PyQt6.QtWebEngineCore', 'PyQt6.QtWebEngineWidgets']
-    tmp_ret = collect_all('bettercam')
-    datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
-elif not _NO_CV2_BUILD:
-    tmp_ret = collect_all('bettercam')
-    datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+if _LIGHTWEIGHT_BUILD:
+    hiddenimports = _CORE_HIDDEN + ['ui.lightweight_shell', 'ui.native_overlay']
+else:
+    hiddenimports = _CORE_HIDDEN + [
+        'app.telegram_bot',
+        'ai.board_simulator', 'ai.boss_advisor', 'ai.imitation_learner',
+        'ai.learning_engine', 'ai.move_evaluator', 'ai.move_generator',
+        'ai.player_model', 'ai.recommendation_engine', 'ai.rules_engine', 'ai.shadow_ai',
+        'data.database', 'data.mappers', 'data.recorder', 'data.replay_buffer',
+        'data.storage', 'data.training_logger', 'data.watchdog',
+        'game.action', 'game.auto_controller', 'game.auto_farm',
+        'game.combat_tracker', 'game.diff_tracker', 'game.match_session',
+        'vision.board_detector', 'vision.calibration', 'vision.dataset_manager',
+        'vision.dataset_provenance', 'vision.enemy_detector', 'vision.frame_buffer',
+        'vision.frame_validator', 'vision.mana_detector', 'vision.mock_generator',
+        'vision.rank_detector', 'vision.screen_capture', 'vision.self_capture_detector',
+        'vision.unit_detector', 'vision.upgrade_detector', 'vision.wave_detector',
+        'ui.asset_scanner_dialog', 'ui.autolabel_dialog', 'ui.calibration_dialog',
+        'ui.debug_overlay', 'ui.game_preview_widget', 'ui.icons', 'ui.in_game_overlay',
+        'ui.labeling_dialog', 'ui.main_window', 'ui.mini_hud_widget', 'ui.qt_image', 'ui.replay_view',
+        'ui.settings_dialog', 'ui.theme', 'ui.video_background', 'ui.window_picker_dialog',
+        'ui.hybrid_bridge', 'ui.hybrid_shell', 'ui.native_overlay', 'ui.lightweight_shell',
+        'PyQt6.QtWebChannel', 'PyQt6.QtWebEngineCore', 'PyQt6.QtWebEngineWidgets',
+    ]
+    if not _NO_CV2_BUILD:
+        tmp_ret = collect_all('bettercam')
+        datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 _excludes = [
     'pytest', 'torch', 'torchvision', 'torchaudio',

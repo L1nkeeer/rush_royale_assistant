@@ -233,6 +233,8 @@ class SignalReader:
         self.cfg = {**DEFAULTS, **part}
         self._ucfg = raw  # native-layout offsets ("unity") live at the top level
         self.player_name = str(player_name or "").strip().lower()
+        if self.player_name in ("auto", "*"):
+            self.player_name = ""
         self._fields: Dict[str, Dict[str, Any]] = {}
         self._text_member: Dict[str, Any] = {}
         self._screen = 0
@@ -786,6 +788,11 @@ class SignalReader:
         if board_live:
             self.ensure_discovery()
         return None
+
+    def is_discovering(self) -> bool:
+        """Lightweight discovery flag without the status() process-memory reads."""
+        with self._lock:
+            return bool(self._discovering)
 
     def status(self) -> Dict[str, Any]:
         with self._lock:
