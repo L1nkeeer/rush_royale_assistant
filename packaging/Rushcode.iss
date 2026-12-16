@@ -1,7 +1,7 @@
 ; Rushcode Inno Setup 6 Installer Script
 
 #define MyAppName "Rushcode"
-#define MyAppVersion "7.0.8"
+#define MyAppVersion "7.0.9"
 #define MyAppPublisher "Rushcode"
 #define MyAppExeName "Rushcode.exe"
 
