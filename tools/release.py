@@ -152,6 +152,7 @@ def _publish_git_and_gh(version: str, *, skip_git: bool, skip_gh: bool) -> int:
     view = subprocess.run([gh, "release", "view", tag], cwd=str(ROOT), capture_output=True, text=True)
     if view.returncode == 0:
         _run([gh, "release", "upload", tag, str(DIST_SETUP), str(DIST_SHA), "--clobber"])
+        _run([gh, "release", "edit", tag, "--draft=false", "--latest", "--title", f"Rushcode {tag}"])
     else:
         _run(
             [
