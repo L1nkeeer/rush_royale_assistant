@@ -1,0 +1,120 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v7.0.10). Leave empty when running on a tag."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Windows Installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag }}".Trim()
+          if (-not $tag -and "${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          }
+          if (-not $tag) {
+            $iss = Get-Content packaging/Rushcode.iss -Raw
+            if ($iss -match '#define\s+MyAppVersion\s+"([^"]+)"') {
+              $tag = "v$($Matches[1])"
+            } else {
+              throw "Unable to determine release tag."
+            }
+          }
+          $ver = $tag.TrimStart("v", "V")
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RELEASE_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Target release: tag=$tag version=$ver"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements.txt"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_core
+
+      - name: Build and test native Rust core (rr_core)
+        shell: pwsh
+        run: |
+          Push-Location rust_core
+          cargo check --locked
+          cargo test --locked -- --test-threads=1
+          cargo build --release --locked
+          Pop-Location
+          Copy-Item -Force rust_core\target\release\rr_core.dll rr_core.pyd
+          Copy-Item -Force rust_core\target\release\rr_core.dll memory\rr_core.pyd
+
+      - name: Install Python runtime and PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run test suite
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pytest -o "addopts=" -q
+
+      - name: Build sanitized PyInstaller bundle
+        shell: pwsh
+        run: |
+          python tools/build_rushcode_exe.py
+
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          $iscc = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build Inno Setup installer and SHA256SUMS
+        shell: pwsh
+        run: |
+          python tools/build_installer.py --version "$env:RELEASE_VERSION" --sha256-file dist/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $title = "Rushcode $tag"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/Rushcode_Setup.exe dist/SHA256SUMS.txt --clobber
+          } else {
+            gh release create $tag dist/Rushcode_Setup.exe dist/SHA256SUMS.txt --title $title --generate-notes
+          }

@@ -9,6 +9,7 @@ from the clean `dist/Rushcode` folder:
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import os
 import re
@@ -106,7 +107,20 @@ def _sha256_file(path: Path) -> str:
     return sha.hexdigest()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build Rushcode Windows installer")
+    parser.add_argument(
+        "--version",
+        default=os.environ.get("RUSHCODE_VERSION", ""),
+        help="Optional app version override passed to Inno Setup (/DMyAppVersion=...)",
+    )
+    parser.add_argument(
+        "--sha256-file",
+        default="",
+        help="Optional output path for SHA256SUMS file",
+    )
+    args = parser.parse_args(argv)
+
     if not ISS_PATH.is_file():
         raise FileNotFoundError(f"Missing Inno Setup script: {ISS_PATH}")
 
@@ -118,7 +132,15 @@ def main() -> int:
     if OUT_SETUP.exists():
         OUT_SETUP.unlink()
 
-    subprocess.run([str(iscc_path), str(ISS_PATH)], cwd=str(ROOT), check=True)
+    cmd = [str(iscc_path)]
+    ver = str(args.version or "").strip().lstrip("vV")
+    if ver:
+        if not re.match(r"^\d+(\.\d+){1,3}$", ver):
+            raise ValueError(f"Invalid installer version string: {args.version!r}")
+        cmd.append(f"/DMyAppVersion={ver}")
+    cmd.append(str(ISS_PATH))
+
+    subprocess.run(cmd, cwd=str(ROOT), check=True)
 
     if not OUT_SETUP.is_file():
         raise FileNotFoundError(f"Inno Setup finished without producing: {OUT_SETUP}")
@@ -126,6 +148,13 @@ def main() -> int:
     size_bytes = OUT_SETUP.stat().st_size
     size_mb = size_bytes / (1024 * 1024)
     digest = _sha256_file(OUT_SETUP)
+
+    if args.sha256_file:
+        sha_path = Path(args.sha256_file)
+        if not sha_path.is_absolute():
+            sha_path = ROOT / sha_path
+        sha_path.parent.mkdir(parents=True, exist_ok=True)
+        sha_path.write_text(f"{digest}  {OUT_SETUP.name}\n", encoding="utf-8")
 
     print(f"Installer built cleanly: {OUT_SETUP}")
     print(f"Size: {size_mb:.2f} MB ({size_bytes} bytes)")
