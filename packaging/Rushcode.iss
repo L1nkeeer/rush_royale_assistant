@@ -2,7 +2,7 @@
 
 #define MyAppName "Rushcode"
 #ifndef MyAppVersion
-  #define MyAppVersion "7.0.10"
+  #define MyAppVersion "7.0.11"
 #endif
 #define MyAppPublisher "Rushcode"
 #define MyAppExeName "Rushcode.exe"

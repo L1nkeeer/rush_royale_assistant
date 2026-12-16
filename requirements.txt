@@ -8,6 +8,6 @@ pydantic>=2.5.0
 pytest>=8.0.0
 psutil>=5.9.0
 pywin32>=306; sys_platform == "win32"
-bettercam>=1.1.0; sys_platform == "win32"
+bettercam>=1.0.0; sys_platform == "win32"
 onnxruntime>=1.18.0
 UnityPy>=1.10.0
